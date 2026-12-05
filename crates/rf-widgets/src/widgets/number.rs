@@ -18,6 +18,9 @@
 //!   add or take away one `step`.
 //!
 //! The value is rounded to `precision` digits and kept in `[min, max]`.
+//! `written` is the value as text (`2.50`): the field shows it while the
+//! value is the number it says, as a web page's number input shows its
+//! value as written.
 //! Every change sends the `on-change` action; read it with [`value`].
 //!
 //! Parts: `number-arrow.dec`, `number-label` (the `text`), `number-value`,
@@ -62,8 +65,33 @@ pub fn value(ui: &Ui, field: NodeId) -> f64 {
 /// Set the value (rounded and kept in range) and show it. Sends no action.
 pub fn set_value(ui: &mut Ui, field: NodeId, v: f64) -> Result<(), Error> {
     let n = Names::new(ui)?;
-    ui.set(field, n.value, limit(ui, &n, field, v))?;
+    let v = limit(ui, &n, field, v);
+    if v != value(ui, field) {
+        forget_written(ui, &n, field)?;
+    }
+    ui.set(field, n.value, v)?;
     sync(ui, &n, field)
+}
+
+/// The number as the field shows it, without the unit: the `written`
+/// text while the value is the number it says (`2.50`, as written), else
+/// the value with `precision` digits.
+fn digits_text(ui: &Ui, n: &Names, field: NodeId) -> String {
+    let v = number(ui, field, n.value);
+    let written = string(ui, field, n.written);
+    let written = written.trim();
+    if !written.is_empty() && parse(written, "") == Some(v) {
+        return written.to_string();
+    }
+    format_digits(&ui.locale(), v, precision(ui, n, field), "")
+}
+
+/// A new value that is not the written one: the field shows the number.
+fn forget_written(ui: &mut Ui, n: &Names, field: NodeId) -> Result<(), Error> {
+    if ui.context().get_set(field, n.written).is_some() {
+        ui.set(field, n.written, Value::Null)?;
+    }
+    Ok(())
 }
 
 /// `v` with `precision` digits after the point and `unit` after it, the
@@ -137,7 +165,7 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, field: NodeId) -> Result<(), Error> {
     // the page asked for another (`inputmode` on the field)
     let editor = parts::part(ui, field, EDITOR)?;
     super::shared::keyboard_hint(ui, field, editor, "inputmode", "decimal")?;
-    let text = format_digits(&ui.locale(), number(ui, field, n.value), precision(ui, n, field), &string(ui, field, n.unit));
+    let text = digits_text(ui, n, field) + &string(ui, field, n.unit);
     ui.set(parts::part(ui, field, VALUE)?, atoms::TEXT, text.as_str())?;
     ui.set(field, atoms::VALUE_TEXT, text)
 }
@@ -182,6 +210,7 @@ impl Widgets {
         if v == value(ui, field) {
             return Ok(());
         }
+        forget_written(ui, &self.n, field)?;
         ui.set(field, self.n.value, v)?;
         sync(ui, &self.n, field)?;
         self.emit_change(ui, field);
@@ -271,7 +300,7 @@ impl Widgets {
         }
         self.commit_edit(ui)?;
         let editor = parts::part(ui, field, EDITOR)?;
-        let text = format_digits(&ui.locale(), value(ui, field), precision(ui, &self.n, field), "");
+        let text = digits_text(ui, &self.n, field);
         ui.set(editor, atoms::TEXT, text)?;
         ui.add_class(field, "editing")?;
         self.show_editor(ui, field, true)?;
@@ -294,10 +323,17 @@ impl Widgets {
         let typed = ui.get(parts::part(ui, field, EDITOR)?, atoms::TEXT)?;
         let unit = string(ui, field, self.n.unit);
         self.end_edit(ui)?;
-        match typed.as_str().and_then(|t| parse(t, &unit)) {
-            Some(v) => self.set_number(ui, field, v),
-            None => Ok(()),
+        let Some(text) = typed.as_str() else { return Ok(()) };
+        let Some(v) = parse(text, &unit) else { return Ok(()) };
+        self.set_number(ui, field, v)?;
+        // a number input of a web page keeps the text as typed (`2.50`)
+        if precision(ui, &self.n, field).is_none() {
+            let t = text.trim();
+            let t = t.strip_suffix(unit.trim()).unwrap_or(t).trim();
+            ui.set(field, self.n.written, t)?;
+            sync(ui, &self.n, field)?;
         }
+        Ok(())
     }
 
     /// Throw the typed text away (Escape).

@@ -219,12 +219,14 @@ impl Ui {
     /// left out, and so are checkboxes and radios that are not checked
     /// (a checked one sends its `value`, or "on"). A text field sends its
     /// text, a widget its value (a color as #rrggbb), a file input each
-    /// chosen path. The payload of a form's submit action is this data
-    /// URL-encoded: `name=Ada+L&plan=pro`.
+    /// chosen path, a number input its value as written (`2.50`). The
+    /// payload of a form's submit action is this data URL-encoded:
+    /// `name=Ada+L&plan=pro`.
     pub fn form_data(&self, form: NodeId) -> Vec<(String, String)> {
         let name = self.ctx.intern("name");
         let value = self.ctx.intern("value");
         let files = self.ctx.intern("files");
+        let written = self.ctx.intern("written");
         let text = |v: &Value| match v {
             Value::String(s) => s.to_string(),
             Value::Float(f) => f.to_string(),
@@ -252,7 +254,14 @@ impl Ui {
                     out.extend(f.lines().filter(|l| !l.is_empty()).map(|l| (key.to_string(), l.to_string())));
                 } else {
                     let v = if self.is_input(n) { self.ctx.get(n, atoms::TEXT).ok() } else { self.ctx.get(n, value).ok() };
-                    out.push((key.to_string(), v.as_ref().map(text).unwrap_or_default()));
+                    // (a number input sends its value as written: `2.50`)
+                    let number = match v {
+                        Some(Value::Float(f)) => Some(f),
+                        Some(Value::Int(i)) => Some(i as f64),
+                        _ => None,
+                    };
+                    let written = node.get_set(written).and_then(Value::as_str).map(str::trim).filter(|w| number.is_some() && w.parse::<f64>().ok() == number);
+                    out.push((key.to_string(), written.map(str::to_string).unwrap_or_else(|| v.as_ref().map(text).unwrap_or_default())));
                 }
                 // (what is inside a widget is its parts)
                 continue;

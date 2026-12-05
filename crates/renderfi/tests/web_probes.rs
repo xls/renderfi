@@ -1217,15 +1217,18 @@ fn default_skin(ui: &mut Ui) {
 }
 
 /// The shown numbers of number-input-value-text.rfml: as written, not with
-/// three digits after the point.
+/// three digits after the point, and not shortened (`2.50`).
 fn number_texts(ui: &mut Ui, _: (f32, f32)) {
-    for (sel, want) in [("#n number-value", "5"), ("#q number-value", "0.25")] {
+    for (sel, want) in [("#n number-value", "5"), ("#q number-value", "0.25"), ("#z number-value", "2.50")] {
         let n = node(ui, sel).unwrap();
         assert_eq!(ui.get(n, "text").unwrap().as_str(), Some(want), "{sel}");
         // (the text starts at the padding: 1 px border and 4 px padding)
         let field = ui.context().node(n).unwrap().parent.unwrap();
         assert_eq!(ui.layout(n).unwrap().rect.x, ui.layout(field).unwrap().rect.x + 5.0, "{sel} starts at the padding");
     }
+    // the form sends the value as written too
+    let form = node(ui, "#form").unwrap();
+    assert_eq!(ui.form_data(form), [("z".to_string(), "2.50".to_string())]);
 }
 
 /// Enter in `#email` of 603-form-submit-email-type-warns.rfml: the form's submit.
