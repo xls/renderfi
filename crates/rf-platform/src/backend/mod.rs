@@ -83,17 +83,28 @@ pub(crate) fn launch_ios(main: Box<dyn FnOnce() -> i32>) -> ! {
 pub(crate) const WHEEL_NOTCH_PX: f32 = 48.0;
 
 /// Prints a debug line to stderr when `RF_PLATFORM_LOG` is set. The example
-/// uses this to show configure, present and frame callback activity.
+/// uses this to show configure, present and frame callback activity. On
+/// iOS the line also goes to the system log (`log_line`).
 #[allow(unused_macros)]
 macro_rules! trace {
     ($($arg:tt)*) => {
         if $crate::backend::log_enabled() {
-            eprintln!("[rf-platform] {}", format_args!($($arg)*));
+            $crate::backend::log_line(format_args!($($arg)*));
         }
     };
 }
 #[allow(unused_imports)]
 pub(crate) use trace;
+
+/// One line of `trace!`. A device's stderr goes nowhere unless the app was
+/// started with a console (`build_ios.sh --log`), so on iOS the line also
+/// goes to the system log, where the Console app and `log stream` see it.
+#[allow(dead_code)]
+pub(crate) fn log_line(args: std::fmt::Arguments) {
+    eprintln!("[rf-platform] {args}");
+    #[cfg(target_os = "ios")]
+    ios::system_log(&format!("[rf-platform] {args}"));
+}
 
 #[allow(dead_code)]
 pub(crate) fn log_enabled() -> bool {
