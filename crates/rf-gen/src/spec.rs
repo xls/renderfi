@@ -1034,7 +1034,7 @@ impl Spec {
         self.enums().any(|e| e.is_flags && e.name == name)
     }
     /// The RfFeatureFlags bit of a Cargo feature of rf-capi: the bit whose
-    /// doc says "feature <name>" (`RF_FEATURE_WIDGETS_BIT`, "... (feature
+    /// doc says "feature \<name>" (`RF_FEATURE_WIDGETS_BIT`, "... (feature
     /// widgets)."). rfGetFeatures sets it when the library has the feature.
     pub fn feature_bit(&self, feature: &str) -> Option<&str> {
         let flags = self.enums().find(|e| e.name == "RfFeatureFlags")?;

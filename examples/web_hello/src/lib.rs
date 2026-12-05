@@ -1,5 +1,5 @@
 //! Hello world for the web (see `main.rs`). The UI and what a click does
-//! are here, so the test reference (`examples/reference.rs`) builds the
+//! are here, so the test reference (`examples/web_hello_reference.rs`) builds the
 //! same UI as the app.
 
 use renderfi::{Action, AssetEvent, Ui};

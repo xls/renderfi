@@ -2,7 +2,7 @@
 //!
 //! # The tree
 //!
-//! The dock is made of node types that [`register`] adds to the engine.
+//! The dock is made of node types that `register` adds to the engine.
 //! Markup can use them like built-in types:
 //!
 //! ```text

@@ -2,7 +2,7 @@
 // the page of examples/effects) runs as WebAssembly with no browser and
 // draws with a real WebGPU into a texture. Its pixels are compared with the
 // pictures rf-vulkan made of the same steps
-// (examples/web_effects/examples/reference.rs).
+// (examples/web_effects/examples/web_effects_reference.rs).
 //
 //   deno run -A web/tests/effects.mjs out/web/web-effects/app.wasm DIR
 //

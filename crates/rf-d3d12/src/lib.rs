@@ -31,6 +31,8 @@
 //! The shaders are `shaders/hlsl/*.hlsl`, made from the GLSL shaders. They
 //! are compiled at run time and cached, or built in with the feature
 //! `precompiled-shaders` (see `shaders.rs`).
+// the items the docs above link to exist only on Windows
+#![cfg_attr(not(windows), allow(rustdoc::broken_intra_doc_links))]
 #![cfg(windows)]
 
 mod device;

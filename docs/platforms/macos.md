@@ -27,7 +27,7 @@ You need:
 sh scripts/bootstrap.sh              # fatmap, the CPU renderer (C): for the tests and the feature cpu-renderer
 cargo build --release                # everything
 
-cargo run --release -p rf-platform --example window   # raw window, prints every event
+cargo run --release -p rf-platform --example platform_window   # raw window, prints every event
 cargo run --release -p modeler                        # the modeler
 cargo run --release -p vterm                          # the terminal, with your login shell
 cargo test --release --workspace                      # the tests (headless; no windows)

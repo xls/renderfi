@@ -1030,13 +1030,18 @@ pub fn generate(spec: &Spec) -> Output {
 
     // enums and flags: tables of names, and the union types
     let mut enums = String::new();
+    // (the name, its tables): a table that no code reads is taken out at the end
+    let mut enum_tables: Vec<(String, String)> = Vec::new();
     for e in spec.enums() {
         let names = value_names(e);
-        let _ = writeln!(enums, "const EnumName kN_{}[] = {{", e.name);
+        let mut table = String::new();
+        let _ = writeln!(table, "const EnumName kN_{}[] = {{", e.name);
         for ((_, v, _), n) in e.values.iter().zip(&names) {
-            let _ = writeln!(enums, "    {{\"{n}\", {v}}},");
+            let _ = writeln!(table, "    {{\"{n}\", {v}}},");
         }
-        let _ = writeln!(enums, "}};\nconst EnumTable kE_{0} = {{\"{1}\", kN_{0}, {2}, {3}}};\n", e.name, sname(&e.name), names.len(), e.is_flags);
+        let _ = writeln!(table, "}};\nconst EnumTable kE_{0} = {{\"{1}\", kN_{0}, {2}, {3}}};\n", e.name, sname(&e.name), names.len(), e.is_flags);
+        enums.push_str(&table);
+        enum_tables.push((e.name.clone(), table));
         tsdoc(&mut dts, "    ", &e.doc);
         let items: Vec<String> = names.iter().map(|n| format!("\"{n}\"")).collect();
         if e.is_flags {
@@ -1243,6 +1248,14 @@ pub fn generate(spec: &Spec) -> Output {
     }
     o.push_str("    };\n    static const std::string all = [] {\n        std::string s;\n        for (const char* p : kParts) s += p;\n        return s;\n    }();\n    return all.c_str();\n}\n\n");
     o.push_str(RUNTIME_TAIL);
+    // an unused table is a compiler warning (clang: -Wunused-const-variable)
+    for (name, table) in &enum_tables {
+        let key = format!("kE_{name}");
+        let uses = o.match_indices(&key).filter(|(i, _)| !o[i + key.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')).count();
+        if uses == 1 {
+            o = o.replacen(table.as_str(), "", 1);
+        }
+    }
     let header = header(spec, &m);
     Output { header, source: o, dts: file, bound, ruled, unbound }
 }
@@ -1771,7 +1784,6 @@ JSClassID g_classSignal = 0; // a signal handle
 
 Rt* rt(JSContext* js) { return static_cast<Rt*>(JS_GetContextOpaque(js)); }
 
-inline JSAtom atomOf(JSContext* js, const char* idx) { return rt(js)->atoms[std::atoi(idx)]; }
 inline JSAtom atomOf(JSContext* js, int idx) { return rt(js)->atoms[idx]; }
 
 // The host's error hook and after-call hook.

@@ -4,7 +4,7 @@
 //! code) gives raw handles, `VulkanRenderer` makes a target from them and
 //! `present` draws a display list into it.
 //!
-//! Run: `cargo run --release -p rf-vulkan --example window [frames]`
+//! Run: `cargo run --release -p rf-vulkan --example vulkan_window [frames]`
 //! With `frames` the example exits after that many frames and prints timings.
 
 #[path = "../../renderfi/tests/common/modeler.rs"]

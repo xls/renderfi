@@ -22,7 +22,7 @@
 //! - **Deep links**: [`start_url`] reads the start URL from the program's
 //!   arguments, [`Router::open_url`] takes a URL of the app's own scheme
 //!   (the OS's `AppEvent::OpenUrls`). On the web the router uses the
-//!   browser's History API and the real URL ([`Router::browser`]).
+//!   browser's History API and the real URL (`Router::browser`).
 //! - **Work that belongs to a route stops with it**: [`Router::signal`] is
 //!   a cancel token that ends when the user leaves the route (give it to
 //!   `rf_net::Request::signal` or `UiExecutor::spawn_in`).

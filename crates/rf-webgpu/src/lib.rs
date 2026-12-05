@@ -11,7 +11,7 @@
 //!   then `present` draws and shows a frame.
 //! - Render targets: named textures an image node shows, filled by a
 //!   display list or by app code (`targets.rs`; the API is
-//!   [`rf_render::gpu::RenderTargets`]).
+//!   `rf_render::gpu::RenderTargets`).
 //! - Effect layers (filters, blend modes, masks, opacity, backdrops): the
 //!   steps of the frame (`rf_render::gpu::Step`) are render passes into
 //!   pool textures and copies between them, all in one list of commands.

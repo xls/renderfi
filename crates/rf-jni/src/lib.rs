@@ -35,6 +35,8 @@
 //! [`app_class`] finds a class of the app (`FindClass` on a native thread
 //! does not see them); [`Global`] keeps a Java object for any thread.
 
+// the items the docs above link to exist only on Android
+#![cfg_attr(not(target_os = "android"), allow(rustdoc::broken_intra_doc_links))]
 #![cfg(target_os = "android")]
 
 use std::ffi::{CStr, CString, c_char, c_void};

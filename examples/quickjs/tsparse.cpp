@@ -36,7 +36,7 @@ struct Tok {
 bool identStart(unsigned char c) { return std::isalpha(c) || c == '_' || c == '$' || c >= 0x80; }
 bool identPart(unsigned char c) { return std::isalnum(c) || c == '_' || c == '$' || c >= 0x80; }
 
-const char* const kPuncts[] = {"...", "===", "!==", "**=", "<<=", "&&=", "||=", "?" "?=", "=>", "==", "!=", "<=", "&&", "||", "??", "?.", "++", "--",
+const char* const kPuncts[] = {"...", "===", "!==", "**=", "<<=", "&&=", "||=", "\?\?=", "=>", "==", "!=", "<=", "&&", "||", "??", "?.", "++", "--",
                                "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "**", "<<"};
 
 // Keywords after which a `/` starts a regular expression, and that do not end an expression.
