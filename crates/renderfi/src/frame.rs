@@ -10078,7 +10078,9 @@ impl FrameState {
                     true => self.starting_style(ctx, pass, id, parent, sheet.as_deref()),
                     false => None,
                 };
-                let before = if appears { crate::animate::Before::Starting(start.as_ref()) } else { crate::animate::Before::Last };
+                // (a node with no transitions before: from the style it was shown with)
+                let shown = self.layouts[i].as_ref().or_else(|| self.before.get(i)?.as_ref()).filter(|l| l.id == id && !l.hidden).map(|l| &*l.style);
+                let before = if appears { crate::animate::Before::Starting(start.as_ref()) } else { crate::animate::Before::Last(shown) };
                 // (the size in the box that `width` and `height` measure)
                 let content_box = cs.layout.content_box;
                 let last = self

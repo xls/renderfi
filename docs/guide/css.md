@@ -2579,6 +2579,8 @@ Animatable properties: `background-color`, `background-gradient-to`, `border-col
 
 A shorthand moves the longhands of it that move: `transition: background 120ms` moves `background-color` and the background layers, and `border`, `padding`, `margin`, `inset`, `outline` and `font` work the same way.
 
+The transitions of the new style count, as in CSS. A class that adds `transition: transform 200ms` and a new `transform` in the same update slides the node from where it was shown. A class that takes the transition away makes the node jump. To put a node at a new value at once and slide only the next change, call `ui.finish_transitions(node)` with that change, before the next update (see below).
+
 `visibility` switches as in CSS, with no `allow-discrete`: while one end is `visible` the node is visible. So `transition: opacity 200ms, visibility 200ms` with `visibility: hidden` fades the node out and hides it at the end, and a node that turns visible shows at once.
 
 How the new values blend:

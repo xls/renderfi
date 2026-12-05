@@ -100,6 +100,26 @@ fn story_rows(ui: &mut Ui) {
     ui.set_list("rows", ["1", "2", "3"].iter().map(|n| Row::new(*n).with("n", *n)).collect());
 }
 
+/// The classes of transition-added-with-the-value.rfml before the change.
+fn classes_before(ui: &mut Ui) {
+    ui.set_data("a", "");
+    ui.set_data("b", "go");
+    ui.set_data("c", "");
+}
+
+/// The classes change in one update; then a frame 50 ms later (of a
+/// transition of 100 ms).
+fn classes_change(ui: &mut Ui, (w, h): (f32, f32)) {
+    ui.set_time(1.0);
+    ui.update(w, h);
+    ui.set_data("a", "go");
+    ui.set_data("b", "");
+    ui.set_data("c", "far");
+    ui.update(w, h);
+    ui.set_time(1.05);
+    ui.update(w, h);
+}
+
 /// The empty list `none` of the probe of gap 608.
 fn no_rows(ui: &mut Ui) {
     ui.set_list("none", Vec::new());
@@ -1005,6 +1025,9 @@ const PROBES: &[Probe] = &[
     probe("svg-filter-goo.rfml", 400.0, 140.0, &["no warnings", "pixel 70 70 ~ 0xe0326a 3", "pixel 138 70 ~ 0xe0326a 3", "pixel 104 70 ~ 0xdf3269 3", "pixel 104 55 = 0xffffff", "pixel 104 48 = 0xffffff", "pixel 270 70 ~ 0x3260e0 3", "pixel 238 70 = 0xffffff", "pixel 210 70 = 0xffffff", "pixel 180 70 = 0xffffff", "pixel 70 42 ~ 0xe0326a 3", "pixel 70 38 = 0xffffff", "pixel 300 70 = 0xffffff"]),
     probe("svg-filter-fe-image-element.rfml", 400.0, 260.0, &["no warnings", "pixel 45 40 = 0x00a000", "pixel 25 40 = 0xffffff", "pixel 65 40 = 0xffffff", "pixel 100 100 = 0xffffff", "pixel 285 70 = 0x00a000", "pixel 245 40 = 0xffffff", "pixel 305 70 = 0xffffff", "pixel 70 190 = 0xff0000", "pixel 70 165 = 0xffffff", "pixel 325 210 = 0x00a000", "pixel 305 205 = 0xffffff", "pixel 245 165 = 0xffffff"]),
     probe("svg-filter-user-space.rfml", 300.0, 150.0, &["no warnings", "pixel 105 55 = 0xffffff", "pixel 115 65 = 0x00ff00", "pixel 155 85 = 0x00ff00", "pixel 165 95 = 0xffffff", "pixel 25 25 = 0xffffff"]),
+    // a class that adds a transition and the new value in one update starts that transition (Chromium:
+    // #a [50 0], #b [0 30], #c [50 60] at 50 ms of 100 ms)
+    probe("transition-added-with-the-value.rfml", 300.0, 200.0, &["#a sx = 50", "#a sy = 0", "#b sx = 0", "#b sy = 30", "#c sx = 50", "#c sy = 60"]).with(classes_before).then(classes_change),
     probe("svg-filter-liquid-glass.rfml", 440.0, 200.0, &["no warnings", "pixel 10 10 = 0x1040a0", "pixel 30 100 = 0xf0c020", "pixel 50 100 = 0xf0c020", "pixel 70 100 = 0xf0c020", "pixel 90 100 = 0x1040a0", "pixel 100 100 = 0xf0c020", "pixel 110 100 = 0xf0c020", "pixel 130 100 = 0x1040a0", "pixel 150 100 = 0x1040a0", "pixel 170 100 = 0x1040a0", "pixel 175 100 = 0x1040a0", "mean 20 40 160 120 ~ 0x7d7e62 4", "mean 240 40 160 120 ~ 0x949674 4", "mean 250 50 60 40 ~ 0x949572 6", "mean 330 110 60 40 ~ 0x788581 6"]),
 ];
 
