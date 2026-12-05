@@ -1123,7 +1123,7 @@ impl WidgetCx<'_> {
     }
 
     /// The selection changed: once the mouse button is up, the UI asks
-    /// [`NativeWidget::selected_text`] for the primary selection. Cheap;
+    /// `NativeWidget::selected_text` for the primary selection. Cheap;
     /// call it at every change.
     pub fn selection_changed(&mut self) {
         self.out.selection_changed = true;

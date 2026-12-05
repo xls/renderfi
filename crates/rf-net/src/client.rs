@@ -251,7 +251,7 @@ impl Client {
     }
 
     /// Open a WebSocket. It connects in the background; events come from
-    /// [`WebSocket::next`]. Messages sent before it is open wait.
+    /// [`WebSocket::next_event`]. Messages sent before it is open wait.
     pub fn websocket(&self, req: impl Into<WsRequest>) -> WebSocket {
         crate::ws::open(self, req.into())
     }

@@ -4,7 +4,7 @@
 //! with the `curl-static` feature (see rf-syslib).
 //!
 //! This module is on every Unix target that uses libcurl (not Apple, not
-//! Android). In a build with the `no-curl` feature [`lib`] says that there
+//! Android). In a build with the `no-curl` feature [`lib()`](crate::curl_sys::lib) says that there
 //! is no libcurl, and nothing is opened.
 
 use crate::Error;

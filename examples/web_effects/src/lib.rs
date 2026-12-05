@@ -1,5 +1,5 @@
 //! The effects gallery for the web (see `main.rs`). The window's UI is
-//! here, so the test reference (`examples/reference.rs`) drives the same
+//! here, so the test reference (`examples/web_effects_reference.rs`) drives the same
 //! gallery as the app.
 
 #[path = "../../effects/demo.rs"]

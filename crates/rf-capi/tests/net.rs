@@ -186,7 +186,6 @@ fn fetch_socket_and_storage() {
         take(3);
         assert_eq!(rfSocketClose(ctx, sock, 1000, std::ptr::null(), 0), RF_SUCCESS);
         take(4);
-        drop(take);
         assert_eq!(texts[0].0, RF_SOCKET_EVENT_OPEN);
         assert_eq!((texts[1].0, texts[1].1.as_str()), (RF_SOCKET_EVENT_TEXT, "welcome"));
         assert_eq!((texts[2].0, texts[2].1.as_str()), (RF_SOCKET_EVENT_TEXT, "echo hi"));

@@ -190,7 +190,7 @@ pub struct VulkanDevice {
     uploads_lost: bool,
 }
 
-/// The number of validation messages so far (see [`gpu::validation_message_count`]).
+/// The number of validation messages so far (see `gpu::validation_message_count`).
 pub fn validation_message_count() -> u64 {
     gpu::validation_message_count()
 }
@@ -325,7 +325,7 @@ impl VulkanDevice {
         Ok(())
     }
 
-    /// See [`gpu::validation_message_count`].
+    /// See `gpu::validation_message_count`.
     pub fn validation_message_count() -> u64 {
         gpu::validation_message_count()
     }

@@ -30,7 +30,7 @@
 //!
 //! # How it works
 //!
-//! Every widget is a node type that [`register`] adds. Its state lives in
+//! Every widget is a node type that `register` adds. Its state lives in
 //! its properties (`value`, `checked`, `min`, ...), so markup, data
 //! bindings (`value={obj.x}`) and code all set it the same way. The parts a
 //! widget shows (a thumb, arrows, a label) are child nodes it adds itself;
@@ -41,7 +41,7 @@
 //! the module functions ([`select::value`], [`slider::value`], ...).
 //!
 //! Handlers, cursors and roles are defaults of the widget types, so they
-//! are not set on every node (see [`register`]). Widgets take part in the
+//! are not set on every node (see `register`). Widgets take part in the
 //! core's focus: a click or Tab focuses them, and their `on-key` sends the
 //! keys to [`Widgets::handle`]. Their `on-hover` starts tooltips and
 //! switches open menus.

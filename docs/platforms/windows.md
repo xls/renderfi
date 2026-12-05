@@ -238,7 +238,7 @@ Needs Windows 10 version 1703 or later (per-monitor DPI, version 2).
    scripts\bootstrap.cmd          rem fatmap: only for the tests and the feature cpu-renderer
    cargo run --release -p modeler
    cargo run --release -p multiwindow
-   cargo run --release -p rf-platform --example window
+   cargo run --release -p rf-platform --example platform_window
    ```
 
    The last one is the smallest test: one window, a moving gradient drawn
@@ -385,7 +385,7 @@ requests run.
 
 ### Manual test checklist
 
-Run `cargo run --release -p rf-platform --example window` for the input
+Run `cargo run --release -p rf-platform --example platform_window` for the input
 tests (it prints the events), and the modeler or multiwindow for the rest.
 Run each test once with `RF_RENDERER=cpu` and once without. If something
 fails, run again with `RF_PLATFORM_LOG=1` and keep the output.

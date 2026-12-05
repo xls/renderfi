@@ -2,7 +2,7 @@
 //! renderer that uses it.
 
 use crate::effect::{ColorMatrix, FilterOp, filter};
-use crate::glass::{DEPTH_RANGE, EDGE_PER_THICKNESS, ETA, GLOW_LIGHT, Glass, GlassGlow, GlassShape, MAX_SHAPES, MIN_X, Numbers, Profile, SPREAD, bent, box_field, depth, field, fold_free, glow, half_plane_coverage, lights, pixel, profile, specular, smooth_union, surface, thickness};
+use crate::glass::{DEPTH_RANGE, EDGE_PER_THICKNESS, ETA, FOOTPRINT, GLOW_LIGHT, Glass, GlassGlow, GlassShape, MAX_SHAPES, MIN_X, Numbers, Profile, SPREAD, bent, box_field, depth, field, fold_free, glow, half_plane_coverage, lights, pixel, profile, specular, smooth_union, surface, thickness};
 use crate::{DamageTracker, DisplayList, Fill, Rect};
 
 fn near(a: f32, b: f32) -> bool {
@@ -212,7 +212,7 @@ fn the_rim_bends_and_the_middle_is_clear() {
 }
 
 #[test]
-fn stripes_behind_a_pill_are_pressed_toward_the_rim() {
+fn stripes_behind_a_pill_are_bent_inward_at_the_rim() {
     // a pill of 200 x 56 over vertical stripes 1 pixel wide; the backdrop
     // as it is (no blur), no lights, no tint
     let pill = Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, 200.0, 56.0), radii: [28.0; 4] }], highlight: 0.0, shade: 0.0, dispersion: 0.0, ..Glass::default() };
@@ -244,11 +244,22 @@ fn stripes_behind_a_pill_are_pressed_toward_the_rim() {
         let x = i as f32 * 0.1;
         assert!(seen(x)[1] * 200.0 >= x - 1e-3, "{x}");
     }
-    // The rim is a lens: what lies under its first pixel and a little
-    // further in is pressed into that pixel (more stripes than are under
-    // it), and the rest of the rim spreads out what lies just inside it
-    // (fewer stripes than are under it).
-    assert!(changes(0.0, 1.0) >= 2, "{} stripes in the first pixel", changes(0.0, 1.0));
+    // The rim is a lens: the outermost pixel reads furthest inside, and
+    // the read comes back to the pixel itself at the end of the rim, so
+    // the rim spreads out what lies just inside it (fewer stripes than are
+    // under it). Nearer the edge than half a pixel the surface is the one
+    // half a pixel inside (`FOOTPRINT`): the read is the same way further
+    // in, so the steep squircle does not put a random part of the backdrop
+    // into a pixel on the edge.
+    let bend = |x: f32| seen(x)[1] * 200.0 - x;
+    for x in [0.0, 0.1, 0.3, FOOTPRINT] {
+        assert!(near(bend(x), bend(FOOTPRINT)), "{x}: {} {}", bend(x), bend(FOOTPRINT));
+    }
+    assert!(bend(FOOTPRINT) > 2.0, "{}", bend(FOOTPRINT));
+    for i in 1..40 {
+        let x = FOOTPRINT + i as f32 * 0.25;
+        assert!(bend(x) <= bend(x - 0.25) + 1e-4, "{x}: {} {}", bend(x), bend(x - 0.25));
+    }
     assert!((changes(1.0, n.edge) as f32) < n.edge - 2.0, "{}", changes(1.0, n.edge));
     // the same on the right side, mirrored
     assert!(seen(200.0 - 1.0)[1] * 200.0 < 199.0);
@@ -373,6 +384,33 @@ fn a_pixel_of_glass() {
     let half = [0.5, 0.0, 0.0, 0.5];
     let (c, cover) = pixel(&n, &boxes, [2.0, 30.5], half, None, |shift| [shift[0] / 100.0, shift[1], 0.0, 1.0], |_| [0.0; 4]);
     assert!(cover == 1.0 && near(c[0], 2.0 * inside(ETA) / 100.0) && c[1] == 0.0, "{c:?}");
+}
+
+#[test]
+fn a_pixel_on_the_edge_reads_the_surface_half_a_pixel_inside() {
+    let boxes = one_box().boxes((0.0, 0.0), 1.0);
+    let lit = Glass { highlight: 1.0, shade: 0.5, ..one_box() };
+    let n = numbers(&lit);
+    let grey = |_: [f32; 2]| [0.5, 0.5, 0.5, 1.0];
+    // pixels on the left edge, their centers from outside to half a pixel
+    // inside: the same colour, only the coverage differs (so an edge has
+    // no stairs)
+    let (first, _) = pixel(&n, &boxes, [-0.3, 30.5], PLAIN, None, grey, grey);
+    let mut last = 0.0;
+    for x in [-0.3, -0.1, 0.0, 0.2, 0.4, 0.5] {
+        let (c, cover) = pixel(&n, &boxes, [x, 30.5], PLAIN, None, grey, grey);
+        assert!((0..3).all(|i| near(c[i], first[i])) && cover > last, "{x}: {c:?} {first:?} {cover}");
+        last = cover;
+    }
+    // further inside the surface goes on from there
+    let (c, _) = pixel(&n, &boxes, [0.7, 30.5], PLAIN, None, grey, grey);
+    assert!((0..3).all(|i| (c[i] - first[i]).abs() < 0.05), "{c:?} {first:?}");
+    // a shape twice as large on screen: half a device pixel is a quarter
+    // of a pixel of the shape
+    let half = [0.5, 0.0, 0.0, 0.5];
+    let (a, _) = pixel(&n, &boxes, [0.1, 30.5], half, None, grey, grey);
+    let (b, _) = pixel(&n, &boxes, [0.25, 30.5], half, None, grey, grey);
+    assert!((0..3).all(|i| near(a[i], b[i])), "{a:?} {b:?}");
 }
 
 #[test]

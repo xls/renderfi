@@ -1244,6 +1244,7 @@ dependencies = [
 name = "rf-http"
 version = "0.1.0"
 dependencies = [
+ "rf-jni",
  "rf-objc",
  "rf-syslib",
  "rf-util",
@@ -1261,6 +1262,7 @@ dependencies = [
  "rf-editor",
  "rf-markup",
  "rf-testkit",
+ "rf-trace",
  "rf-util",
 ]
 
@@ -1279,12 +1281,20 @@ dependencies = [
 name = "rf-intl"
 version = "0.1.0"
 dependencies = [
+ "rf-objc",
  "rf-util",
 ]
 
 [[package]]
+name = "rf-jni"
+version = "0.1.0"
+
+[[package]]
 name = "rf-layout"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-markup"
@@ -1313,6 +1323,7 @@ name = "rf-platform"
 version = "0.1.0"
 dependencies = [
  "rf-dbus",
+ "rf-jni",
  "rf-objc",
  "rf-syslib",
  "rf-trace",
@@ -1348,12 +1359,16 @@ name = "rf-services"
 version = "0.1.0"
 dependencies = [
  "rf-dbus",
+ "rf-jni",
  "rf-objc",
 ]
 
 [[package]]
 name = "rf-svg"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-syntax"
@@ -1400,6 +1415,9 @@ dependencies = [
 [[package]]
 name = "rf-text"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-tool"
@@ -1424,6 +1442,7 @@ version = "0.1.0"
 name = "rf-vulkan"
 version = "0.1.0"
 dependencies = [
+ "rf-image",
  "rf-render",
  "rf-text",
  "rf-trace",

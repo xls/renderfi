@@ -486,7 +486,7 @@ host of the test in the place of the page:
   morphs into a pill that blurs what is behind it, and after the card
   turns over in 3D, then two demos of the showcase (the cube in 3D, and
   dashed, dotted and per-side borders). Each picture must have the same bytes as rf-vulkan's
-  (`examples/web_effects/examples/reference.rs`), except inside the boxes
+  (`examples/web_effects/examples/web_effects_reference.rs`), except inside the boxes
   of vector paths, which the two builds rasterize with different code
   (the two masks and the carousel's arrows: there less than 1% of the
   pixels may differ). Blur, backdrop, blend modes, masks, opacity, 3D and
@@ -497,7 +497,7 @@ host of the test in the place of the page:
   maps, alpha mask and blend, double sided faces, an orthographic camera,
   4x MSAA and one sample) are drawn by Deno's WebGPU. The picture must
   have the same bytes as rf-vulkan's
-  (`examples/web_3d/examples/reference.rs`, `web/tests/scene3d.mjs`).
+  (`examples/web_3d/examples/web_3d_reference.rs`, `web/tests/scene3d.mjs`).
 - the 3D demo of the site (`web-3d`, a product viewer) runs the smoke
   test; its first picture must show the shape (at least 8000 colors).
 

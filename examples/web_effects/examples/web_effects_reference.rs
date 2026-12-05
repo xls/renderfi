@@ -16,7 +16,7 @@
 //! arrows are icons) the pixels may differ a little. Everything else comes
 //! from the GPU alone and must be the same.
 //!
-//!   cargo run --release -p web-effects --example reference -- --pixels DIR
+//!   cargo run --release -p web-effects --example web_effects_reference -- --pixels DIR
 //!
 //! The steps: the gallery at rest ("start"), after a click on "Go" (the
 //! control morphs into a pill that blurs what is behind it: "morph"), and

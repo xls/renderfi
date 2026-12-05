@@ -4,11 +4,11 @@
 //! type and every closure: about 3.5 KB of code per call. A UI library
 //! sorts in a hundred places, and most of them sort a few items, or sort
 //! seldom. The functions here do the work in one function that is not
-//! generic ([`sort_raw`]); a call adds only its compare function.
+//! generic (`sort_raw`); a call adds only its compare function.
 //!
 //! All of them are stable (equal items keep their order), so they can take
 //! the place of `sort`, `sort_by`, `sort_by_key` and of the unstable ones.
-//! Up to [`SMALL`] items are sorted in place by insertion with no
+//! Up to `SMALL` items are sorted in place by insertion with no
 //! allocation. More items are sorted as a list of indices (a merge sort,
 //! two allocations) and then moved to their places.
 //!

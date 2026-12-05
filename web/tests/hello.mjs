@@ -1,7 +1,7 @@
 // The web test of the hello app (examples/web_hello): run it as
 // WebAssembly with no browser, send it input through the exported
 // functions (as renderfi.js does for DOM events), and compare what it draws
-// with the native reference (examples/web_hello/examples/reference.rs).
+// with the native reference (examples/web_hello/examples/web_hello_reference.rs).
 //
 //   node web/tests/hello.mjs out/web/web-hello/app.wasm reference.txt
 //   deno run -A web/tests/hello.mjs out/web/web-hello/app.wasm reference.txt --pixels DIR

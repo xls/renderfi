@@ -12,7 +12,7 @@ twice.
 - Old and new are run in turns (old, new, old, new, ...), five or seven
   rounds each, and the **median** of each number is taken.
 - The programs are in the repository: the vterm `bench`
-  (`apps/vterm/examples/bench.rs`), `style_bench` and `notes`
+  (`apps/vterm/examples/vterm_bench.rs`), `style_bench` and `notes`
   (`crates/renderfi/examples`), the `timeline` example of the modeler's
   timeline (`apps/modeler/crates/timeline`), `tree_bench` (`crates/rf-widgets/examples`) and the suite in `bench/`.
 - Memory is counted, not timed: `memory_pages` and `interact_bench --

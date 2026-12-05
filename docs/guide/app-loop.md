@@ -862,7 +862,7 @@ impl FlyCamera {
 }
 ```
 
-The same code runs on the headless backend in the tests of `rf-platform` (`tests/pointer_lock.rs`). Try it by hand with `cargo run --release -p rf-platform --example window`: L locks and frees the pointer.
+The same code runs on the headless backend in the tests of `rf-platform` (`tests/pointer_lock.rs`). Try it by hand with `cargo run --release -p rf-platform --example platform_window`: L locks and frees the pointer.
 
 | item | what it does |
 |---|---|

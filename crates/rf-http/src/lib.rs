@@ -12,11 +12,11 @@
 //! Which stack [`get`] uses:
 //! - `https://` uses the system stack: libcurl on Linux (see the cargo
 //!   features), NSURLSession on Apple, WinHTTP on Windows, Java's
-//!   `HttpURLConnection` on Android (through JNI, see [`android_sys`]).
+//!   `HttpURLConnection` on Android (through JNI, see `android_sys`).
 //! - `http://` uses a built-in HTTP/1.1 client on every platform (one
 //!   connection per request), or the system stack with
 //!   [`Backend::System`].
-//! - The web (WebAssembly): no sockets and no waiting. [`web::fetch`] asks
+//! - The web (WebAssembly): no sockets and no waiting. `web::fetch` asks
 //!   the page's `fetch` and gives the answer later; [`get`] fails.
 //!
 //! Only GET. Redirects are followed. A status that is not 2xx after the

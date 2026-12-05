@@ -69,7 +69,8 @@ asobj="$out/angelscript-$version-$flavor"
 aslib="$asobj/libangelscript.a"
 jobs=${JOBS:-4}
 addons="scriptarray/scriptarray.cpp scriptstdstring/scriptstdstring.cpp scriptstdstring/scriptstdstring_utils.cpp scriptmath/scriptmath.cpp scripthelper/scripthelper.cpp"
-inc="-I$as_dir/angelscript/include -I$as_dir/add_on/scriptarray -I$as_dir/add_on/scriptstdstring -I$as_dir/add_on/scriptmath -I$as_dir/add_on/scripthelper -I$as_dir/add_on -Iinclude -Ibindings/angelscript"
+# AngelScript is upstream code: -isystem keeps its warnings out of ours
+inc="-isystem $as_dir/angelscript/include -isystem $as_dir/add_on/scriptarray -isystem $as_dir/add_on/scriptstdstring -isystem $as_dir/add_on/scriptmath -isystem $as_dir/add_on/scripthelper -isystem $as_dir/add_on -Iinclude -Ibindings/angelscript"
 
 if [ ! -f "$aslib" ]; then
     echo "building AngelScript $version ($flavor) into $asobj"
@@ -101,7 +102,7 @@ case $(uname -s) in Darwin) soext=dylib ;; *) soext=so ;; esac
 cc=${CC:-cc}
 mkdir -p "$out/plugins/gauge"
 if command -v "$cc" >/dev/null 2>&1; then
-    $cc -std=c11 -O2 -fPIC -fvisibility=hidden -DRF_PLUGIN_DYNAMIC -shared -Iinclude -Iexamples/plugins/gauge \
+    $cc -std=c11 -Wall -Wextra -O2 -fPIC -fvisibility=hidden -DRF_PLUGIN_DYNAMIC -shared -Iinclude -Iexamples/plugins/gauge \
         examples/plugins/gauge/gauge.c -o "$out/plugins/gauge/libgauge.$soext"
     cp examples/plugins/gauge/gauge.rfplugin "$out/plugins/gauge/"
 fi

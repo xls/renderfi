@@ -1581,7 +1581,9 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
     let thickness: f32 = numbers.bounds.w;
     var x: f32 = 1.0;
     if (edge > 0.0) {
-        x = clamp(-dist / edge, 0.001, 1.0);
+        // (never nearer the edge than half a device pixel: no stairs on
+        // the edge, rf-render/src/glass.rs, `FOOTPRINT`)
+        x = clamp(max(-dist, 0.5 * g_len) / edge, 0.001, 1.0);
     }
     let hs: vec2f = glass_profile(numbers.transform.w, x);
     var s: f32 = 0.0;

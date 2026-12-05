@@ -42,7 +42,7 @@ pub struct ImageOptions {
     /// Device pixels per logical pixel (2.0 for HiDPI). 1 by default.
     pub scale: f32,
     /// The file format. `Auto` (the default): from the file's extension,
-    /// PNG in memory. The encoders come from [`Ui::decoders`] (the image
+    /// PNG in memory. The encoders come from `Ui::decoders` (the image
     /// registry), so an app can add its own.
     pub format: ImageFormat,
     /// 1 (smallest) to 100 (best), for lossy formats (JPEG). 90 by default.

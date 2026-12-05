@@ -771,7 +771,7 @@ impl RendererKind {
 /// variant ([`GpuRenderer`] is one of them, by OS). To have two GPU
 /// backends in one build (Vulkan next to Direct3D 12 on Windows: rf-vulkan
 /// has `create_win32_target` for it), add a variant here, its arm in
-/// [`Renderer::try_new`] and in the `match`es below. The choice itself is
+/// `Renderer::try_new` and in the `match`es below. The choice itself is
 /// [`RendererKind::order`].
 pub enum Renderer {
     /// [`GpuRenderer`]: Vulkan or Metal.

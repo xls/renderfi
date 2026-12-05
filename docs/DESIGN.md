@@ -3874,7 +3874,7 @@ Cost, measured (best of 12 runs each, before and after, `cargo test
 --release -p rf-text --test layout -- --ignored perf`): layout of 10,000
 Latin characters 188 µs and 187 µs; the same with many ligatures 257 µs and
 260 µs; a 50-character paragraph 3.17 µs and 3.17 µs. The terminal and
-textarea benches (`apps/vterm/examples/bench.rs`,
+textarea benches (`apps/vterm/examples/vterm_bench.rs`,
 `crates/renderfi/examples/notes.rs`) show the same UI times before and
 after, within the spread of the runs.
 
@@ -4619,7 +4619,7 @@ table. The rules:
    (plain lines) to 2.5 ms (a new color every 4 cells); typing (one row
    changes) about 0.3 ms, nearly all of it the display list (the layout
    of the changed row takes 0.02 ms); see
-   `cargo run --release -p vterm --example bench`.
+   `cargo run --release -p vterm --example vterm_bench`.
    The font is the system's monospace font at a size in points, and the
    cell comes from its metrics rounded to device pixels, as in ghostty;
    box drawing, blocks, Powerline and braille are shapes on a per-row

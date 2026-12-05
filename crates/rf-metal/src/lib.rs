@@ -45,6 +45,8 @@
 //! view, memoryless 3D images, no vsync switch). It is **not tested yet**.
 //!
 //! The shaders are in `shaders/msl/` (see `shaders.rs`).
+// the items the docs above link to exist only on Apple systems
+#![cfg_attr(not(target_vendor = "apple"), allow(rustdoc::broken_intra_doc_links))]
 #![cfg(target_vendor = "apple")]
 
 mod layer;

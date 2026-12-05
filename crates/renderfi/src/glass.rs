@@ -402,7 +402,7 @@ impl crate::Ui {
     ///
     /// - The alpha of the box-shadow of a glass with `glass-shadow: auto`
     ///   follows: stronger over text and pictures, weaker over a plain
-    ///   light page ([`shadow_factor`]).
+    ///   light page (`shadow_factor`).
     /// - A small glass (shorter side under 64px) with `glass-tint: auto`
     ///   turns dark over a dark backdrop (luminance under 0.45) and light
     ///   over a light one (over 0.55): its tint moves in 150 ms, and

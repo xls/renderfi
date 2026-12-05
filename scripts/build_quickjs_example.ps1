@@ -102,7 +102,8 @@ try {
     }
 
     # the generated bindings and the host
-    $inc = @("/I$qjs", "/Iinclude", "/Ibindings\quickjs", "/Iexamples\quickjs")
+    # QuickJS is upstream code: /external:I with /external:W0 keeps its warnings out of ours
+    $inc = @("/external:W0", "/external:I$qjs", "/Iinclude", "/Ibindings\quickjs", "/Iexamples\quickjs")
     $flags = @("/nologo", "/std:c++17", "/O2", "/MD", "/EHsc", "/utf-8", "/W4", "/D_CRT_SECURE_NO_WARNINGS") + $inc
     $object = "$out\renderfi_qjs.obj"
     $stale = -not (Test-Path $object)

@@ -17,7 +17,7 @@
 //! - `RF_PLATFORM=x11|wayland|macos|headless`: force a backend.
 //! - `RF_PLATFORM_LOG=1`: also print what the backend does.
 //!
-//! Run: `cargo run -p rf-platform --example window`
+//! Run: `cargo run -p rf-platform --example platform_window`
 
 use std::time::Duration;
 use rf_util::time::Instant;

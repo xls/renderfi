@@ -72,6 +72,8 @@
 //! everything else is autoreleased. [`Pool`] is an autorelease pool for a
 //! scope; [`Obj`] holds one reference and releases it on drop.
 
+// the items the docs above link to exist only on Apple systems
+#![cfg_attr(not(target_vendor = "apple"), allow(rustdoc::broken_intra_doc_links))]
 #![cfg(target_vendor = "apple")]
 
 use std::ffi::{CStr, c_char, c_void};

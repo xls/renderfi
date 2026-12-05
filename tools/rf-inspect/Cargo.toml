@@ -9,6 +9,9 @@ publish = false
 [[bin]]
 name = "rf-inspect"
 path = "src/main.rs"
+# its docs would go where the docs of the library rf-inspect go (cargo doc
+# warns: output filename collision); the tool's help is `rf-inspect --help`
+doc = false
 
 [dependencies]
 # only the client: no UI code is built for the tool

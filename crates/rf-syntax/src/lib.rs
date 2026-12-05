@@ -3,7 +3,7 @@
 //! - [`regex`]: a regex engine with no backtracking (a lazy DFA and a Pike
 //!   VM over one Thompson NFA). The tokenizer and the editor's find and
 //!   replace use it.
-//! - [`grammar`]: languages as small data files (states with regex rules
+//! - [`grammar`](mod@grammar): languages as small data files (states with regex rules
 //!   and word lists) and the line tokenizer. Built in: Rust, C/C++, JSON,
 //!   CSS, XML/RFML/HTML, Markdown, GLSL/HLSL/WGSL, Python and
 //!   JavaScript/TypeScript. [`grammar()`] finds one by name or extension;

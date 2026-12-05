@@ -19,5 +19,5 @@ rf-render = { path = "../rf-render", features = ["cpu-renderer", "svg-filters"] 
 rf-widgets = { path = "../rf-widgets" }
 rf-nodegraph = { path = "../rf-nodegraph" }
 renderfi = { path = "../renderfi", features = ["cpu-renderer"] }
-# only for examples/window.rs: the library takes raw window handles
+# only for examples/vulkan_window.rs: the library takes raw window handles
 rf-platform = { path = "../rf-platform" }

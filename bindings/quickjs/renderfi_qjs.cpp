@@ -476,7 +476,6 @@ JSClassID g_classSignal = 0; // a signal handle
 
 Rt* rt(JSContext* js) { return static_cast<Rt*>(JS_GetContextOpaque(js)); }
 
-inline JSAtom atomOf(JSContext* js, const char* idx) { return rt(js)->atoms[std::atoi(idx)]; }
 inline JSAtom atomOf(JSContext* js, int idx) { return rt(js)->atoms[idx]; }
 
 // The host's error hook and after-call hook.
@@ -683,115 +682,6 @@ const EnumName kN_RfResult[] = {
     {"errorFeatureNotPresent", -14},
 };
 const EnumTable kE_RfResult = {"Result", kN_RfResult, 18, false};
-
-const EnumName kN_RfStructureType[] = {
-    {"contextCreateInfo", 1},
-    {"typeInfo", 2},
-    {"propertyInfo", 3},
-    {"renderToImageInfo", 4},
-    {"typeCreateInfo", 5},
-    {"nativeWidgetInfo", 6},
-    {"inputEvent", 7},
-    {"action", 8},
-    {"widgetEvent", 9},
-    {"widgetState", 10},
-    {"textStyle", 11},
-    {"textMetrics", 12},
-    {"textLine", 13},
-    {"scrollToInfo", 14},
-    {"propertyDesc", 15},
-    {"propertyField", 16},
-    {"eventDesc", 17},
-    {"eventInfo", 18},
-    {"nodeBox", 19},
-    {"command", 20},
-    {"extensionProperties", 21},
-    {"codeDiagnostic", 22},
-    {"codeMarker", 23},
-    {"codeEvent", 24},
-    {"appCreateInfo", 25},
-    {"windowCreateInfo", 26},
-    {"windowState", 27},
-    {"appEvent", 28},
-    {"fileDialogInfo", 29},
-    {"documentPolicy", 30},
-    {"documentInfo", 31},
-    {"nativeWidgetInspectInfo", 32},
-    {"diagnostic", 33},
-    {"propertyEvent", 34},
-    {"scene3d", 35},
-    {"draw3d", 36},
-    {"targetPass", 37},
-    {"undoState", 38},
-    {"gridEvent", 39},
-    {"gridColumn", 40},
-    {"propertyValue", 41},
-    {"nodeCreateInfo", 42},
-    {"toolsInfo", 43},
-    {"fetchInfo", 44},
-    {"fetchEvent", 45},
-    {"socketInfo", 46},
-    {"socketEvent", 47},
-    {"storeInfo", 48},
-    {"storeCollectionInfo", 49},
-    {"storeWriteInfo", 50},
-    {"storeQueryInfo", 51},
-    {"storeViewInfo", 52},
-    {"scriptInfo", 53},
-    {"scriptHostInfo", 54},
-    {"scriptDiagnostic", 55},
-    {"nodeGraphViewInfo", 56},
-    {"nodeGraphView", 57},
-    {"nodeGraphPointInfo", 58},
-    {"motionInfo", 59},
-    {"nativeWidgetSelectInfo", 60},
-    {"clipboardContent", 61},
-    {"pluginContext", 62},
-    {"pluginInfo", 63},
-    {"pluginLoadInfo", 64},
-    {"pluginState", 65},
-    {"functionInfo", 66},
-    {"textProviderInfo", 67},
-    {"imageProviderInfo", 68},
-    {"scriptQuery", 69},
-    {"scriptAnswer", 70},
-    {"scriptCompileInfo", 71},
-    {"scriptArtifact", 72},
-    {"codeEditorScriptInfo", 73},
-    {"compileScriptsInfo", 74},
-    {"widgetCheckInfo", 75},
-    {"widgetProblem", 76},
-    {"signalWrite", 77},
-    {"watchInfo", 78},
-    {"signalChange", 79},
-    {"cancelGroupInfo", 80},
-    {"cssEnvInfo", 81},
-    {"navigateInfo", 81},
-    {"routeInfo", 82},
-    {"observerInfo", 83},
-    {"observerEntry", 84},
-    {"formatInfo", 85},
-    {"localeInfo", 86},
-    {"scrollToIndexInfo", 87},
-    {"virtualRange", 88},
-    {"textEditInfo", 89},
-    {"textFormat", 90},
-    {"textSelection", 91},
-    {"beforeInput", 92},
-    {"savedStateInfo", 93},
-    {"mathEditInfo", 94},
-    {"mathEditState", 95},
-    {"mediaSignalInfo", 96},
-    {"terminalInfo", 97},
-    {"terminalFindInfo", 98},
-    {"measureTextInfo", 99},
-    {"shareInfo", 100},
-    {"credentialInfo", 101},
-    {"hapticInfo", 102},
-    {"biometricInfo", 103},
-    {"toastInfo", 104},
-};
-const EnumTable kE_RfStructureType = {"StructureType", kN_RfStructureType, 105, false};
 
 const EnumName kN_RfInputType[] = {
     {"pointerMove", 0},
@@ -1095,13 +985,6 @@ const EnumName kN_RfEditCommand[] = {
 };
 const EnumTable kE_RfEditCommand = {"EditCommand", kN_RfEditCommand, 6, false};
 
-const EnumName kN_RfWidgetSelectKind[] = {
-    {"none", 0},
-    {"whole", 1},
-    {"own", 2},
-};
-const EnumTable kE_RfWidgetSelectKind = {"WidgetSelectKind", kN_RfWidgetSelectKind, 3, false};
-
 const EnumName kN_RfRegionStateFlags[] = {
     {"selected", 1},
     {"hover", 2},
@@ -1201,42 +1084,6 @@ const EnumName kN_RfCommandType[] = {
     {"setStyle", 7},
 };
 const EnumTable kE_RfCommandType = {"CommandType", kN_RfCommandType, 8, false};
-
-const EnumName kN_RfFeatureFlags[] = {
-    {"widgets", 1},
-    {"codeEditor", 2},
-    {"languageServer", 4},
-    {"tools", 8},
-    {"accessibility", 16},
-    {"sandbox", 32},
-    {"components", 64},
-    {"htmlPreset", 128},
-    {"inspect", 256},
-    {"animations", 512},
-    {"bidi", 1024},
-    {"colorEmoji", 2048},
-    {"systemFonts", 4096},
-    {"defaultFonts", 8192},
-    {"jpeg", 16384},
-    {"webp", 32768},
-    {"gif", 65536},
-    {"tiff", 131072},
-    {"bmp", 262144},
-    {"ico", 524288},
-    {"tga", 1048576},
-    {"qoi", 2097152},
-    {"psd", 4194304},
-    {"hdr", 8388608},
-    {"dds", 16777216},
-    {"store", 134217728},
-    {"cpuRenderer", 33554432},
-    {"net", 67108864},
-    {"nodeGraph", 268435456},
-    {"router", 536870912},
-    {"intl", 1073741824},
-    {"contenteditable", 2147483648},
-};
-const EnumTable kE_RfFeatureFlags = {"FeatureFlags", kN_RfFeatureFlags, 32, true};
 
 const EnumName kN_RfRendererPreference[] = {
     {"auto", 0},
@@ -1613,11 +1460,6 @@ const EnumName kN_RfPluginLoadFlags[] = {
     {"copy", 1},
 };
 const EnumTable kE_RfPluginLoadFlags = {"PluginLoadFlags", kN_RfPluginLoadFlags, 1, true};
-
-const EnumName kN_RfImageProviderFlags[] = {
-    {"first", 1},
-};
-const EnumTable kE_RfImageProviderFlags = {"ImageProviderFlags", kN_RfImageProviderFlags, 1, true};
 
 const EnumName kN_RfShade[] = {
     {"flat", 0},

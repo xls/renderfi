@@ -1594,7 +1594,9 @@ vec4 glass(vec2 p, uint flags) {
     float thickness = numbers.bounds.w;
     float x = 1.0;
     if (edge > 0.0) {
-        x = clamp(-dist / edge, 0.001, 1.0);
+        // (never nearer the edge than half a device pixel: no stairs on
+        // the edge, rf-render/src/glass.rs, `FOOTPRINT`)
+        x = clamp(max(-dist, 0.5 * g_len) / edge, 0.001, 1.0);
     }
     vec2 hs = glass_profile(numbers.transform.w, x);
     float s = 0.0;
