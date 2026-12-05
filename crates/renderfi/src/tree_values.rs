@@ -33,11 +33,11 @@ pub(crate) fn uses_tree(value: &str) -> bool {
 }
 
 /// The value must go through the cascade to be read: it has one of the
-/// functions, or an `if()` (rf-markup chooses its branch with the node's
-/// variables).
+/// functions, an `if()` (rf-markup chooses its branch with the node's
+/// variables), or `env(device-tilt-*)` (tilt.rs).
 pub(crate) fn needs_cascade(value: &str) -> bool {
     let b = value.as_bytes();
-    uses_tree(value) || b.windows(3).enumerate().any(|(i, w)| w.eq_ignore_ascii_case(b"if(") && (i == 0 || !matches!(b[i - 1], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_')))
+    uses_tree(value) || crate::tilt::reads_tilt(value) || b.windows(3).enumerate().any(|(i, w)| w.eq_ignore_ascii_case(b"if(") && (i == 0 || !matches!(b[i - 1], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_')))
 }
 
 /// `value` with `attr()`, `sibling-index()` and `sibling-count()` put in

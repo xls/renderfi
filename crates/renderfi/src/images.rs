@@ -519,7 +519,8 @@ impl Ui {
     }
 
     /// Seconds until an animated image shows its next frame, a scroll
-    /// snaps at the end of a wheel burst, a long press fires, or a timer of
+    /// snaps at the end of a wheel burst, a long press fires, the device's
+    /// tilt that the styles read moves on (`env(device-tilt-*)`), or a timer of
     /// a native widget is due (`WidgetCx::request_tick_at`); `None` when nothing waits. An
     /// event loop that sleeps until the next event wakes up after this long
     /// and calls `update` (rf-app's `AppWindow::timeout` does). Paused,
@@ -532,7 +533,7 @@ impl Ui {
         });
         // decodes that run in `update` (no decode threads): soon again
         let decoding = (self.loader.queue.threads() == 0 && self.images_loading() > 0).then_some(0.0);
-        waits.chain(self.scroll_wait()).chain(self.motion_event_wait()).chain(self.native_wait()).chain(self.gesture_wait()).chain(self.script_wait()).chain(decoding).reduce(f64::min)
+        waits.chain(self.scroll_wait()).chain(self.motion_event_wait()).chain(self.native_wait()).chain(self.gesture_wait()).chain(self.script_wait()).chain(self.tilt_wait()).chain(decoding).reduce(f64::min)
     }
 
     fn finish_load(&mut self, name: &str, r: Result<Decoded, Error>) -> Result<(), Error> {

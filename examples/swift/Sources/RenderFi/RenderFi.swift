@@ -3771,12 +3771,20 @@ public struct UiStyles {
         return res__
     }
 
-    /// Set what CSS env() reads: the safe area insets, the title bar area and the part the keyboard on the screen covers. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window.
+    /// Set what CSS env() reads: the safe area insets, the title bar area, the part the keyboard on the screen covers and the tilt of the device. Only the nodes whose styles use env() are styled again (for the tilt: only those that read env(device-tilt-*)). The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window. The rfRun loop does it by itself.
     @discardableResult public func setCssEnv(_ pInfo: RfCssEnvInfo) throws -> Int32 {
         var pInfo_ = pInfo
         pInfo_.sType = RF_STRUCTURE_TYPE_CSS_ENV_INFO
         let res__ = try ui.check(rfSetCssEnv(ui.handle, &pInfo_), "rfSetCssEnv")
         return res__
+    }
+
+    /// True while a computed style reads env(device-tilt-x) or env(device-tilt-y) and the user did not ask for reduced motion. A host with its own window layer runs the device's motion sensor only then (it costs battery) and gives its readings with rfSetCssEnv; it asks after each rfUpdate. The rfRun loop does it by itself.
+    public func getDeviceTiltWanted() throws -> RfBool32 {
+        var pWanted_ = RfBool32()
+        let res__ = try ui.check(rfGetDeviceTiltWanted(ui.handle, &pWanted_), "rfGetDeviceTiltWanted")
+        _ = res__
+        return pWanted_
     }
 
     /// Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).

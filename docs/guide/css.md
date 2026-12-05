@@ -597,8 +597,8 @@ These units become pixels when the style is computed, so layout pays nothing for
 A stylesheet that uses `vw`, `vh`, `vmin` or `vmax` (in any form) makes a window resize restyle every node (as a media query that changes does); without them a resize restyles only the root.
 On the web build the canvas has the size of the visible page, so the viewport units measure what a browser calls the dynamic viewport.
 
-`env(name)` and `env(name, fallback)` give a length that the platform reports. `safe-area-inset-top`, `-right`, `-bottom` and `-left` are the parts of the window that a notch, round corners or a home bar cover; they are 0 on a desktop window. `titlebar-area-x`, `-y`, `-width` and `-height` are the title bar area of a window whose content goes under its title bar; while there is none, `env()` gives the fallback (0 without one). `keyboard-inset-top`, `-right`, `-bottom`, `-left`, `-width` and `-height` are the box the keyboard on the screen covers (the web's VirtualKeyboard API: the edges and the size of its box); they are 0 while no such keyboard shows (iOS, Android and the web build report it; see [the keyboard on the screen](#the-keyboard-on-the-screen)). A name that renderfi does not know gives the fallback; without a fallback the value is an error. `env()` goes in every length, also inside `calc()`, `min()`, `max()` and `clamp()`.
-The host sets the values with `ui.set_css_env(CssEnv { safe_area, titlebar_area, keyboard })` (C: `rfSetCssEnv` with an `RfCssEnvInfo`). rf-app's window sets the safe area and the keyboard's box from the platform (`Window::safe_area`, `Window::keyboard_rect`): the web build reads the browser's own `env(safe-area-inset-*)`, and a desktop window has none. A change styles again only the nodes whose styles read `env()`.
+`env(name)` and `env(name, fallback)` give a value that the platform reports: a length, or an angle for the tilt. `safe-area-inset-top`, `-right`, `-bottom` and `-left` are the parts of the window that a notch, round corners or a home bar cover; they are 0 on a desktop window. `titlebar-area-x`, `-y`, `-width` and `-height` are the title bar area of a window whose content goes under its title bar; while there is none, `env()` gives the fallback (0 without one). `keyboard-inset-top`, `-right`, `-bottom`, `-left`, `-width` and `-height` are the box the keyboard on the screen covers (the web's VirtualKeyboard API: the edges and the size of its box); they are 0 while no such keyboard shows (iOS, Android and the web build report it; see [the keyboard on the screen](#the-keyboard-on-the-screen)). `device-tilt-x` and `device-tilt-y` are angles: the tilt of a phone or a tablet ([the device's tilt](#the-devices-tilt)). A name that renderfi does not know gives the fallback; without a fallback the value is an error. `env()` goes in every length, also inside `calc()`, `min()`, `max()` and `clamp()`.
+The host sets the values with `ui.set_css_env(CssEnv { safe_area, titlebar_area, keyboard, device_tilt, .. })` (C: `rfSetCssEnv` with an `RfCssEnvInfo`). rf-app's window sets the safe area and the keyboard's box from the platform (`Window::safe_area`, `Window::keyboard_rect`): the web build reads the browser's own `env(safe-area-inset-*)`, and a desktop window has none. A change styles again only the nodes whose styles read `env()`.
 
 ```css
 .toolbar {
@@ -607,6 +607,30 @@ The host sets the values with `ui.set_css_env(CssEnv { safe_area, titlebar_area,
   height: calc(44px + env(safe-area-inset-top));
 }
 .titlebar { height: env(titlebar-area-height, 32px) }
+```
+
+### The device's tilt
+
+`env(device-tilt-x)` and `env(device-tilt-y)` are the tilt of the device in degrees, from -90 to 90 (`deg` angles: they go in `rotate`, `transform`, `glass-light-angle`, `hue-rotate()` and every other angle; `calc(env(device-tilt-x) / 1deg * 1px)` makes a length of it).
+
+- **The axes** are those of the screen as the UI is shown: x goes to the right, y goes up, and z comes out of the screen toward the user. They turn with the screen when the device turns to landscape.
+- **`device-tilt-x`** is the turn around the x axis. It grows when the top edge of the screen comes toward the user (and the bottom edge goes away).
+- **`device-tilt-y`** is the turn around the y axis. It grows when the right edge goes away from the user (and the left edge comes toward the user).
+- **The neutral pose** (0, 0) is the pose the device had when the sensor started: when the first style began to read the tilt, or when the app came back to the screen. Only where the screen faces counts: a turn in the screen's own plane is no tilt. Past 90 degrees the value stays at 90 (or -90).
+- **No sensor**: on a desktop, in a browser without `DeviceOrientationEvent`, and before the first reading, `env()` gives its fallback (`env(device-tilt-x, 10deg)`), or `0deg` without one.
+- **Reduced motion**: when the user asks for reduced motion, both values are 0 (not the fallback), and the sensor does not run.
+
+The values are smoothed (a low-pass filter with a time constant of 0.08 s), change at most 30 times a second, and a change of less than 0.1 degree is no change. A new value styles again only the nodes whose styles read it; a device that lies still costs nothing.
+
+The sensor runs only while a computed style reads `env(device-tilt-*)` and the window is shown: it costs battery. rf-app starts and stops it (`Ui::device_tilt_wanted`, `Platform::want_device_tilt`). The sensors are iOS Core Motion (the device's attitude), Android the game rotation vector, and the web `deviceorientation` events; iOS Safari sends these only after the user allowed them, and the page asks at the first tap after a style reads the tilt (see [the web](../platforms/web.md), "The device's tilt"). A host with its own window gives the readings with `ui.set_device_tilt(Some([x, y]))` (or `CssEnv::device_tilt`; C: `hasDeviceTilt`, `deviceTiltX`, `deviceTiltY` of `RfCssEnvInfo`) and runs the sensor while `ui.device_tilt_wanted()` (C: `rfGetDeviceTiltWanted`) is true. A test does the same, or injects readings into the headless platform (`Platform::inject_device_tilt`).
+
+`env()` is put in where the style is computed, as `var()` is, so the tilt goes in any property. A node whose style reads it gets a style of its own (not one shared with alike nodes). It does not work inside `@keyframes`.
+
+```css
+/* a card that leans with the device */
+.card { transform: perspective(600px) rotateX(env(device-tilt-x)) rotateY(env(device-tilt-y)) }
+/* a light that moves with it */
+.panel { glass-light-angle: calc(-45deg + env(device-tilt-y) * 2) }
 ```
 
 ### The keyboard on the screen

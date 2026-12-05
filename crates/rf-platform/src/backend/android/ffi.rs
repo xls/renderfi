@@ -1,7 +1,7 @@
 //! The NDK names the Android backend uses: `libandroid` (the native
 //! activity, the looper, input, windows, the configuration, the
-//! choreographer) and `liblog`. Written by hand from the NDK headers; this
-//! file holds no logic. All of it is public, stable NDK API (API 29+).
+//! choreographer, the sensors) and `liblog`. Written by hand from the NDK
+//! headers; this file holds no logic. All of it is public, stable NDK API (API 29+).
 
 #![allow(non_camel_case_types, non_snake_case, dead_code)]
 
@@ -13,6 +13,23 @@ pub type AInputEvent = c_void;
 pub type ALooper = c_void;
 pub type AConfiguration = c_void;
 pub type AChoreographer = c_void;
+pub type ASensorManager = c_void;
+pub type ASensor = c_void;
+pub type ASensorEventQueue = c_void;
+
+/// `ASensorEvent` (android/sensor.h): 104 bytes; `data` holds the values.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ASensorEvent {
+    pub version: i32,
+    pub sensor: i32,
+    pub kind: i32,
+    pub reserved0: i32,
+    pub timestamp: i64,
+    pub data: [f32; 16],
+    pub flags: u32,
+    pub reserved1: [i32; 3],
+}
 
 pub type ActivityFn = Option<unsafe extern "C" fn(activity: *mut ANativeActivity)>;
 pub type WindowFn = Option<unsafe extern "C" fn(activity: *mut ANativeActivity, window: *mut ANativeWindow)>;
@@ -121,6 +138,15 @@ unsafe extern "C" {
     pub fn AConfiguration_fromAssetManager(config: *mut AConfiguration, assets: *mut c_void);
     pub fn AConfiguration_getDensity(config: *mut AConfiguration) -> i32;
     pub fn AConfiguration_getUiModeNight(config: *mut AConfiguration) -> i32;
+
+    pub fn ASensorManager_getInstance() -> *mut ASensorManager;
+    pub fn ASensorManager_getDefaultSensor(manager: *mut ASensorManager, kind: c_int) -> *const ASensor;
+    pub fn ASensorManager_createEventQueue(manager: *mut ASensorManager, looper: *mut ALooper, ident: c_int, callback: LooperCallback, data: *mut c_void) -> *mut ASensorEventQueue;
+    pub fn ASensorManager_destroyEventQueue(manager: *mut ASensorManager, queue: *mut ASensorEventQueue) -> c_int;
+    pub fn ASensorEventQueue_enableSensor(queue: *mut ASensorEventQueue, sensor: *const ASensor) -> c_int;
+    pub fn ASensorEventQueue_disableSensor(queue: *mut ASensorEventQueue, sensor: *const ASensor) -> c_int;
+    pub fn ASensorEventQueue_setEventRate(queue: *mut ASensorEventQueue, sensor: *const ASensor, usec: i32) -> c_int;
+    pub fn ASensorEventQueue_getEvents(queue: *mut ASensorEventQueue, events: *mut ASensorEvent, count: usize) -> isize;
 
     pub fn AChoreographer_getInstance() -> *mut AChoreographer;
     pub fn AChoreographer_postFrameCallback64(choreographer: *mut AChoreographer, callback: FrameCallback64, data: *mut c_void);

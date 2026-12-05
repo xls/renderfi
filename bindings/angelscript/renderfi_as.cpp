@@ -599,7 +599,7 @@ struct M_RfScrollToInfo {
     m.behavior = c.behavior;
 }
 
-// What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports.
+// What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, the title bar area of a window whose content goes under the title bar, the part the keyboard on the screen covers, and the tilt of the device. Zero it, set sType, then what the platform reports.
 struct M_RfCssEnvInfo {
     float safeAreaInsetTop{};
     float safeAreaInsetRight{};
@@ -611,6 +611,9 @@ struct M_RfCssEnvInfo {
     M_RfRect keyboardArea;
     float keyboardSlideSeconds{};
     float keyboardSlideCurve[4]{};
+    bool hasDeviceTilt{};
+    float deviceTiltX{};
+    float deviceTiltY{};
 };
 [[maybe_unused]] inline void toC(const M_RfCssEnvInfo& m, RfCssEnvInfo& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_CSS_ENV_INFO;
@@ -625,6 +628,9 @@ struct M_RfCssEnvInfo {
     toC(m.keyboardArea, c.keyboardArea, s);
     c.keyboardSlideSeconds = (float)(m.keyboardSlideSeconds);
     for (int i = 0; i < 4; i++) c.keyboardSlideCurve[i] = (float)(m.keyboardSlideCurve[i]);
+    c.hasDeviceTilt = (RfBool32)((m.hasDeviceTilt) ? 1 : 0);
+    c.deviceTiltX = (float)(m.deviceTiltX);
+    c.deviceTiltY = (float)(m.deviceTiltY);
 }
 [[maybe_unused]] inline void fromC(const RfCssEnvInfo& c, M_RfCssEnvInfo& m) {
     m.safeAreaInsetTop = (float)(c.safeAreaInsetTop);
@@ -637,6 +643,9 @@ struct M_RfCssEnvInfo {
     fromC(c.keyboardArea, m.keyboardArea);
     m.keyboardSlideSeconds = (float)(c.keyboardSlideSeconds);
     for (int i = 0; i < 4; i++) m.keyboardSlideCurve[i] = (float)(c.keyboardSlideCurve[i]);
+    m.hasDeviceTilt = (c.hasDeviceTilt) != 0;
+    m.deviceTiltX = (float)(c.deviceTiltX);
+    m.deviceTiltY = (float)(c.deviceTiltY);
 }
 
 // How rfScrollToIndex shows a row of a virtual repeat.
@@ -6305,6 +6314,14 @@ void g_rfSetCssEnv(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfSetCssEnv", r); return; }
 }
 
+void g_rfGetDeviceTiltWanted(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfBool32 o1{};
+    RfResult r = rfGetDeviceTiltWanted(self, &o1);
+    if (r < 0) { fail("rfGetDeviceTiltWanted", r); return; }
+    gen->SetReturnByte((o1) ? 1 : 0);
+}
+
 void g_rfSetSubpixelOrder(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     RfSubpixelOrder v0 = (RfSubpixelOrder)(int32_t)gen->GetArgDWord(0);
@@ -10487,6 +10504,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"CssEnvInfo", "bool hasKeyboardArea", asOFFSET(M_RfCssEnvInfo, hasKeyboardArea)},
         {"CssEnvInfo", "Rect keyboardArea", asOFFSET(M_RfCssEnvInfo, keyboardArea)},
         {"CssEnvInfo", "float keyboardSlideSeconds", asOFFSET(M_RfCssEnvInfo, keyboardSlideSeconds)},
+        {"CssEnvInfo", "bool hasDeviceTilt", asOFFSET(M_RfCssEnvInfo, hasDeviceTilt)},
+        {"CssEnvInfo", "float deviceTiltX", asOFFSET(M_RfCssEnvInfo, deviceTiltX)},
+        {"CssEnvInfo", "float deviceTiltY", asOFFSET(M_RfCssEnvInfo, deviceTiltY)},
         {"ScrollToIndexInfo", "ScrollAlign align", asOFFSET(M_RfScrollToIndexInfo, align)},
         {"ScrollToIndexInfo", "ScrollBehavior behavior", asOFFSET(M_RfScrollToIndexInfo, behavior)},
         {"ScrollToIndexInfo", "bool focus", asOFFSET(M_RfScrollToIndexInfo, focus)},
@@ -11478,6 +11498,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"UiStyles", nullptr, "bool matchMedia(const string &in query)", g_rfMatchMedia, 0},
         {"UiStyles", nullptr, "void setMediaSignal(const MediaSignalInfo &in info)", g_rfSetMediaSignal, 0},
         {"UiStyles", nullptr, "void setCssEnv(const CssEnvInfo &in info)", g_rfSetCssEnv, 0},
+        {"UiStyles", nullptr, "bool getDeviceTiltWanted()", g_rfGetDeviceTiltWanted, 0},
         {"UiStyles", nullptr, "void setSubpixelOrder(SubpixelOrder order)", g_rfSetSubpixelOrder, 0},
         {"UiStyles", nullptr, "void setTextContrast(float contrast)", g_rfSetTextContrast, 0},
         {"Context", nullptr, "void setClipboardKeys(bool enabled)", g_rfSetClipboardKeys, 0},
@@ -12795,8 +12816,11 @@ const DocEntry kDocs[] = {
     {"CredentialInfo::service", "What the secret is for: the app's id ('org.example.Notes'), a part of it, or a domain for RF_CREDENTIAL_KIND_WEB. Not empty."},
     {"CredentialKind", "What kind of secret, where the system makes a difference (the Keychain of macOS and iOS); elsewhere both are the same."},
     {"CredentialStore", "Where the credential functions keep secrets."},
-    {"CssEnvInfo", "What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports."},
+    {"CssEnvInfo", "What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, the title bar area of a window whose content goes under the title bar, the part the keyboard on the screen covers, and the tilt of the device. Zero it, set sType, then what the platform reports."},
+    {"CssEnvInfo::deviceTiltX", "The last reading in degrees: the turn of the device around the screen's x axis (to the right) since the pose it had when the sensor started; it grows when the top edge comes toward the user. The UI smooths the readings, takes at most 30 a second and clamps them to -90..90."},
+    {"CssEnvInfo::deviceTiltY", "The same around the screen's y axis (up); it grows when the right edge goes away from the user."},
     {"CssEnvInfo::get_keyboardSlideCurve", "The curve of that slide, as cubic-bezier(x1, y1, x2, y2). All 0: ease-out. (4 values)"},
+    {"CssEnvInfo::hasDeviceTilt", "True while the device's motion sensor runs and gave a reading: then deviceTiltX and deviceTiltY are env(device-tilt-x) and env(device-tilt-y). Else these give their fallback (0 without one)."},
     {"CssEnvInfo::hasKeyboardArea", "True while a keyboard on the screen covers a part of the window (iOS): then keyboardArea is that part, for env(keyboard-inset-top, -right, -bottom, -left, -width, -height). Else these are 0."},
     {"CssEnvInfo::hasTitlebarArea", "True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback."},
     {"CssEnvInfo::keyboardArea", "Logical pixels, from the window's top-left corner."},
@@ -14353,10 +14377,11 @@ const DocEntry kDocs[] = {
     {"UiStorage::removeItem", "Remove a key. RF_EMPTY when it was not there."},
     {"UiStorage::setItem", "Store a value (the file is written at once). RF_ERROR_IO when it cannot be written or the store would hold more than 5 MiB."},
     {"UiStyles", "Stylesheets, skins, the color scheme, media queries and the look of text (like `document.styleSheets` and `matchMedia`)."},
+    {"UiStyles::getDeviceTiltWanted", "True while a computed style reads env(device-tilt-x) or env(device-tilt-y) and the user did not ask for reduced motion. A host with its own window layer runs the device's motion sensor only then (it costs battery) and gives its readings with rfSetCssEnv; it asks after each rfUpdate. The rfRun loop does it by itself."},
     {"UiStyles::matchMedia", "Test a media query now, like window.matchMedia(query).matches on the web. The query is what follows @media: '(width < 600px) and (pointer: coarse)', with the features of @media. It is tested against the viewport of the last rfUpdate and the settings of now (the color scheme, the contrast, the pointer, the scale). To follow changes, use rfSetMediaSignal. RF_ERROR_PARSE for a query that does not parse; rfGetLastError says where and names the features there are."},
     {"UiStyles::measureText", "Measure a text without a layout pass, like measureText of a canvas or a hidden span on the web (fitted titles, labels drawn on a canvas). The numbers are the size a span with pInfo->pStyle gets alone in a box below pInfo->parent: the same fonts, fallbacks, family lists, letter-spacing, wrapping and rounding as layout (widths in 1/64 px; heights in 1/64 px on a page of the HTML preset, else whole pixels). The same style and text again cost a lookup. The same as Ui::measure_text in Rust. Before the first rfUpdate the text inherits the defaults. RF_ERROR_UNKNOWN_PROPERTY for an unknown property and RF_ERROR_TYPE_MISMATCH for a value that cannot be read (rfGetLastError says which), RF_ERROR_INVALID_HANDLE for a parent that is not a node."},
     {"UiStyles::set", "Add or replace a named stylesheet (replacing keeps its cascade position: themes)."},
-    {"UiStyles::setCssEnv", "Set what CSS env() reads: the safe area insets, the title bar area and the part the keyboard on the screen covers. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window."},
+    {"UiStyles::setCssEnv", "Set what CSS env() reads: the safe area insets, the title bar area, the part the keyboard on the screen covers and the tilt of the device. Only the nodes whose styles use env() are styled again (for the tilt: only those that read env(device-tilt-*)). The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window. The rfRun loop does it by itself."},
     {"UiStyles::setFile", "Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings."},
     {"UiStyles::setMediaSignal", "Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why."},
     {"UiStyles::setPreferredColorScheme", "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)"},

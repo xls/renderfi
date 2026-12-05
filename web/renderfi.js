@@ -156,6 +156,8 @@ export async function instantiate(wasm, host) {
     // the page's life: beforeunload asks the user while the app has unsaved work
     rf_web_prevent_quit: (on) => host.preventQuit?.(on !== 0),
     rf_web_online: () => ((host.online?.() ?? globalThis.navigator?.onLine ?? true) ? 1 : 0),
+    // the device's tilt: deviceorientation events while the app wants them
+    rf_web_device_orientation: (on) => (host.deviceOrientation?.(on !== 0) ? 1 : 0),
     // saved state (window and dock layouts) in localStorage
     rf_web_storage_get: (kp, kl, out) => {
       let v = null;
@@ -834,6 +836,8 @@ export function domHost(canvas, gpu, options = {}) {
   // paste: while the paste keys are down, the `paste` event brings the text
   let pasteKey = false;
   let reads = [];
+  // deviceorientation on or off (set by `connect`)
+  let orientationSwitch = null;
 
   const host = {
     gpu,
@@ -963,6 +967,15 @@ export function domHost(canvas, gpu, options = {}) {
      * the hidden field again, so the phone shows its keyboard. Browsers
      * show it only for a focus inside the tap's own event.
      */
+    /**
+     * Send `deviceorientation` events to the program (on) or stop. False
+     * when the browser has none.
+     */
+    deviceOrientation(on) {
+      if (typeof DeviceOrientationEvent === "undefined") return false;
+      orientationSwitch?.(on);
+      return true;
+    },
     showKeyboard() {
       const target = keyTarget();
       if ((target === field && field.inputMode !== "text") || keyboardOpen) return;
@@ -1041,6 +1054,46 @@ export function domHost(canvas, gpu, options = {}) {
         visualViewport.addEventListener("scroll", viewport);
       }
 
+      // The device's tilt (rf-platform's Platform::device_tilt): the
+      // deviceorientation events while the app wants them, at most 30 a
+      // second, with the screen's turn. iOS Safari sends them only after
+      // the user allowed it (DeviceOrientationEvent.requestPermission), and
+      // asks only inside a tap: the first tap after the app wants the tilt
+      // asks. Until then, and when the user says no, env(device-tilt-*)
+      // gives its fallback.
+      let orientationOn = false;
+      let orientationAsk = false;
+      let orientationLast = -1e9;
+      const orientation = (e) => {
+        if (e.beta == null || e.gamma == null) return;
+        const now = performance.now();
+        if (now - orientationLast < 33) return;
+        orientationLast = now;
+        const angle = globalThis.screen?.orientation?.angle ?? window.orientation ?? 0;
+        x.rf_web_device_tilt(e.alpha ?? 0, e.beta, e.gamma, angle);
+      };
+      orientationSwitch = (on) => {
+        if (on === orientationOn) return;
+        orientationOn = on;
+        if (!on) {
+          window.removeEventListener("deviceorientation", orientation);
+          orientationAsk = false;
+          return;
+        }
+        window.addEventListener("deviceorientation", orientation);
+        // (iOS: the events come only once the user allowed them)
+        if (typeof DeviceOrientationEvent.requestPermission === "function") orientationAsk = true;
+      };
+      const askOrientation = () => {
+        if (!orientationAsk) return;
+        orientationAsk = false;
+        DeviceOrientationEvent.requestPermission()
+          .then((state) => {
+            if (state === "granted" && orientationOn) window.addEventListener("deviceorientation", orientation);
+          })
+          .catch(() => {});
+      };
+
       const queries = ["(prefers-color-scheme: dark)", "(prefers-reduced-motion: reduce)", "(prefers-contrast: more)"].map((q) => matchMedia(q));
       // the pointing devices, for the UI's @media (pointer), (hover), (any-pointer), (any-hover)
       const pointers = ["(pointer: coarse)", "(pointer: fine)", "(hover: hover)", "(any-pointer: coarse)", "(any-pointer: fine)", "(any-hover: hover)"].map((q) => matchMedia(q));
@@ -1068,8 +1121,16 @@ export function domHost(canvas, gpu, options = {}) {
         pointer(2, e, e.button);
         // a tap on a text field: the phone's keyboard (iOS also in touchend)
         if (device(e) !== 0) host.showKeyboard();
+        askOrientation();
       });
-      canvas.addEventListener("touchend", () => host.showKeyboard(), { passive: true });
+      canvas.addEventListener(
+        "touchend",
+        () => {
+          host.showKeyboard();
+          askOrientation();
+        },
+        { passive: true },
+      );
       canvas.addEventListener("pointercancel", (e) => pointer(4, e, 0));
       canvas.addEventListener("pointerleave", (e) => pointer(3, e, 0));
       canvas.addEventListener("pointermove", (e) => {

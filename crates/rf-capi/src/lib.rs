@@ -2593,11 +2593,28 @@ pub unsafe extern "C" fn rfSetCssEnv(context: RfContext, pInfo: *const RfCssEnvI
         let k = &info.keyboardArea;
         let keyboard = [k.x, k.y, k.width, k.height];
         let slide = renderfi::KeyboardSlide { seconds: info.keyboardSlideSeconds, curve: info.keyboardSlideCurve };
-        if !safe_area.iter().chain(&titlebar).chain(&keyboard).chain(&slide.curve).chain([&slide.seconds]).all(|v| v.is_finite()) {
-            return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetCssEnv: the insets, the title bar area, the keyboard area and its slide must be finite numbers");
+        let tilt = [info.deviceTiltX, info.deviceTiltY];
+        if !safe_area.iter().chain(&titlebar).chain(&keyboard).chain(&slide.curve).chain([&slide.seconds]).chain(&tilt).all(|v| v.is_finite()) {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetCssEnv: the insets, the title bar area, the keyboard area and its slide, and the device's tilt must be finite numbers");
         }
         let keyboard_slide = renderfi::KeyboardSlide { seconds: slide.seconds.max(0.0), ..slide };
-        ui.set_css_env(renderfi::CssEnv { safe_area, titlebar_area: (info.hasTitlebarArea != 0).then_some(titlebar), keyboard: (info.hasKeyboardArea != 0).then_some(keyboard), keyboard_slide });
+        let device_tilt = (info.hasDeviceTilt != 0).then_some(tilt);
+        ui.set_css_env(renderfi::CssEnv { safe_area, titlebar_area: (info.hasTitlebarArea != 0).then_some(titlebar), keyboard: (info.hasKeyboardArea != 0).then_some(keyboard), keyboard_slide, device_tilt });
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfGetDeviceTiltWanted(context: RfContext, pWanted: *mut RfBool32) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if pWanted.is_null() {
+            return crate::null_arg("pWanted");
+        }
+        unsafe { *pWanted = ui.device_tilt_wanted() as RfBool32 };
         RF_SUCCESS
     })
 }

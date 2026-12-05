@@ -261,6 +261,22 @@ pub trait BackendImpl {
     /// See `Platform::set_prevent_quit` (`crate::quit_prevented` has the
     /// value): for backends that must tell the system at once (the web).
     fn set_prevent_quit(&self, _prevent: bool) {}
+    /// Start (`true`) or stop the device's motion sensor (see
+    /// `Platform::want_device_tilt`). A reading wakes the loop. False:
+    /// this system has no such sensor.
+    fn set_device_tilt(&mut self, _on: bool) -> bool {
+        false
+    }
+    /// See `Platform::device_tilt`. Must be cheap.
+    fn device_tilt(&self) -> Option<[f32; 2]> {
+        None
+    }
+    /// See `Platform::device_tilt_running`.
+    fn device_tilt_running(&self) -> bool {
+        false
+    }
+    /// See `Platform::inject_device_tilt`. Only the headless backend takes it.
+    fn inject_device_tilt(&mut self, _tilt: Option<[f32; 2]>) {}
 }
 
 /// One window. Dropping it closes the window. It must stay safe to use

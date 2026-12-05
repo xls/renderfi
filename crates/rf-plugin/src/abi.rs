@@ -775,7 +775,7 @@ pub struct RfScrollToInfo {
     pub behavior: RfScrollBehavior,
 }
 
-/// What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports.
+/// What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, the title bar area of a window whose content goes under the title bar, the part the keyboard on the screen covers, and the tilt of the device. Zero it, set sType, then what the platform reports.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct RfCssEnvInfo {
@@ -797,6 +797,12 @@ pub struct RfCssEnvInfo {
     pub keyboardSlideSeconds: f32,
     /// The curve of that slide, as cubic-bezier(x1, y1, x2, y2). All 0: ease-out.
     pub keyboardSlideCurve: [f32; 4],
+    /// True while the device's motion sensor runs and gave a reading: then deviceTiltX and deviceTiltY are env(device-tilt-x) and env(device-tilt-y). Else these give their fallback (0 without one).
+    pub hasDeviceTilt: RfBool32,
+    /// The last reading in degrees: the turn of the device around the screen's x axis (to the right) since the pose it had when the sensor started; it grows when the top edge comes toward the user. The UI smooths the readings, takes at most 30 a second and clamps them to -90..90.
+    pub deviceTiltX: f32,
+    /// The same around the screen's y axis (up); it grows when the right edge goes away from the user.
+    pub deviceTiltY: f32,
 }
 
 /// How rfScrollToIndex shows a row of a virtual repeat.
@@ -4923,6 +4929,7 @@ pub type PFN_rfMeasureText = unsafe extern "C" fn(RfContext, *const RfMeasureTex
 pub type PFN_rfMatchMedia = unsafe extern "C" fn(RfContext, *const c_char, usize, *mut RfBool32) -> RfResult;
 pub type PFN_rfSetMediaSignal = unsafe extern "C" fn(RfContext, *const RfMediaSignalInfo) -> RfResult;
 pub type PFN_rfSetCssEnv = unsafe extern "C" fn(RfContext, *const RfCssEnvInfo) -> RfResult;
+pub type PFN_rfGetDeviceTiltWanted = unsafe extern "C" fn(RfContext, *mut RfBool32) -> RfResult;
 pub type PFN_rfSetSubpixelOrder = unsafe extern "C" fn(RfContext, RfSubpixelOrder) -> RfResult;
 pub type PFN_rfSetTextContrast = unsafe extern "C" fn(RfContext, f32) -> RfResult;
 pub type PFN_rfSetClipboardKeys = unsafe extern "C" fn(RfContext, RfBool32) -> RfResult;
@@ -5323,6 +5330,7 @@ pub struct Api {
     pub rfMatchMedia: PFN_rfMatchMedia,
     pub rfSetMediaSignal: PFN_rfSetMediaSignal,
     pub rfSetCssEnv: PFN_rfSetCssEnv,
+    pub rfGetDeviceTiltWanted: PFN_rfGetDeviceTiltWanted,
     pub rfSetSubpixelOrder: PFN_rfSetSubpixelOrder,
     pub rfSetTextContrast: PFN_rfSetTextContrast,
     pub rfSetClipboardKeys: PFN_rfSetClipboardKeys,
@@ -5733,6 +5741,7 @@ impl Api {
             rfMatchMedia: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfMatchMedia>(f("rfMatchMedia")?) },
             rfSetMediaSignal: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetMediaSignal>(f("rfSetMediaSignal")?) },
             rfSetCssEnv: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetCssEnv>(f("rfSetCssEnv")?) },
+            rfGetDeviceTiltWanted: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetDeviceTiltWanted>(f("rfGetDeviceTiltWanted")?) },
             rfSetSubpixelOrder: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetSubpixelOrder>(f("rfSetSubpixelOrder")?) },
             rfSetTextContrast: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetTextContrast>(f("rfSetTextContrast")?) },
             rfSetClipboardKeys: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetClipboardKeys>(f("rfSetClipboardKeys")?) },

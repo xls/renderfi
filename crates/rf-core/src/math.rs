@@ -30,8 +30,8 @@ use std::sync::{Arc, RwLock};
 
 /// The values of `env()` that the platform reports: the safe area of a
 /// screen with a notch or round corners, the title bar area of a window
-/// whose content goes under the title bar, and the part of the window
-/// that the keyboard on the screen covers.
+/// whose content goes under the title bar, the part of the window that
+/// the keyboard on the screen covers, and the tilt of the device.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CssEnv {
     /// `safe-area-inset-top`, `-right`, `-bottom` and `-left` in px.
@@ -51,6 +51,14 @@ pub struct CssEnv {
     /// `env(keyboard-inset-*)` and the scroll that shows the focused field
     /// above the keyboard with the same time and curve.
     pub keyboard_slide: KeyboardSlide,
+    /// The tilt of the device in degrees: its turn around the screen's x
+    /// axis and around its y axis since the pose it had when the sensor
+    /// started (see `env(device-tilt-x)` in the CSS guide). The host gives
+    /// each reading of the sensor; the UI smooths it, caps its rate and
+    /// clamps it to -90..90 before styles read it. `None`: the device has
+    /// no such sensor (a desktop), or the sensor is off: then
+    /// `env(device-tilt-*)` gives its fallback, or 0.
+    pub device_tilt: Option<[f32; 2]>,
 }
 
 /// The slide of the keyboard on the screen when it shows, hides or changes

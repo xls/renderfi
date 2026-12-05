@@ -409,7 +409,7 @@ struct RfScrollToInfo size=40 align=8
   setX offset=24 size=4
   setY offset=28 size=4
   behavior offset=32 size=4
-struct RfCssEnvInfo size=96 align=8
+struct RfCssEnvInfo size=104 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   safeAreaInsetTop offset=16 size=4
@@ -422,6 +422,9 @@ struct RfCssEnvInfo size=96 align=8
   keyboardArea offset=56 size=16
   keyboardSlideSeconds offset=72 size=4
   keyboardSlideCurve offset=76 size=16
+  hasDeviceTilt offset=92 size=4
+  deviceTiltX offset=96 size=4
+  deviceTiltY offset=100 size=4
 struct RfScrollToIndexInfo size=32 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
@@ -1049,6 +1052,7 @@ struct RfMediaSignalInfo size=48 align=8
   queryLength offset=40 size=8
 fn rfSetMediaSignal(RfContext, const RfMediaSignalInfo*) -> RfResult
 fn rfSetCssEnv(RfContext, const RfCssEnvInfo*) -> RfResult
+fn rfGetDeviceTiltWanted(RfContext, RfBool32*) -> RfResult
 fn rfSetSubpixelOrder(RfContext, RfSubpixelOrder) -> RfResult
 fn rfSetTextContrast(RfContext, float) -> RfResult
 fn rfSetClipboardKeys(RfContext, RfBool32) -> RfResult

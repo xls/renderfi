@@ -517,7 +517,7 @@ class RfScrollToInfo(_Struct):
 
 
 class RfCssEnvInfo(_Struct):
-    """What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports."""
+    """What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, the title bar area of a window whose content goes under the title bar, the part the keyboard on the screen covers, and the tilt of the device. Zero it, set sType, then what the platform reports."""
     _fields_ = [
         ("sType", RfStructureType),
         ("pNext", ctypes.c_void_p),
@@ -531,6 +531,9 @@ class RfCssEnvInfo(_Struct):
         ("keyboardArea", RfRect),
         ("keyboardSlideSeconds", ctypes.c_float),
         ("keyboardSlideCurve", ctypes.c_float * 4),
+        ("hasDeviceTilt", RfBool32),
+        ("deviceTiltX", ctypes.c_float),
+        ("deviceTiltY", ctypes.c_float),
     ]
     _stype_ = RF_STRUCTURE_TYPE_CSS_ENV_INFO
 
@@ -3674,6 +3677,7 @@ _SIGNATURES = {
     "rfMatchMedia": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfBool32)]),
     "rfSetMediaSignal": (RfResult, [RfContext, ctypes.POINTER(RfMediaSignalInfo)]),
     "rfSetCssEnv": (RfResult, [RfContext, ctypes.POINTER(RfCssEnvInfo)]),
+    "rfGetDeviceTiltWanted": (RfResult, [RfContext, ctypes.POINTER(RfBool32)]),
     "rfSetSubpixelOrder": (RfResult, [RfContext, RfSubpixelOrder]),
     "rfSetTextContrast": (RfResult, [RfContext, ctypes.c_float]),
     "rfSetClipboardKeys": (RfResult, [RfContext, RfBool32]),
@@ -5425,10 +5429,18 @@ class UiStyles:
         return _ok(lib, ui.handle, lib.rfSetMediaSignal(ui.handle, ctypes.byref(pInfo)), "rfSetMediaSignal")
 
     def set_css_env(self, pInfo):
-        """Set what CSS env() reads: the safe area insets, the title bar area and the part the keyboard on the screen covers. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window. (rfSetCssEnv)"""
+        """Set what CSS env() reads: the safe area insets, the title bar area, the part the keyboard on the screen covers and the tilt of the device. Only the nodes whose styles use env() are styled again (for the tilt: only those that read env(device-tilt-*)). The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window. The rfRun loop does it by itself. (rfSetCssEnv)"""
         ui = self._ui
         lib = ui.lib
         return _ok(lib, ui.handle, lib.rfSetCssEnv(ui.handle, ctypes.byref(pInfo)), "rfSetCssEnv")
+
+    def get_device_tilt_wanted(self):
+        """True while a computed style reads env(device-tilt-x) or env(device-tilt-y) and the user did not ask for reduced motion. A host with its own window layer runs the device's motion sensor only then (it costs battery) and gives its readings with rfSetCssEnv; it asks after each rfUpdate. The rfRun loop does it by itself. (rfGetDeviceTiltWanted)"""
+        ui = self._ui
+        lib = ui.lib
+        pWanted = RfBool32()
+        _ok(lib, ui.handle, lib.rfGetDeviceTiltWanted(ui.handle, ctypes.byref(pWanted)), "rfGetDeviceTiltWanted")
+        return pWanted.value
 
     def set_subpixel_order(self, order):
         """Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba). (rfSetSubpixelOrder)"""

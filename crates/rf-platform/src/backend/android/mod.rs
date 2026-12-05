@@ -26,6 +26,7 @@
 //! system log (`adb logcat -s renderfi`), a line at a time.
 
 mod ffi;
+mod motion;
 
 use std::cell::{Cell, RefCell};
 use std::ffi::{CString, c_char, c_int, c_void};
@@ -461,6 +462,8 @@ impl WakeImpl for Wake {
 /// choreographer's callback.
 struct Shared {
     looper: *mut ALooper,
+    /// The game rotation vector sensor (motion.rs).
+    sensor: motion::Sensor,
     wake: Arc<Wake>,
     events: RefCell<Vec<Event>>,
     windows: RefCell<Vec<Rc<WindowState>>>,
@@ -557,6 +560,8 @@ impl Shared {
                     if n == Note::Configuration {
                         // the languages or the regional format may be new
                         crate::locale::changed();
+                        // the display may have turned (the device's tilt)
+                        self.sensor.configuration_changed();
                     }
                     self.read_configuration();
                     for w in self.windows.borrow().iter() {
@@ -1036,6 +1041,7 @@ impl AndroidBackend {
             mods: Cell::default(),
             insets: Cell::new(None),
             keyboard_slide: Cell::new(0.25),
+            sensor: motion::Sensor::new(),
         });
         SHARED.with(|s| *s.borrow_mut() = Some(shared.clone()));
         activity().looper = looper as usize;
@@ -1130,10 +1136,12 @@ impl BackendImpl for AndroidBackend {
         loop {
             self.shared.take_notes();
             self.shared.read_input();
+            // a new tilt ends the wait (the app reads it with `device_tilt`)
+            let tilted = self.shared.sensor.read();
             let now = Instant::now();
             let next = self.collect_redraws(now);
             let woken = self.shared.wake.woken.swap(false, Ordering::SeqCst);
-            if woken || !self.shared.events.borrow().is_empty() || deadline.is_some_and(|d| d <= now) {
+            if woken || tilted || !self.shared.events.borrow().is_empty() || deadline.is_some_and(|d| d <= now) {
                 break;
             }
             let until = [deadline, next.map(|d| now + d)].into_iter().flatten().min();
@@ -1154,6 +1162,19 @@ impl BackendImpl for AndroidBackend {
 
     fn appearance(&self) -> Appearance {
         self.shared.appearance.get()
+    }
+
+    /// The game rotation vector sensor (motion.rs).
+    fn set_device_tilt(&mut self, on: bool) -> bool {
+        self.shared.sensor.set(self.shared.looper, on)
+    }
+
+    fn device_tilt(&self) -> Option<[f32; 2]> {
+        self.shared.sensor.tilt()
+    }
+
+    fn device_tilt_running(&self) -> bool {
+        self.shared.sensor.running()
     }
 
     /// `View.performHapticFeedback` (RenderfiActivity.haptic).

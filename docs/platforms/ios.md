@@ -111,6 +111,7 @@ other systems `launch` just calls `main`.
 | Text | The keyboard on the screen while a field takes text (`UIKeyInput`): typed text, dictation, the suggestion bar; Return is Enter, delete is Backspace |
 | Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the keyboard, the Return key's label, capitals, corrections, a secure field and autofill (passwords, one-time codes, the contact card, addresses, cards; see [Autofill](#autofill-of-whole-forms)): `autocomplete` becomes the field's `UITextContentType`, looked up by name, so the iOS 17 types (cards, birthdays) are nothing on an older iOS; every field name and its type is in [autofill.md](../guide/autofill.md#the-field-names-on-ios-and-android); see [app-loop.md](../guide/app-loop.md#input-methods-ime) |
 | Keyboard frame | `Window::keyboard_rect`: the part the keyboard covers (CSS `env(keyboard-inset-*)`); `Window::keyboard_slide`: the time and curve of the keyboard notification (`UIKeyboardAnimationDurationUserInfoKey`, `UIKeyboardAnimationCurveUserInfoKey`; curve 7 is `KEYBOARD_CURVE_IOS`). The focused field scrolls above the keyboard with the same slide ([keyboard](../guide/css.md#the-keyboard-on-the-screen)) |
+| Device tilt | CSS `env(device-tilt-x)`, `env(device-tilt-y)` ([the device's tilt](../guide/css.md#the-devices-tilt)), `Platform::device_tilt`: Core Motion's device attitude (`CMMotionManager`, `deviceMotion`, read 30 times a second by a run loop timer), on the axes of the screen as the UI is shown (`interfaceOrientation`). It runs only while a style reads the tilt and the app is in the foreground. It needs no Info.plist key and asks the user nothing: `NSMotionUsageDescription` is for motion activity and pedometer data (`CMMotionActivityManager`, `CMPedometer`), which renderfi does not read. Not tried on a device yet |
 | Frame clock | `CADisplayLink`, at the screen's rate (120 Hz with ProMotion); it pauses when the app is idle |
 | Appearance | Dark mode, the tint colour as the accent, reduced motion, more contrast (darker system colours); a change redraws |
 | Life cycle | Background: `Hidden` and `Freeze`, the window is not ready (no GPU work: iOS ends apps that use the GPU in the background); foreground: `Shown` and `Resume`; `LowMemory`; `QuitRequested`; focus |
@@ -354,7 +355,16 @@ the next request must work (a kept connection that died is made again).
 7. `examples/mixer`: sound from the speaker; a phone call stops it
    (`StreamLost`).
 8. Haptics: `examples/haptics` (`scripts/build_ios.sh haptics --device --run`)
-   has a button for each kind; each one feels different.
+   has a button for each kind; each one feels different. The device's
+   tilt, in the same app: the blue card at the bottom leans with the
+   device, and the line under it shows the values. Hold the phone as you
+   like and start the app: the values start at 0. Tip the top edge
+   toward you: x grows; turn the right edge away from you: y grows. Turn
+   the phone to landscape: the same holds for the edges of the screen as
+   you see it. Lay it still: the values stop (the app draws nothing).
+   Lock the phone and unlock it: the values start at 0 again. With
+   Settings > Accessibility > Motion > Reduce Motion on, they stay 0. No
+   prompt shows.
 9. The modeler: File > Open shows the document picker, a chosen glTF
    file loads; Save writes into the app's folder, which the Files app shows.
 

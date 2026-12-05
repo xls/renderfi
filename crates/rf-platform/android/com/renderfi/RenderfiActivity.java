@@ -425,6 +425,14 @@ public class RenderfiActivity extends NativeActivity {
 
     // --- haptics, the clipboard ---
 
+    /** The display's rotation from its natural orientation in quarter
+     *  turns (Surface.ROTATION_0 to ROTATION_270), for the device's tilt
+     *  (the native side calls it). */
+    @SuppressWarnings("deprecation")
+    public int displayRotation() {
+        return getWindowManager().getDefaultDisplay().getRotation();
+    }
+
     /** A haptic (rf-platform's Haptic, in its order), after delayMs (0: now). */
     public boolean haptic(int kind, long delayMs) {
         final int c;

@@ -33,6 +33,7 @@
 //! | cursor | the CSS `cursor` of the canvas |
 //! | clipboard | `navigator.clipboard`, and the `paste` event for Ctrl+V |
 //! | drops | files become `blob:` URLs in a `text/uri-list` |
+//! | device tilt | `deviceorientation` events while the app wants them (iOS Safari: `DeviceOrientationEvent.requestPermission` at the next tap) |
 //! | appearance | the media queries `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast`, `pointer`, `hover`, `any-pointer`, `any-hover` |
 //! | frame clock | `requestAnimationFrame` |
 //! | waker | a task of the page that runs the driver |
@@ -118,6 +119,10 @@ mod js {
         pub fn rf_web_prevent_quit(on: u32);
         /// `navigator.onLine`: 1 or 0.
         pub fn rf_web_online() -> u32;
+        /// Listen to `deviceorientation` (1) or stop (0); the page calls
+        /// `rf_web_device_tilt` with each event, at most 30 a second.
+        /// Returns 1 when the browser has `DeviceOrientationEvent`.
+        pub fn rf_web_device_orientation(on: u32) -> u32;
         /// `localStorage.getItem`: 0 when there is no value, else 1 and
         /// the text (from `rf_web_alloc`) as pointer and length in `out`.
         pub fn rf_web_storage_get(key: *const u8, key_len: usize, out: *mut u32) -> u32;
@@ -270,6 +275,10 @@ struct State {
     drag: Option<(String, DragAction)>,
     /// The hidden inputs of autofill (see the module docs).
     autofill: crate::autofill::Sync,
+    /// `deviceorientation` events are on (`Platform::want_device_tilt`).
+    tilt_on: bool,
+    /// The start pose and the last tilt.
+    tilt: crate::tilt::TiltSource,
 }
 
 thread_local! {
@@ -295,6 +304,8 @@ thread_local! {
         reads: VecDeque::new(),
         drag: None,
         autofill: crate::autofill::Sync::default(),
+        tilt_on: false,
+        tilt: crate::tilt::TiltSource::default(),
     });
     static DRIVER: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
     /// The driver runs (0), or runs and must run again (1).
@@ -494,6 +505,20 @@ pub mod exports {
             }
             s.window.is_some()
         });
+        if changed {
+            drive();
+        }
+    }
+
+    /// A `deviceorientation` event: `alpha`, `beta` and `gamma` in degrees,
+    /// and `angle`, the screen's `screen.orientation.angle`. The page
+    /// sends at most 30 a second, only while the app wants them.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn rf_web_device_tilt(alpha: f64, beta: f64, gamma: f64, angle: f64) {
+        if ![alpha, beta, gamma, angle].iter().all(|v| v.is_finite()) {
+            return;
+        }
+        let changed = with(|s| s.tilt_on && s.tilt.reading(crate::tilt::quat_from_web(alpha, beta, gamma), angle));
         if changed {
             drive();
         }
@@ -880,6 +905,29 @@ impl BackendImpl for WebBackend {
 
     fn online(&self) -> bool {
         unsafe { js::rf_web_online() != 0 }
+    }
+
+    /// `deviceorientation` events (`rf_web_device_tilt`). iOS Safari
+    /// sends them only after the user allowed it: the page asks at the
+    /// next tap (see `web/renderfi.js`).
+    fn set_device_tilt(&mut self, on: bool) -> bool {
+        // SAFETY: an import of the loader; no pointers.
+        let has = unsafe { js::rf_web_device_orientation(on as u32) } != 0;
+        with(|s| {
+            s.tilt_on = on && has;
+            if !s.tilt_on {
+                s.tilt.stop();
+            }
+        });
+        has
+    }
+
+    fn device_tilt(&self) -> Option<[f32; 2]> {
+        with(|s| s.tilt.last)
+    }
+
+    fn device_tilt_running(&self) -> bool {
+        with(|s| s.tilt_on)
     }
 
     /// `navigator.vibrate` (Android browsers; Safari has none): a short

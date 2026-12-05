@@ -550,7 +550,16 @@ impl<U: WindowUi> AppWindow<U> {
         let ui = self.ui.ui_mut();
         // before asking the UI: a window moved to another screen draws again
         follow_screen(ui, &self.window);
+        let platform = self.window.platform();
+        // env(device-tilt-*): the sensor's last reading (the UI smooths it)
+        if let Some(p) = &platform {
+            follow_tilt(ui, p);
+        }
         let mut changed = ui.needs_render(pw as f32 / scale, ph as f32 / scale);
+        // the motion sensor runs only while a style reads the tilt
+        if let Some(p) = &platform {
+            p.want_device_tilt(self.window.id(), ui.device_tilt_wanted());
+        }
         {
             rf_trace::zone!("app.after_update");
             changed |= self.ui.after_update();
@@ -1541,6 +1550,20 @@ fn finish_frame(done: render_thread::FrameDone, is_gpu: bool, cpu: &mut CpuTarge
     cpu.damage = done.damage;
     if let Err(e) = cpu.show(overlays, window, scale) {
         note!("render failed: {e}");
+    }
+}
+
+/// Give `ui` the last reading of the device's motion sensor, for CSS
+/// `env(device-tilt-x)` and `env(device-tilt-y)` (`None` while the sensor
+/// does not run: the fallback). The UI smooths it and styles again only
+/// the nodes that read it, at most 30 times a second; the same reading
+/// again costs nothing. [`AppWindow::draw`] calls it before each update,
+/// and after it starts the sensor while the UI reads the tilt
+/// (`Platform::want_device_tilt`, `Ui::device_tilt_wanted`).
+pub fn follow_tilt(ui: &mut Ui, platform: &pf::Platform) {
+    let tilt = platform.device_tilt();
+    if tilt != ui.css_env().device_tilt {
+        ui.set_device_tilt(tilt);
     }
 }
 

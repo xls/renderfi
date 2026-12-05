@@ -36,7 +36,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 | 1. CSS | 130 | 18 | 14 | 3 |
 | 2. DOM and platform APIs | 51 | 27 | 6 | 1 |
 | 3. Library patterns | 25 | 8 | 1 | 0 |
-| 4. Renderfi-only features | 21 | 0 | 0 | 0 |
+| 4. Renderfi-only features | 22 | 0 | 0 | 0 |
 
 <!-- end of the summary -->
 
@@ -409,3 +409,4 @@ The test checks that every CSS property of `type node` in `spec/renderfi.rfspec`
 | `font-smooth: grayscale` | the same as `-webkit-font-smoothing: antialiased` (`subpixel` is `subpixel-antialiased`): [Crisp text](guide/css.md#crisp-text) | done | `crates/renderfi/src/web_tests.rs` | |
 | `grid-auto-flow: row-dense`, `grid-auto-flow: column-dense` | the same as `grid-auto-flow: row dense` and `column dense`: [Grid](guide/css.md#grid) | done | `crates/renderfi/src/web_tests.rs` | |
 | `display: contents` with a box: `display: contents-box` | like `contents`, but the box around the children keeps its background and takes hover (table rows of the HTML preset): [Display and lists](guide/css.md#display-and-lists) | done | `crates/renderfi/src/display_tests.rs` (`contents_box_keeps_the_box_around_the_children`) | |
+| `rotate: env(device-tilt-y)`, `transform: rotateX(env(device-tilt-x, 0deg))` | the tilt of a phone or a tablet in degrees, from its motion sensor (iOS, Android, the web build), smoothed, at most 30 new values a second, 0 with reduced motion; the sensor runs only while a style reads it. The web has no such `env()` names: a page reads `deviceorientation` events in script and sets a variable: [The device's tilt](guide/css.md#the-devices-tilt) | done | `crates/renderfi/src/tilt_tests.rs`, `crates/rf-app/tests/device_tilt.rs` | |

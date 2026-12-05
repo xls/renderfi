@@ -609,7 +609,7 @@ struct RfScrollToInfo stype=RF_STRUCTURE_TYPE_SCROLL_TO_INFO "Where rfScrollTo s
   RfScrollBehavior behavior ""
 end
 
-struct RfCssEnvInfo stype=RF_STRUCTURE_TYPE_CSS_ENV_INFO "What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports."
+struct RfCssEnvInfo stype=RF_STRUCTURE_TYPE_CSS_ENV_INFO "What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, the title bar area of a window whose content goes under the title bar, the part the keyboard on the screen covers, and the tilt of the device. Zero it, set sType, then what the platform reports."
   RfStructureType sType ""
   const void* pNext ""
   float safeAreaInsetTop "env(safe-area-inset-top) in logical pixels."
@@ -622,6 +622,9 @@ struct RfCssEnvInfo stype=RF_STRUCTURE_TYPE_CSS_ENV_INFO "What CSS env() reads (
   RfRect keyboardArea "Logical pixels, from the window's top-left corner."
   float keyboardSlideSeconds "How long the keyboard slides to keyboardArea (or away, with hasKeyboardArea 0), as the platform tells it. 0: it jumps. env(keyboard-inset-*) and the scroll that shows the focused field above the keyboard move with this time."
   float keyboardSlideCurve[4] "The curve of that slide, as cubic-bezier(x1, y1, x2, y2). All 0: ease-out."
+  RfBool32 hasDeviceTilt "True while the device's motion sensor runs and gave a reading: then deviceTiltX and deviceTiltY are env(device-tilt-x) and env(device-tilt-y). Else these give their fallback (0 without one)."
+  float deviceTiltX "The last reading in degrees: the turn of the device around the screen's x axis (to the right) since the pose it had when the sensor started; it grows when the top edge comes toward the user. The UI smooths the readings, takes at most 30 a second and clamps them to -90..90."
+  float deviceTiltY "The same around the screen's y axis (up); it grows when the right edge goes away from the user."
 end
 
 struct RfScrollToIndexInfo stype=RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO "How rfScrollToIndex shows a row of a virtual repeat."
@@ -2201,9 +2204,14 @@ fn rfSetMediaSignal -> RfResult thread=owner group=ui.styles "Keep the signal me
   in const RfMediaSignalInfo* pInfo ""
 end
 
-fn rfSetCssEnv -> RfResult thread=owner group=ui.styles "Set what CSS env() reads: the safe area insets, the title bar area and the part the keyboard on the screen covers. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window."
+fn rfSetCssEnv -> RfResult thread=owner group=ui.styles "Set what CSS env() reads: the safe area insets, the title bar area, the part the keyboard on the screen covers and the tilt of the device. Only the nodes whose styles use env() are styled again (for the tilt: only those that read env(device-tilt-*)). The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window. The rfRun loop does it by itself."
   in RfContext context ""
   in const RfCssEnvInfo* pInfo ""
+end
+
+fn rfGetDeviceTiltWanted -> RfResult thread=owner read group=ui.styles "True while a computed style reads env(device-tilt-x) or env(device-tilt-y) and the user did not ask for reduced motion. A host with its own window layer runs the device's motion sensor only then (it costs battery) and gives its readings with rfSetCssEnv; it asks after each rfUpdate. The rfRun loop does it by itself."
+  in RfContext context ""
+  out RfBool32* pWanted "1: run the sensor."
 end
 fn rfSetSubpixelOrder -> RfResult thread=owner group=ui.styles "Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba)."
   in RfContext context ""
