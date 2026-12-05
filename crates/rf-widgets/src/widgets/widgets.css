@@ -137,6 +137,14 @@ number-arrow:hover { color: var(--rf-fg, #d8dbe0); background-color: var(--rf-bu
 number-field.editing number-arrow { display: none }
 number-label { padding: 0 0 0 2; color: var(--rf-muted, #9aa0aa) }
 number-editor { padding: 0 6; justify-content: center; overflow: hidden }
+/* a number input of a web page (type="number", the HTML preset), as Chromium's: as wide as a text input (its
+   text room is 10em, as an input's, and holds the arrows), with the step arrows stacked in a 15 px column at
+   the end of its content box, up over down. A click on the text types; only the arrows' own boxes step. */
+number-field[type=number] number-value, number-field[type=number] number-editor { width: 10em; min-width: 0; flex-shrink: 1; padding: 0 15 0 0 }
+number-field[type=number] number-arrow { position: absolute; right: 0; width: 15; border-radius: 2 }
+number-field[type=number] number-arrow.inc { top: 0; bottom: 50% }
+number-field[type=number] number-arrow.dec { top: 50%; bottom: 0 }
+number-field[type=number] number-arrow > svg { width: 9; height: 9; transform: rotate(-90deg) }
 
 /* color picker */
 color-picker { height: 20; padding: 2; border-radius: 4; border-width: 1; border-color: var(--rf-line, #3a3d44); background-color: var(--rf-field, #1b1d21) }
@@ -648,6 +656,8 @@ checkbox.grid-cell, toggle.grid-cell { justify-content: center }
 [dir=rtl] slider-fill, [dir=rtl] progress-fill { left: auto; right: 0 }
 [dir=rtl] number-label { padding: 0 2 0 0 }
 [dir=rtl] number-arrow > svg { transform: scaleX(-1) }
+[dir=rtl] number-field[type=number] number-arrow { right: auto; left: 0 }
+[dir=rtl] number-field[type=number] number-value, [dir=rtl] number-field[type=number] number-editor { padding: 0 0 0 15 }
 [dir=rtl] tree-row, [dir=rtl] tree-columns { padding: 0 2 0 4 }
 [dir=rtl] tree-icon { margin: 0 0 0 4 }
 [dir=rtl] tree-column { padding: 0 4 0 6 }
