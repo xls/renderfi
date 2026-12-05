@@ -280,6 +280,8 @@ The messages come from the language table. English is built in:
 | `validation.required` | | Fill in this field. |
 | `validation.min-length` | `{min}` | Use at least {min} characters. |
 | `validation.max-length` | `{max}` | Use at most {max} characters. |
+| `validation.email` | | Enter an email address. |
+| `validation.url` | | Enter a URL. |
 | `validation.pattern` | | Use the format asked for. |
 | `validation.number` | | Enter a number. |
 | `validation.min` | `{min}` | Enter {min:number} or more. |
@@ -294,7 +296,7 @@ The messages come from the language table. English is built in:
 
 `<button on-click="form:submit">` (any node inside the form with the action `form:submit`), and Enter in an input of the form that has no `on-submit` of its own, submit it. Then every field is checked and shows its state. If one is wrong, the first wrong field gets the focus and nothing else happens. If all are right, the app gets the form's `on-submit` action (event `submit`, node: the form, payload: the form's data URL-encoded, `name=Ada&plan=pro`; `ui.form_data(form)` gives the pairs, from each field's `name`).
 
-An HTML page (the [HTML preset](porting-from-the-web.md#forms)) needs no `on-click`: its submit buttons send `form:submit` and its reset buttons `form:reset`. A reset gives every field its first value back, counts them as untouched, and sends the form's `on-reset` action when it has one. HTML's `maxlength`, `minlength` and `type="email"` / `"url"` become `max-length`, `min-length` and a pattern.
+An HTML page (the [HTML preset](porting-from-the-web.md#forms)) needs no `on-click`: its submit buttons send `form:submit` and its reset buttons `form:reset`. A reset gives every field its first value back, counts them as untouched, and sends the form's `on-reset` action when it has one. HTML's `maxlength` and `minlength` become `max-length` and `min-length`; `type="email"` and `"url"` are checked by their type (`validation.email`, `validation.url`).
 
 ```rust
 // from: crates/renderfi/examples/guide_appkit.rs#form

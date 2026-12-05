@@ -73,7 +73,9 @@ pub(crate) fn is_boolean_attr(name: &str) -> bool {
 
 /// Input types that are a text field, with a pattern the whole text must
 /// match when the type asks for one (for form validation, rf-app-kit).
-/// Is `pattern` the one an input type gives a text field (`email`, `url`
+/// (`email` and `url` have their own rules, which no pattern can say:
+/// `Ui::field_rule` checks them by the type.)
+/// Is `pattern` the one an input type gives a text field (`month`, `week`
 /// ...), not one the page wrote?
 pub(crate) fn is_type_pattern(pattern: &str) -> bool {
     !pattern.is_empty() && TYPED.iter().any(|t| text_type(t) == Some(pattern))
@@ -81,9 +83,7 @@ pub(crate) fn is_type_pattern(pattern: &str) -> bool {
 
 fn text_type(t: &str) -> Option<&'static str> {
     Some(match t {
-        "text" | "search" | "tel" | "password" | "number" => "",
-        "email" => "[^@ ]+@[^@ ]+",
-        "url" => "[a-zA-Z][a-zA-Z0-9+.-]*:[^ ]+",
+        "text" | "search" | "tel" | "password" | "number" | "email" | "url" => "",
         // (no widget for these yet: a text field in the ISO form)
         "month" => "[0-9][0-9][0-9][0-9]-[0-9][0-9]",
         "week" => "[0-9][0-9][0-9][0-9]-W[0-9][0-9]",
@@ -97,7 +97,7 @@ fn text_type(t: &str) -> Option<&'static str> {
 }
 
 /// The text types whose pattern comes from the type (see `text_type`).
-const TYPED: [&str; 8] = ["email", "url", "month", "week", "datetime-local", "date", "time", "color"];
+const TYPED: [&str; 6] = ["month", "week", "datetime-local", "date", "time", "color"];
 
 /// The `role` HTML allows, as the closest role of the engine (None: the
 /// role is not known).
@@ -138,6 +138,7 @@ impl Ui {
         let block = || ("display", Value::from("block"));
         add(self, "fieldset", "box", "HTML preset: a group of form fields with a frame; its legend names it.", &[block(), ("role", Value::from("group"))], vec![]);
         add(self, "legend", "text", "HTML preset: the title of a fieldset.", &[], vec![]);
+        add(self, "validation-bubble", "text", "HTML preset: the bubble that says why a form was not sent, under its first wrong field. Made by the preset (html_validity.rs).", &[("role", Value::from("alert"))], vec![]);
         add(self, "output", "text", "HTML preset: the result of a calculation, as text.", &[("role", Value::from("status"))], vec![text("for")]);
         add(self, "datalist", "box", "HTML preset: suggestions for an input with list=\"id\" (with rf-widgets the input is a combo-box with these options).", &[("display", Value::from("none"))], vec![]);
         add(self, "details", "box", "HTML preset: content that opens and closes; its summary is the title. A click on the summary toggles `open` and sends on-toggle (event 'toggle').", &[block(), ("role", Value::from("group"))], vec![

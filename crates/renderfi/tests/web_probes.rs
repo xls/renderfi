@@ -427,6 +427,9 @@ const PROBES: &[Probe] = &[
         .then(theme_to_dark),
     // a checkbox and a radio have the margins of Chromium's built-in sheet (3px 3px 3px 4px, 3px 3px 0 5px)
     probe("checkbox-radio-margin.rfml", 500.0, 200.0, &["#cb x = 4", "#rd x = 25", "#cb2 x = 4", "#cb w = 13", "#rd h = 13", "#cb y = #rd y", "#cb y > 54.9", "#cb2 y > #cb bottom + 5.9"]),
+    // type="email" and type="url" have the rules of HTML and Chromium; a stopped submit shows the message of the
+    // first wrong field in a bubble under it (gap 613, the Litty port's probe)
+    probe("613-email-and-url-rules.rfml", 600.0, 400.0, &["no warnings", "validation-bubble sx = #b sx", "validation-bubble sy > #b sy"]).then(email_and_url_rules),
     // A page's own `--accent` (here an RGB triple for rgb(var(--accent)))
     // is not read by the built-in checkbox: its theme variables are
     // --rf-*. No warning; the box keeps the light skin's accent.
@@ -1204,6 +1207,25 @@ fn enter_in_each_form(ui: &mut Ui, (w, h): (f32, f32)) {
         let sent: Vec<&str> = a.iter().filter(|a| a.event == "submit").map(|a| &*a.name).collect();
         assert_eq!(sent, want.into_iter().collect::<Vec<_>>(), "Enter in {sel}: {a:?}");
     }
+}
+
+/// The fields of 613-email-and-url-rules.rfml are valid as in Chromium;
+/// Enter in #a stops the submit at #b, with Chromium's message under it.
+fn email_and_url_rules(ui: &mut Ui, (w, h): (f32, f32)) {
+    let valid = |ui: &Ui, s: &str| ui.matches(node(ui, s).unwrap(), ":valid").unwrap();
+    let got: Vec<bool> = ["#a", "#b", "#c", "#d", "#e", "#f", "#u1", "#u2", "#u3", "#u4", "#u5", "#u6", "#u7", "#u8"].iter().map(|s| valid(ui, s)).collect();
+    assert_eq!(got, [true, false, false, false, false, false, true, true, true, true, false, false, false, false]);
+    let a = node(ui, "#a").unwrap();
+    ui.focus(Some(a));
+    let sent = ui.input(renderfi::Input::Key { key: renderfi::Key::Enter, pressed: true, mods: renderfi::Modifiers::default() });
+    assert!(!sent.iter().any(|a| a.event == "submit"), "{sent:?}");
+    ui.update(w, h);
+    let b = node(ui, "#b").unwrap();
+    assert_eq!(ui.focused(), Some(b));
+    let bubble = node(ui, "validation-bubble").unwrap();
+    assert_eq!(ui.get(bubble, "text").unwrap().as_str(), Some("'.' is used at a wrong position in 'b..com'."));
+    let (f, r) = (ui.screen_rect(b).unwrap(), ui.screen_rect(bubble).unwrap());
+    assert_eq!(r.y, (f.y + f.height + 4.0).round(), "4 px under the field");
 }
 
 /// Scroll `#sc` of 560-clip-chain.rfml down by 50 px.

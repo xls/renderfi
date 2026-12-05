@@ -124,6 +124,8 @@ const STYLES: &str = "
   checkbox::part(box), radio::part(circle) { width: 13px; height: 13px }
   checkbox { margin: 3px 3px 3px 4px }
   radio { margin: 3px 3px 0 5px }
+  validation-bubble { display: block; position: fixed; top-layer: true; pointer-events: none; user-select: none; max-width: 300px; padding: 6px 10px; border-width: 1px; border-style: solid; border-color: var(--rf-line, #c4c8d0); border-radius: 4px;
+    background-color: var(--rf-popup, #ffffff); color: var(--rf-fg, #20242b); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25); font-size: 13.333px; line-height: normal; white-space: pre-line; text-align: start }
   number-field::part(value) { text-align: start }
   number-field::part(dec) { order: 1 }
   number-field::part(inc) { order: 2 }
@@ -881,6 +883,8 @@ impl Ui {
         if let Some(f) = focus {
             self.focus(Some(f));
         }
+        // the validation bubble follows its field, or goes (html_validity.rs)
+        changed |= self.html_bubble_sync();
         changed
     }
 
