@@ -1517,6 +1517,13 @@ fn glass_bent(s: f32, eta: f32) -> f32 {
     return (s - tan_out) / (1.0 + s * tan_out);
 }
 
+// r^12 for r at least 0: the specular of a reflected ray.
+fn glass_shine(r: f32) -> f32 {
+    let r2: f32 = max(r, 0.0) * max(r, 0.0);
+    let r4: f32 = r2 * r2;
+    return r4 * r4 * r4;
+}
+
 // A read `inside` pixels further inside along `n`, as a device offset.
 fn glass_shift(n: vec2f, inside: f32, inv: vec4f) -> vec2f {
     let local: vec2f = n * -inside;
@@ -1595,15 +1602,34 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
     let weights: vec3f = vec3f(0.2126, 0.7152, 0.0722);
     let tint: vec4f = numbers.round_rect;
     let amount: f32 = clamp(tint.a + numbers.local.x * abs(dot(color.rgb, weights) - dot(tint.rgb, weights) * color.a), 0.0, 1.0);
-    let u: f32 = 1.0 - x;
-    let bend: f32 = u * u;
+    // the normal of the surface on screen, and the lights on it
+    let nz: f32 = 1.0 / sqrt(1.0 + s * s);
+    let normal: vec3f = vec3f(s * seen * nz, nz);
     let facing: f32 = dot(seen, numbers.transform.xy);
-    let shade: f32 = 1.0 - numbers.local.z * bend * (0.6 - 0.4 * facing);
-    let toward: f32 = max(facing, 0.0);
-    let away: f32 = max(-facing, 0.0);
-    let rim: f32 = clamp(1.0 + dist / numbers.rest.x, 0.0, 1.0);
-    let glow: f32 = numbers.local.y * (rim * rim * (0.25 + 0.75 * toward * toward + 0.4 * away * away) + 0.3 * bend * toward);
-    let lit: vec3f = min(mix(color.rgb, tint.rgb * color.a, amount) * shade + glow * color.a, vec3f(color.a));
+    let shade: f32 = 1.0 - numbers.local.z * abs(s) * nz * (0.6 - 0.4 * facing);
+    var glow: f32 = 0.0;
+    if (x < 1.0) {
+        let l: vec3f = numbers.round_space.xyz;
+        let spec0: f32 = numbers.rest.x;
+        let reflected: f32 = 2.0 * dot(normal, l) * nz - l.z;
+        let specular: f32 = max((glass_shine(reflected) - spec0) / (1.0 - spec0 + 1e-4), 0.0);
+        let c: f32 = 1.0 - nz;
+        let fresnel: f32 = 0.04 + 0.96 * c * c * c * c * c;
+        let rim: f32 = (fresnel - 0.04) / 0.96;
+        let toward: f32 = max(facing, 0.0);
+        let away: f32 = max(-facing, 0.0);
+        glow = numbers.local.y * (0.8 * specular + rim * (0.25 + 0.75 * toward * toward + 0.4 * away * away));
+    }
+    // the colour of the lights: white and what is around the glass
+    var shine: vec3f = vec3f(color.a);
+    if (glow > 0.0) {
+        var env: vec4f = glass_read(p + glass_shift(n, -2.0 * thickness * s * nz, inv), e);
+        if ((flags & FLAG_MATRIX) != 0u) {
+            env = color_matrix(env, clips[index + 1u]);
+        }
+        shine = color.a * (0.5 + 0.5 * min(env.rgb / max(env.a, 1e-4), vec3f(1.0)));
+    }
+    let lit: vec3f = min(mix(color.rgb, tint.rgb * color.a, amount) * shade + glow * shine, vec3f(color.a));
     return mix(below, vec4f(lit, color.a), cover);
 }
 

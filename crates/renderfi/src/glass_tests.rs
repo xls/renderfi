@@ -41,7 +41,7 @@ fn the_material_is_one_glass_command_with_the_box_as_its_shape() {
     assert!(matches!(g.filter[..], [FilterOp::Blur(_), FilterOp::Color(_)]), "{:?}", g.filter);
     // the defaults, and a light tint under dark text
     assert_eq!((g.refraction, g.edge, g.dispersion, g.highlight, g.light, g.adapt, g.shade, g.merge), (1.0, 12.0, 0.15, 0.6, -45.0, 0.5, 0.25, 0.0));
-    assert_eq!((g.profile, g.thickness), (rf_render::GlassProfile::Squircle, None));
+    assert_eq!((g.profile, g.thickness, g.elevation), (rf_render::GlassProfile::Squircle, None, 45.0));
     assert_eq!(g.tint, 0x24FF_FFFF);
     assert_eq!(g.cache, Some(ui.find("panel").unwrap().0), "the node is the cache key");
     // the glass comes before the node's own background
@@ -71,12 +71,12 @@ fn the_glass_properties_are_read() {
     assert_eq!((g.refraction, g.edge, g.dispersion, g.highlight, g.light, g.tint, g.adapt, g.shade), (0.8, 18.0, 0.3, 1.2, 90.0, 0x80FF_0000, 0.0, 0.5));
     assert_eq!(g.shapes[0].radii, [10.0, 20.0, 30.0, 40.0]);
     // the lens and the light over it
-    let css = ".panel { material: liquid-glass; glass-profile: lip; glass-thickness: 9px }";
+    let css = ".panel { material: liquid-glass; glass-profile: lip; glass-thickness: 9px; glass-light-elevation: 0.125turn }";
     let g = glasses(&mut ui_with(css, PANEL)).0.remove(0);
-    assert_eq!((g.profile, g.thickness), (rf_render::GlassProfile::Lip, Some(9.0)));
+    assert_eq!((g.profile, g.thickness, g.elevation), (rf_render::GlassProfile::Lip, Some(9.0), 45.0));
     for (text, profile) in [("circle", rf_render::GlassProfile::Circle), ("Concave", rf_render::GlassProfile::Concave), ("squircle", rf_render::GlassProfile::Squircle)] {
-        let g = glasses(&mut ui_with(&format!(".panel {{ material: liquid-glass; glass-profile: {text}; glass-thickness: auto }}"), PANEL)).0.remove(0);
-        assert_eq!((g.profile, g.thickness), (profile, None), "{text}");
+        let g = glasses(&mut ui_with(&format!(".panel {{ material: liquid-glass; glass-profile: {text}; glass-thickness: auto; glass-light-elevation: 120deg }}"), PANEL)).0.remove(0);
+        assert_eq!((g.profile, g.thickness, g.elevation), (profile, None, 90.0), "{text}");
     }
     // custom properties, as a skin sets them for all its glass
     let css = ":root { --light: 120deg; --edge: 6px } .panel { material: liquid-glass; glass-light-angle: var(--light); glass-edge: var(--edge); glass-tint: none }";
@@ -183,18 +183,19 @@ fn the_light_and_the_highlight_animate() {
     ui.set_time(0.2);
     let g = glasses(&mut ui).0.remove(0);
     assert_eq!((g.light, g.highlight), (90.0, 1.0));
-    // the glass gets thicker
-    let css = ".panel { material: liquid-glass; glass-thickness: 4px; transition: glass-thickness 100ms linear } .panel.lit { glass-thickness: 12px }";
+    // the light rises, and the glass gets thicker
+    let css = ".panel { material: liquid-glass; glass-light-elevation: 20deg; glass-thickness: 4px; transition: glass-light-elevation 100ms linear, glass-thickness 100ms linear } \
+               .panel.lit { glass-light-elevation: 80deg; glass-thickness: 12px }";
     let mut ui = ui_with(css, PANEL);
     let panel = ui.find("panel").unwrap();
     ui.toggle_class(panel, "lit").unwrap();
     ui.update(400.0, 300.0);
     ui.set_time(0.05);
     let g = glasses(&mut ui).0.remove(0);
-    assert!((g.thickness.unwrap() - 8.0).abs() < 0.2, "{:?}", g.thickness);
+    assert!((g.elevation - 50.0).abs() < 1.0 && (g.thickness.unwrap() - 8.0).abs() < 0.2, "{} {:?}", g.elevation, g.thickness);
     ui.set_time(0.2);
     let g = glasses(&mut ui).0.remove(0);
-    assert_eq!(g.thickness, Some(12.0));
+    assert_eq!((g.elevation, g.thickness), (80.0, Some(12.0)));
     // an animation turns the light
     let css = "@keyframes turn { from { glass-light-angle: 0deg } to { glass-light-angle: 360deg } } .panel { material: liquid-glass; animation: turn 1s linear infinite }";
     let mut ui = ui_with(css, PANEL);

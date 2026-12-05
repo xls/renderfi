@@ -49,6 +49,7 @@ pub(crate) fn glass_of(g: &GlassStyle, e: &NodeEffects, text: u32, shapes: Vec<G
         dispersion: g.dispersion,
         highlight: g.highlight,
         light: g.light,
+        elevation: g.elevation,
         tint: g.tint_for(text),
         adapt: g.adapt,
         shade: g.shade,

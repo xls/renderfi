@@ -887,8 +887,7 @@ pub use crate::clip_path::{BasicShape, ClipBoxes, ClipPart, ClipPath, ClipShape,
 /// `glass-` properties). These are properties of renderfi: the web has no
 /// standard for them. The renderer computes the glass from the node's
 /// rounded box: its curved rim bends what is behind the box like a lens,
-/// it blurs (`backdrop-filter`) and tints it and puts a highlight on its
-/// edge.
+/// it blurs (`backdrop-filter`) and tints it, and a light shines on it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GlassStyle {
     /// `material: liquid-glass`. False: the node only holds values of
@@ -906,11 +905,14 @@ pub struct GlassStyle {
     pub thickness: Option<f32>,
     /// `glass-dispersion`: how far red and blue part at the rim (0 to 1).
     pub dispersion: f32,
-    /// `glass-highlight`: the strength of the bright line on the edge.
+    /// `glass-highlight`: the strength of the lights on the glass.
     pub highlight: f32,
     /// `glass-light-angle`: where the light comes from, in degrees (0 from
     /// the top, 90 from the right).
     pub light: f32,
+    /// `glass-light-elevation`: how high the light is over the glass, in
+    /// degrees (0 along the surface, 90 straight above).
+    pub elevation: f32,
     /// `glass-tint`: straight alpha 0xAARRGGBB, the alpha is the
     /// strength. `None` is `auto`: light for a node with dark text, dark
     /// for a node with light text.
@@ -958,6 +960,7 @@ impl Default for GlassStyle {
             dispersion: 0.15,
             highlight: 0.6,
             light: -45.0,
+            elevation: 45.0,
             tint: None,
             adapt: 0.5,
             shade: 0.25,
@@ -994,6 +997,9 @@ impl GlassStyle {
                 self.edge = if unset { d.edge } else { crate::style::px_percent(text).filter(|(px, percent)| *percent == 0.0 && *px >= 0.0).map(|(px, _)| px).ok_or_else(|| format!("glass-edge: '{text}' is not a length"))? }
             }
             "glass-light-angle" => self.light = if unset { d.light } else { crate::style::parse_angle(text).ok_or_else(|| format!("glass-light-angle: '{text}' is not an angle"))? },
+            "glass-light-elevation" => {
+                self.elevation = if unset { d.elevation } else { crate::style::parse_angle(text).ok_or_else(|| format!("glass-light-elevation: '{text}' is not an angle"))?.clamp(0.0, 90.0) }
+            }
             "glass-profile" => {
                 self.profile = match text.to_ascii_lowercase().as_str() {
                     "" | "squircle" => GlassProfile::Squircle,

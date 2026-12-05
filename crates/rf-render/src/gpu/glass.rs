@@ -18,7 +18,7 @@
 //!   (r g b, strength); `local` = adapt, highlight, shade, merge;
 //!   `transform` = the light in the plane (x, y), the number of shapes,
 //!   the profile (`Profile::code`); `offset` (the shader's `rest.x`) = the
-//!   width of the highlight line;
+//!   specular of the flat top; `round_space` = the light in 3D (x y z);
 //! - one entry per shape: `bounds` = x0 y0 x1 y1, `round` = the radii
 //!   (top left, top right, bottom right, bottom left).
 //!
@@ -91,7 +91,8 @@ impl Builder {
             round: n.tint,
             local: [n.adapt, n.highlight, n.shade, n.merge],
             transform: [n.light[0], n.light[1], shapes.len() as f32, n.profile.code()],
-            offset: [n.rim, 0.0],
+            offset: [n.flat, 0.0],
+            round_space: [n.light3[0], n.light3[1], n.light3[2], 0.0],
             ..zero
         });
         for b in &shapes {

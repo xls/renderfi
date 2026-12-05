@@ -2,7 +2,7 @@
 //! renderer that uses it.
 
 use crate::effect::{ColorMatrix, FilterOp, filter};
-use crate::glass::{ETA, Glass, GlassShape, MAX_SHAPES, Numbers, Profile, SPREAD, bent, box_field, field, half_plane_coverage, pixel, profile, smooth_union, surface};
+use crate::glass::{ETA, Glass, GlassShape, MAX_SHAPES, Numbers, Profile, SPREAD, bent, box_field, field, half_plane_coverage, lights, pixel, profile, specular, smooth_union, surface};
 use crate::{DamageTracker, DisplayList, Fill, Rect};
 
 fn near(a: f32, b: f32) -> bool {
@@ -284,7 +284,12 @@ fn the_numbers_of_a_glass() {
     let n = glass.numbers(2.0, true);
     assert_eq!((n.edge, n.refraction, n.merge, n.profile), (24.0, 0.5, 0.0, Profile::Squircle));
     assert!(near(n.light[0], 1.0) && near(n.light[1], 0.0), "light from the right: {:?}", n.light);
-    assert_eq!(n.rim, 3.0);
+    // 45 degrees over the surface by default
+    let d = std::f32::consts::FRAC_1_SQRT_2;
+    assert!(near(n.light3[0], d) && near(n.light3[1], 0.0) && near(n.light3[2], d), "{:?}", n.light3);
+    assert!(near(n.flat, 0.5f32.powi(6)));
+    let above = Glass { elevation: 90.0, ..one_box() }.numbers(1.0, true);
+    assert!(near(above.light3[2], 1.0) && near(above.flat, 1.0));
     // the thickness: a quarter of the shorter side (60), from 4 to 24 pixels
     assert_eq!(n.thickness, 30.0);
     assert_eq!(Glass { thickness: Some(5.0), ..one_box() }.numbers(2.0, true).thickness, 10.0);
@@ -387,15 +392,13 @@ fn the_tint_keeps_text_readable() {
 }
 
 #[test]
-fn the_light_draws_a_line_on_the_edge() {
+fn the_light_shines_where_the_surface_faces_it() {
     let boxes = one_box().boxes((0.0, 0.0), 1.0);
     let gray = |glass: &Glass, q: [f32; 2]| pixel(&numbers(glass), &boxes, q, PLAIN, None, |_| [0.5, 0.5, 0.5, 1.0]).0[0];
     // light from the top
     let lit = Glass { light: 0.0, highlight: 1.0, shade: 0.0, refraction: 0.0, ..one_box() };
     let (top, bottom, left, middle) = (gray(&lit, [50.0, 0.25]), gray(&lit, [50.0, 59.75]), gray(&lit, [0.25, 30.0]), gray(&lit, [50.0, 30.0]));
     assert!(top > bottom && bottom > left && left > middle && middle == 0.5, "{top} {bottom} {left} {middle}");
-    // the line is thin: gone 1.5 pixels inside, but for the soft glow of the lit rim
-    assert!(gray(&lit, [0.25, 30.0]) > gray(&lit, [2.0, 30.0]) && gray(&lit, [2.0, 30.0]) == 0.5);
     // no highlight: flat
     let flat = Glass { highlight: 0.0, ..lit.clone() };
     assert_eq!(gray(&flat, [50.0, 0.25]), 0.5);
@@ -409,16 +412,72 @@ fn the_light_draws_a_line_on_the_edge() {
 }
 
 #[test]
+fn the_highlight_is_strongest_where_the_normal_faces_the_light() {
+    // every normal of the rim, on 32 sides: the most light is on the side
+    // that faces the light, and the specular is strongest where the normal
+    // is nearest to halfway between the light and the eye
+    for (angle, elevation) in [(0.0f32, 45.0f32), (-45.0, 30.0), (120.0, 60.0), (200.0, 20.0)] {
+        let n = Glass { light: angle, elevation, highlight: 1.0, ..one_box() }.numbers(1.0, true);
+        let l = n.light3;
+        let h = {
+            let v = [l[0], l[1], l[2] + 1.0];
+            let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            [v[0] / len, v[1] / len, v[2] / len]
+        };
+        let (mut most, mut most_facing) = (0.0f32, 0.0f32);
+        let (mut best, mut best_h, mut nearest_h) = (0.0f32, 0.0f32, 0.0f32);
+        for side in 0..32 {
+            let a = side as f32 / 32.0 * std::f32::consts::TAU;
+            let seen = [a.cos(), a.sin()];
+            for i in 0..200 {
+                let (_, s, _) = surface(&n, i as f32 * 0.06);
+                let nz = 1.0 / (1.0 + s * s).sqrt();
+                let normal = [s * seen[0] * nz, s * seen[1] * nz, nz];
+                let light = lights(&n, normal, seen);
+                if light > most {
+                    (most, most_facing) = (light, seen[0] * n.light[0] + seen[1] * n.light[1]);
+                }
+                let to_h = normal[0] * h[0] + normal[1] * h[1] + normal[2] * h[2];
+                let spec = specular(&n, normal);
+                if spec > best {
+                    (best, best_h) = (spec, to_h);
+                }
+                nearest_h = nearest_h.max(to_h);
+            }
+        }
+        assert!(most_facing > 0.98, "{angle} {elevation}: the most light faces {most_facing}");
+        assert!(best > 0.9 && best_h > nearest_h - 0.01, "{angle} {elevation}: {best} at {best_h}, nearest {nearest_h}");
+    }
+    // a low light shines nearer to the edge than a high one
+    let peak = |elevation: f32| {
+        let n = Glass { light: 0.0, elevation, highlight: 1.0, ..one_box() }.numbers(1.0, true);
+        let at = |depth: f32| {
+            let (_, s, _) = surface(&n, depth);
+            let nz = 1.0 / (1.0 + s * s).sqrt();
+            specular(&n, [0.0, -s * nz, nz])
+        };
+        (1..200).map(|i| i as f32 * 0.06).fold((0.0, f32::MIN), |(d, m), depth| if at(depth) > m { (depth, at(depth)) } else { (d, m) }).0
+    };
+    assert!(peak(20.0) < peak(45.0) && peak(45.0) < peak(70.0), "{} {} {}", peak(20.0), peak(45.0), peak(70.0));
+    // the flat middle never shines, whatever the light
+    for elevation in [0.0, 45.0, 90.0] {
+        let n = Glass { elevation, highlight: 1.0, ..one_box() }.numbers(1.0, true);
+        assert_eq!(lights(&n, [0.0, 0.0, 1.0], [1.0, 0.0]), 0.0);
+    }
+}
+
+#[test]
 fn a_glass_is_a_record_that_reads_what_is_behind_it() {
     // (for a GPU that keeps the filtered backdrop: `Glass::cache`)
-    let scene = |under: u32, light: f32, x: f32| {
+    let scene_at = |under: u32, light: f32, elevation: f32, x: f32| {
         let mut dl = DisplayList::new();
         dl.rect(Rect::new(0.0, 0.0, 200.0, 100.0), 0.0, Fill::Solid(0xFF10_2030));
         dl.rect(Rect::new(20.0, 20.0, 30.0, 30.0), 0.0, Fill::Solid(under));
-        dl.glass(Glass { shapes: vec![GlassShape { rect: Rect::new(x, 10.0, 80.0, 60.0), radii: [12.0; 4] }], filter: filter([FilterOp::Blur(4.0)]), light, cache: Some(7), ..Glass::default() });
+        dl.glass(Glass { shapes: vec![GlassShape { rect: Rect::new(x, 10.0, 80.0, 60.0), radii: [12.0; 4] }], filter: filter([FilterOp::Blur(4.0)]), light, elevation, cache: Some(7), ..Glass::default() });
         dl.rect(Rect::new(150.0, 70.0, 20.0, 20.0), 0.0, Fill::Solid(0xFFFF_FFFF));
         dl
     };
+    let scene = |under: u32, light: f32, x: f32| scene_at(under, light, 45.0, x);
     let view = crate::damage::View { size: (200, 100), scale: 1.0, clear: 0 };
     let mut tracker = DamageTracker::new();
     let mut update = |dl: &DisplayList| {
@@ -429,6 +488,9 @@ fn a_glass_is_a_record_that_reads_what_is_behind_it() {
     // the same frame: nothing
     assert_eq!(update(&scene(0xFFFF_0000, -45.0, 10.0)), (false, Some(false)));
     // the light turns: new pixels, but what the glass reads is the same
+    assert_eq!(update(&scene(0xFFFF_0000, 30.0, 10.0)), (true, Some(false)));
+    // and rises
+    assert_eq!(update(&scene_at(0xFFFF_0000, 30.0, 70.0, 10.0)), (true, Some(false)));
     assert_eq!(update(&scene(0xFFFF_0000, 30.0, 10.0)), (true, Some(false)));
     // something under it changes
     assert_eq!(update(&scene(0xFF00_FF00, 30.0, 10.0)), (true, Some(true)));

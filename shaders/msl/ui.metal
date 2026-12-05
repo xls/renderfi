@@ -1724,6 +1724,13 @@ static float glass_bent(float s, float eta) {
     return (s - tan_out) / (1.0 + s * tan_out);
 }
 
+// r^12 for r at least 0: the specular of a reflected ray.
+static float glass_shine(float r) {
+    float r2 = max(r, 0.0) * max(r, 0.0);
+    float r4 = r2 * r2;
+    return r4 * r4 * r4;
+}
+
 // A read `inside` pixels further inside along `n`, as a device offset.
 static float2 glass_shift(float2 n, float inside, float4 inv) {
     float2 local = n * -inside;
@@ -1802,15 +1809,34 @@ static float4 glass(Varyings in, texture2d<float> u_mask, texture2d<float> u_col
     float3 weights = float3(0.2126, 0.7152, 0.0722);
     float4 tint = numbers.round_rect;
     float amount = clamp(tint.a + numbers.local.x * abs(dot(color.rgb, weights) - dot(tint.rgb, weights) * color.a), 0.0, 1.0);
-    float u = 1.0 - x;
-    float bend = u * u;
+    // the normal of the surface on screen, and the lights on it
+    float nz = 1.0 / sqrt(1.0 + s * s);
+    float3 normal = float3(s * seen * nz, nz);
     float facing = dot(seen, numbers.transform.xy);
-    float shade = 1.0 - numbers.local.z * bend * (0.6 - 0.4 * facing);
-    float toward = max(facing, 0.0);
-    float away = max(-facing, 0.0);
-    float rim = clamp(1.0 + dist / numbers.rest.x, 0.0, 1.0);
-    float glow = numbers.local.y * (rim * rim * (0.25 + 0.75 * toward * toward + 0.4 * away * away) + 0.3 * bend * toward);
-    float3 lit = min(mix(color.rgb, tint.rgb * color.a, amount) * shade + glow * color.a, float3(color.a));
+    float shade = 1.0 - numbers.local.z * abs(s) * nz * (0.6 - 0.4 * facing);
+    float glow = 0.0;
+    if (x < 1.0) {
+        float3 l = numbers.round_space.xyz;
+        float spec0 = numbers.rest.x;
+        float reflected = 2.0 * dot(normal, l) * nz - l.z;
+        float specular = max((glass_shine(reflected) - spec0) / (1.0 - spec0 + 1e-4), 0.0);
+        float c = 1.0 - nz;
+        float fresnel = 0.04 + 0.96 * c * c * c * c * c;
+        float rim = (fresnel - 0.04) / 0.96;
+        float toward = max(facing, 0.0);
+        float away = max(-facing, 0.0);
+        glow = numbers.local.y * (0.8 * specular + rim * (0.25 + 0.75 * toward * toward + 0.4 * away * away));
+    }
+    // the colour of the lights: white and what is around the glass
+    float3 shine = float3(color.a);
+    if (glow > 0.0) {
+        float4 env = glass_read(u_color, p + glass_shift(n, -2.0 * thickness * s * nz, inv), e);
+        if ((flags & FLAG_MATRIX) != 0u) {
+            env = color_matrix(env, clips[index + 1u]);
+        }
+        shine = color.a * (0.5 + 0.5 * min(env.rgb / max(env.a, 1e-4), float3(1.0)));
+    }
+    float3 lit = min(mix(color.rgb, tint.rgb * color.a, amount) * shade + glow * shine, float3(color.a));
     return mix(below, float4(lit, color.a), cover);
 }
 
