@@ -431,9 +431,14 @@ fn text_targets(ui: &Ui, below: renderfi::NodeId) -> Vec<renderfi::NodeId> {
 
 /// The tab button with the title `title`.
 fn tab_button(ui: &Ui, title: &str) -> renderfi::NodeId {
+    with_text(ui, "tab-button", title)
+}
+
+/// The first node of type `ty` whose text has `text` in it.
+fn with_text(ui: &Ui, ty: &str, text: &str) -> renderfi::NodeId {
     let ctx = ui.context();
-    let ty = ctx.registry().find(ctx.intern("tab-button")).expect("the type tab-button");
-    ctx.tree().iter().find(|n| n.ty == ty && ui.text_content(n.id).contains(title)).map(|n| n.id).unwrap_or_else(|| panic!("no tab {title}"))
+    let want = ctx.registry().find(ctx.intern(ty)).unwrap_or_else(|| panic!("no type {ty}"));
+    ctx.tree().iter().find(|n| n.ty == want && ui.text_content(n.id).contains(text)).map(|n| n.id).unwrap_or_else(|| panic!("no <{ty}> {text}"))
 }
 
 fn hover(ui: &mut Ui, g: &mut Gallery, n: renderfi::NodeId) -> bool {
@@ -565,13 +570,16 @@ fn on_glass(ui: &mut Ui, what: &str, bad: &mut Vec<String>) {
     }
 }
 
-/// Liquid Glass at each clarity, dark and light, over a busy page: the
-/// text on the glass is readable as the gallery loads, with a menu open
-/// and with the overlays (the dialog, toasts, a menu).
+/// Liquid Glass at each clarity (the default 0.7 too), dark and light,
+/// over a busy page: the text on the glass is readable as the gallery
+/// loads (a segment, a tab and a tool bar button are on), with another
+/// tab, another segment and a row of the sidebar chosen, with the pointer
+/// on them, with a menu open and with the overlays (the dialog, toasts, a
+/// menu).
 #[test]
 fn text_on_liquid_glass_is_readable_over_a_busy_page() {
     let mut bad = Vec::new();
-    for clarity in CLARITIES {
+    for clarity in [0.0, 0.5, 0.7, 1.0] {
         for scheme in SCHEMES {
             let what = format!("liquid-glass {} at clarity {clarity} over a busy page", scheme.class());
             let (mut ui, mut g) = open(Skin::LiquidGlass, scheme);
@@ -579,6 +587,18 @@ fn text_on_liquid_glass_is_readable_over_a_busy_page() {
             ui.set_stylesheet("busy", BUSY).unwrap();
             g.settle(&mut ui);
             on_glass(&mut ui, &what, &mut bad);
+            let chosen = [
+                ("the Render tab", tab_button(&ui, "Render")),
+                ("the Columns segment", with_text(&ui, "segment", "Columns")),
+                ("a row of the sidebar", descendant(&ui, node(&ui, "outline"), "tree-row")),
+            ];
+            for (name, n) in chosen {
+                g.click(&mut ui, n);
+                on_glass(&mut ui, &format!("{what}, {name} chosen"), &mut bad);
+                if hover(&mut ui, &mut g, n) {
+                    on_glass(&mut ui, &format!("{what}, {name} chosen, pointer on it"), &mut bad);
+                }
+            }
             let file = node(&ui, "menu-file");
             g.click(&mut ui, file);
             on_glass(&mut ui, &format!("{what}, the File menu"), &mut bad);

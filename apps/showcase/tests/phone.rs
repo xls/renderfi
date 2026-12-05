@@ -8,7 +8,7 @@
 use renderfi::{CssEnv, NodeId, PointerDevices, Rect, Ui};
 use rf_testkit::{Driver, Golden, TestApp, crop, css, text};
 use rf_widgets::drawer;
-use rf_widgets::skin::{Scheme, Skin};
+use rf_widgets::skin::{self, Scheme, Skin};
 use showcase::Showcase;
 use showcase::demos::DEMOS;
 
@@ -404,4 +404,32 @@ fn the_drawer_shows_the_open_demo() {
         t.advance(0.5);
         assert!(!nav_open(&t));
     }
+}
+
+/// In Liquid Glass the drawer is glass. Its texts, the row of the open
+/// demo (the selection) too, are readable at every clarity of the glass,
+/// dark and light: 3:1 at least.
+#[test]
+fn the_drawer_is_readable_on_liquid_glass() {
+    let min = rf_testkit::Contrast { body: 3.0, large: 3.0, large_size: 24.0, faded: 0.6 };
+    let mut bad = Vec::new();
+    for clarity in [0.0, 0.5, 0.7, 1.0] {
+        for scheme in [Scheme::Dark, Scheme::Light] {
+            let mut t = open_at(Skin::LiquidGlass.name(), scheme, PHONE);
+            t.ui.set_pointer_devices(PointerDevices::TOUCH);
+            assert!(skin::set_setting(&mut t.ui, skin::Setting::GlassClarity, clarity));
+            t.settle();
+            t.click(css("#menu"));
+            t.advance(0.5);
+            assert!(nav_open(&t));
+            let nav = t.ui.find("nav").unwrap();
+            assert!(!t.ui.select("#nav demo-link.on").unwrap().is_empty(), "the open demo's row is in the drawer");
+            for l in rf_testkit::low_contrast(&mut t.ui, min) {
+                if l.node.is_some_and(|n| t.ui.context().tree().is_ancestor(nav, n)) {
+                    bad.push(format!("{} at clarity {clarity}: {l}", scheme.class()));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} texts in the drawer are hard to read:\n{}", bad.len(), bad.join("\n"));
 }

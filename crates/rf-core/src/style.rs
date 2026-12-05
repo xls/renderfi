@@ -4863,10 +4863,8 @@ fn space_property(late: &mut Late, name: Atom, value: &Value) {
             }
         }
         #[cfg(not(feature = "motion-path"))]
-        a::OFFSET_PATH | a::OFFSET_DISTANCE | a::OFFSET_ROTATE | a::OFFSET_ANCHOR | a::OFFSET_POSITION => {
-            if !text.is_empty() {
-                late.space_warnings.push(format!("offset-path: '{text}': motion paths need the motion-path feature of renderfi"));
-            }
+        a::OFFSET_PATH | a::OFFSET_DISTANCE | a::OFFSET_ROTATE | a::OFFSET_ANCHOR | a::OFFSET_POSITION if !text.is_empty() => {
+            late.space_warnings.push(format!("offset-path: '{text}': motion paths need the motion-path feature of renderfi"));
         }
         #[cfg(feature = "motion-path")]
         a::OFFSET_PATH | a::OFFSET_DISTANCE | a::OFFSET_ROTATE | a::OFFSET_ANCHOR | a::OFFSET_POSITION => {

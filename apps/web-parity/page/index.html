@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>renderfi web parity</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>Web parity</h1>
+  <p>This page is plain HTML and CSS. renderfi loads it with the HTML preset, and a browser opens the same two files: put them side by side and compare.</p>
+  <nav class="toc">
+    <a href="#clip">Clips</a>
+    <a href="#blocks">Containing blocks</a>
+    <a href="#sizing">box-sizing</a>
+    <a href="#strut">Strut</a>
+    <a href="#wrap">Wrapping</a>
+    <a href="#percent">Percent heights</a>
+    <a href="#inputs">Inputs</a>
+    <a href="#details">details</a>
+    <a href="#scroll">Scroll size</a>
+    <a href="#filters">SVG filters</a>
+    <a href="#parts">Widget parts</a>
+    <a href="#keyboard">Keyboard</a>
+  </nav>
+</header>
+
+<main>
+
+<section id="clip" class="case">
+  <h2>Absolute boxes and overflow clips</h2>
+  <p class="about">A box with <code>overflow: hidden</code> clips only the boxes whose containing block is the box itself or inside it.</p>
+  <div class="demo">
+    <div id="clip-card" class="clip-card">
+      <div class="clip-line">
+        <b id="clip-badge" class="badge"></b>
+        A question that is far too long for one line of this card
+      </div>
+    </div>
+    <div id="clip-card2" class="clip-card">
+      <div class="clip-line held">
+        <b id="clip-badge2" class="badge"></b>
+        Here the line is positioned: it clips its badge
+      </div>
+    </div>
+  </div>
+  <p class="note">The first badge is placed against the card, above the clip: it shows. The second is placed against the line that clips it. Gap 560.</p>
+</section>
+
+<section id="blocks" class="case">
+  <h2>Containing blocks</h2>
+  <p class="about">An absolute box is placed against its nearest positioned ancestor, and also against a box with a filter, <code>container-type</code> or <code>will-change: transform</code>.</p>
+  <div class="demo cb-grid">
+    <div class="cb-frame"><div id="cb-none" class="cb-inner">none<span id="tag-none" class="cb-tag">tag</span></div></div>
+    <div class="cb-frame"><div id="cb-filter" class="cb-inner with-filter">filter<span id="tag-filter" class="cb-tag">tag</span></div></div>
+    <div class="cb-frame"><div id="cb-container" class="cb-inner with-container">container-type<span id="tag-container" class="cb-tag">tag</span></div></div>
+    <div class="cb-frame"><div id="cb-will" class="cb-inner with-will">will-change<span id="tag-will" class="cb-tag">tag</span></div></div>
+  </div>
+  <div class="demo">
+    <div id="has-frame" class="drawer-frame">
+      <div class="drawer-bar"><label><input id="has-full" type="checkbox"> Full height</label></div>
+      <div id="has-body" class="drawer-body">
+        <div id="has-layer" class="drawer-layer"><div class="drawer-panel">A drawer</div></div>
+      </div>
+    </div>
+  </div>
+  <p class="note">The drawer's body stops being positioned through <code>:has(#has-full:checked)</code>: the layer then covers the whole frame. Gap 590.</p>
+</section>
+
+<section id="sizing" class="case">
+  <h2>box-sizing</h2>
+  <p class="about">HTML elements are content boxes, as in a browser: <code>width</code> is the content, and the padding and the border come on top.</p>
+  <div class="demo sizing">
+    <div id="bs-content" class="bs">content-box: 200 + 2 × 20 + 2 × 1 = 242 px</div>
+    <div id="bs-border" class="bs border-box">border-box: 200 px</div>
+    <button id="bs-button" class="bs-button" type="button">Button: 140 px</button>
+    <input id="bs-input" class="bs-input" value="Input: 152 px">
+  </div>
+  <p class="note">A button, a select and a checkbox are border boxes; a text input and a textarea are content boxes.</p>
+</section>
+
+<section id="strut" class="case">
+  <h2>The line strut and buttons</h2>
+  <p class="about">A button is as wide as its content whatever its <code>display</code>, and a line of small text is as high as the block's own line.</p>
+  <div class="demo strut">
+    <article id="st-a1"><button id="st-b1" class="flex" type="button">Go</button><span id="st-s1" class="small">after a flex button</span></article>
+    <article id="st-a3"><button id="st-b3" class="block" type="button">Go</button><span class="small">after a block button</span></article>
+    <article id="st-a5"><button id="st-b5" class="inline-flex" type="button">Go</button><span class="small">after an inline-flex button</span></article>
+    <article id="st-a7"><span class="small">a line of small text alone</span></article>
+  </div>
+  <p class="note">Each line is 24 px high at least, the line height of the block, also when its text is 11 px on a 12 px line. Gap 591.</p>
+</section>
+
+<section id="wrap" class="case">
+  <h2>Boxes in a line wrap</h2>
+  <p class="about">A line can break before and after an inline-block, also with no space between the boxes, and boxes with no words in them still make a line.</p>
+  <div class="demo wrap">
+    <div id="wr-f" class="w300"><button id="wr-b1" class="full" type="button">One</button><button id="wr-b2" class="full" type="button">Two</button></div>
+    <div id="wr-g" class="w300"><span id="wr-s1" class="part">60%</span><span id="wr-s2" class="part">60%</span></div>
+    <div id="wr-a" class="w100"><span id="wr-a1" class="sq"></span><span id="wr-a2" class="sq"></span><span id="wr-a3" class="sq"></span></div>
+    <div id="wr-s" class="w100"><span id="wr-t1" class="sq"></span> <span id="wr-t2" class="sq"></span>
+      <span id="wr-t3" class="sq"></span></div>
+  </div>
+  <p class="note">Two buttons of 100% width take a line each; three empty 40 px boxes in 100 px are two lines, and the white space between boxes is one space. Gap 602.</p>
+</section>
+
+<section id="percent" class="case">
+  <h2>Percent heights and white space</h2>
+  <p class="about">White space next to a block makes no line, so a block with <code>height: 100%</code> fills its box; an element that is hidden takes no room either.</p>
+  <div class="demo percent">
+    <span id="pc-ca" class="c"><div id="pc-a" class="h"></div> <b></b></span>
+    <span id="pc-cc" class="c"><b></b> <div id="pc-c" class="h"></div></span>
+    <span id="pc-cd" class="c"> <div id="pc-d" class="h"></div> </span>
+    <span id="pc-ch" class="c"><div class="h" hidden></div> <div id="pc-h" class="h"></div></span>
+    <span id="pc-cn" class="c"><b class="gone">x</b> <div id="pc-n" class="h"></div></span>
+    <div id="pc-cy" class="c"><div id="pc-y" class="h"></div> x</div>
+  </div>
+  <p class="note">Each green block fills its gray box, except the last: the word after it is a line of its own. Gaps 607 and 608.</p>
+</section>
+
+<section id="inputs" class="case">
+  <h2>Inputs follow the page</h2>
+  <p class="about">A rule for <code>input</code> reaches every input, whatever widget shows it: the date, time and number fields, a list and a slider.</p>
+  <form class="demo rules">
+    <input id="in-text" value="Text">
+    <input id="in-date" type="date" value="2026-12-03" required>
+    <input id="in-time" type="time" value="10:30">
+    <input id="in-num" type="number" value="5">
+    <input id="in-list" list="in-dl" value="apple">
+    <input id="in-range" type="range">
+    <datalist id="in-dl"><option value="apple"></option><option value="pear"></option></datalist>
+  </form>
+  <p class="note">Each has the page's 2 px border, 10 px padding and 16 px serif font. Gap 604.</p>
+
+  <p class="about">A date field takes the page's font, padding and focus style: the focus is the input's, not an inner part's.</p>
+  <div class="demo dob">
+    <input id="dob-text" class="text-input" type="text" value="1996-01-02">
+    <input id="dob-date" class="text-input" type="date" value="1996-01-02">
+  </div>
+  <p class="note">Both fields are 280 px wide; the text field is 50 px high, the date field 52 px, as in Chrome. Gap 592.</p>
+
+  <p class="about"><code>::placeholder</code> takes its own text style: here the code is upper case and spaced, its placeholder is not.</p>
+  <div class="demo codes">
+    <div class="code-row"><input id="ph-typed" class="code" value="abcd"><span>the code as typed: upper case, spaced</span></div>
+    <div class="code-row"><input id="ph-typedref" class="spaced" value="ABCD"><span>the same width</span></div>
+    <div class="code-row"><input id="ph-ph" class="code" placeholder="abcd"><span>the placeholder: plain</span></div>
+    <div class="code-row"><input id="ph-phref" value="abcd"><span>the same width</span></div>
+  </div>
+
+  <p class="about"><code>accent-color</code> colors the checkbox, the radio button and the slider.</p>
+  <div class="demo accents">
+    <label><input id="ac-check" type="checkbox" checked> Checked</label>
+    <label><input id="ac-radio" type="radio" name="ac" checked> Picked</label>
+    <input id="ac-range" type="range" value="70" aria-label="Level">
+  </div>
+
+  <p class="about"><code>:autofill</code> matches a field that the browser or the system filled in, until the user edits it.</p>
+  <form class="demo autofill">
+    <label>E-mail <input id="af-email" type="email" name="email" autocomplete="email" placeholder="ada@example.com"></label>
+    <label>Name <input id="af-name" name="name" autocomplete="name" placeholder="Ada Lovelace"></label>
+  </form>
+  <p class="note">A filled field gets an amber border. Chrome, iOS and Android fill fields with saved data; the desktop needs rf-widgets' autofill feature.</p>
+</section>
+
+<section id="details" class="case">
+  <h2>details</h2>
+  <p class="about">A closed <code>details</code> shows only its <code>summary</code>; a click opens it.</p>
+  <div class="demo">
+    <details id="det-closed"><summary id="det-sum">What does a closed details show?</summary><p id="det-body">Only its summary. This text shows when it is open.</p></details>
+    <details open><summary>An open one</summary><p>Its content shows under the summary.</p></details>
+  </div>
+</section>
+
+<section id="scroll" class="case">
+  <h2>The scroll size</h2>
+  <p class="about">The scroll size counts a box where its transform draws it, puts the padding after the content in the flow only, and leaves out what is clipped.</p>
+  <div class="demo scrolls">
+    <figure>
+      <div id="sw-page" class="scroller wide">
+        <div class="row-end"><button id="sw-act" type="button" aria-label="More"><span id="sw-hit" class="hit"></span></button></div>
+        <div class="tall"></div>
+      </div>
+      <figcaption>Scrolls down only: the dashed hit layer is drawn inside.</figcaption>
+    </figure>
+    <figure>
+      <div id="sw-pad" class="scroller"><div class="big"></div></div>
+      <figcaption>320 × 220: the padding after the content.</figcaption>
+    </figure>
+    <figure>
+      <div id="sw-abs" class="scroller"><div class="far"></div></div>
+      <figcaption>300 × 200: no padding after an absolute box.</figcaption>
+    </figure>
+    <figure>
+      <div id="sw-rot" class="scroller"><div class="turned"></div></div>
+      <figcaption>200 × 160: a turned box.</figcaption>
+    </figure>
+  </div>
+  <p class="note">The scroll width and height of each box are those of Chrome. Gap 531.</p>
+</section>
+
+<section id="filters" class="case">
+  <h2>SVG filters</h2>
+  <p class="about"><code>filter: url(#id)</code> and <code>backdrop-filter: url(#id)</code> run the page's own SVG filters.</p>
+  <svg class="defs" width="0" height="0" aria-hidden="true">
+    <filter id="goo">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="8" result="blur"/>
+      <feColorMatrix in="blur" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 20 -9" result="goo"/>
+      <feComposite in="SourceGraphic" in2="goo" operator="atop"/>
+    </filter>
+    <filter id="duotone" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+      <feColorMatrix type="matrix" values="0.2126 0.7152 0.0722 0 0  0.2126 0.7152 0.0722 0 0  0.2126 0.7152 0.0722 0 0  0 0 0 1 0"/>
+      <feComponentTransfer>
+        <feFuncR type="table" tableValues="0.1 1"/>
+        <feFuncG type="table" tableValues="0.1 0.6"/>
+        <feFuncB type="table" tableValues="0.4 0.1"/>
+      </feComponentTransfer>
+    </filter>
+    <filter id="shadow" x="-50%" y="-50%" width="200%" height="200%">
+      <feDropShadow dx="12" dy="12" stdDeviation="4" flood-color="#000000" flood-opacity="0.5"/>
+    </filter>
+    <filter id="lens" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feImage preserveAspectRatio="none" result="map" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='100'%20height='100'%20viewBox='0%200%20100%20100'%20preserveAspectRatio='none'%3E%3ClinearGradient%20id='r'%3E%3Cstop%20offset='0'%20stop-color='%23008000'/%3E%3Cstop%20offset='1'%20stop-color='%23ff8000'/%3E%3C/linearGradient%3E%3Crect%20width='100'%20height='100'%20fill='url(%23r)'/%3E%3C/svg%3E"/>
+      <feDisplacementMap in="SourceGraphic" in2="map" scale="40" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </svg>
+  <div class="demo filters">
+    <div id="fx-goo" class="goo"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div></div>
+    <div id="fx-duo" class="duo"><div class="grad"></div><div class="c1"></div><div class="c2"></div><div class="c3"></div></div>
+    <div id="fx-shadow" class="shadow-stage"><div id="fx-card" class="card"></div></div>
+    <div id="fx-glass" class="stripes"><div id="fx-lens" class="lens"></div></div>
+  </div>
+  <p class="note">Goo: two close blobs melt into one. Duotone: dark is navy, light is orange. A drop shadow. A lens that bends the stripes behind it.</p>
+</section>
+
+<section id="parts" class="case">
+  <h2>Widget parts</h2>
+  <p class="about">A date field is a widget with parts inside; a broad rule such as <code>.reset * &#123; padding: 0 &#125;</code> would reach them, so write <code>:not([part])</code>.</p>
+  <div class="demo reset">
+    <label>Start <input id="pt-date" type="date" value="2026-12-24"></label>
+  </div>
+  <pre class="code-block"><code>.reset *:not([part]) &#123; margin: 0; padding: 0 &#125;</code></pre>
+  <p class="note">In a browser no element has a <code>part</code> attribute, so the rule is the same there. <code>RF_PART_REPORT=1</code> lists the rules that reach a part; this page has none.</p>
+</section>
+
+<section id="keyboard" class="case">
+  <h2>The keyboard on the screen</h2>
+  <p class="about">On a phone the focused field scrolls above the keyboard, also the last field of the page.</p>
+  <form class="demo low">
+    <label>Name <input id="kb-name" name="kb-name"></label>
+    <label>Message <textarea id="kb-text" rows="3"></textarea></label>
+  </form>
+  <p class="note">A desktop has no keyboard on the screen: open the web build on a phone to try it.</p>
+</section>
+
+</main>
+</body>
+</html>
