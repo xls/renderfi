@@ -228,6 +228,7 @@ pub const RF_STRUCTURE_TYPE_CREDENTIAL_INFO: RfStructureType = 101;
 pub const RF_STRUCTURE_TYPE_HAPTIC_INFO: RfStructureType = 102;
 pub const RF_STRUCTURE_TYPE_BIOMETRIC_INFO: RfStructureType = 103;
 pub const RF_STRUCTURE_TYPE_TOAST_INFO: RfStructureType = 104;
+pub const RF_STRUCTURE_TYPE_CUSTOM_VALIDITY_INFO: RfStructureType = 105;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -805,6 +806,17 @@ pub struct RfCssEnvInfo {
     pub deviceTiltX: f32,
     /// The same around the screen's y axis (up); it grows when the right edge goes away from the user.
     pub deviceTiltY: f32,
+}
+
+/// What rfSetCustomValidity sets on a field of the HTML preset (the web's setCustomValidity).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfCustomValidityInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The message. Not empty: the field is wrong (:invalid, a submit of its form stops at it, and its validation bubble shows this text). NULL or empty: the app's message is gone, and only the field's rules count.
+    pub message: *const c_char,
+    pub messageLength: usize,
 }
 
 /// How rfScrollToIndex shows a row of a virtual repeat.
@@ -4943,6 +4955,7 @@ pub type PFN_rfSetSubpixelOrder = unsafe extern "C" fn(RfContext, RfSubpixelOrde
 pub type PFN_rfSetTextContrast = unsafe extern "C" fn(RfContext, f32) -> RfResult;
 pub type PFN_rfSetClipboardKeys = unsafe extern "C" fn(RfContext, RfBool32) -> RfResult;
 pub type PFN_rfFocus = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
+pub type PFN_rfSetCustomValidity = unsafe extern "C" fn(RfContext, RfNode, *const RfCustomValidityInfo) -> RfResult;
 pub type PFN_rfFinishAutofill = unsafe extern "C" fn(RfContext, RfBool32) -> RfResult;
 pub type PFN_rfNextAction = unsafe extern "C" fn(RfContext, *mut RfAction) -> RfResult;
 pub type PFN_rfRenderToImage = unsafe extern "C" fn(RfContext, *const RfRenderToImageInfo, *mut *const u8, *mut usize) -> RfResult;
@@ -5345,6 +5358,7 @@ pub struct Api {
     pub rfSetTextContrast: PFN_rfSetTextContrast,
     pub rfSetClipboardKeys: PFN_rfSetClipboardKeys,
     pub rfFocus: PFN_rfFocus,
+    pub rfSetCustomValidity: PFN_rfSetCustomValidity,
     pub rfFinishAutofill: PFN_rfFinishAutofill,
     pub rfNextAction: PFN_rfNextAction,
     pub rfRenderToImage: PFN_rfRenderToImage,
@@ -5757,6 +5771,7 @@ impl Api {
             rfSetTextContrast: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetTextContrast>(f("rfSetTextContrast")?) },
             rfSetClipboardKeys: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetClipboardKeys>(f("rfSetClipboardKeys")?) },
             rfFocus: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFocus>(f("rfFocus")?) },
+            rfSetCustomValidity: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetCustomValidity>(f("rfSetCustomValidity")?) },
             rfFinishAutofill: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFinishAutofill>(f("rfFinishAutofill")?) },
             rfNextAction: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfNextAction>(f("rfNextAction")?) },
             rfRenderToImage: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfRenderToImage>(f("rfRenderToImage")?) },

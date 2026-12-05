@@ -36,6 +36,7 @@ template <class T> T init();
 template <> inline RfInputEvent init<RfInputEvent>() { RfInputEvent v{}; v.sType = RF_STRUCTURE_TYPE_INPUT_EVENT; return v; }
 template <> inline RfScrollToInfo init<RfScrollToInfo>() { RfScrollToInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INFO; return v; }
 template <> inline RfCssEnvInfo init<RfCssEnvInfo>() { RfCssEnvInfo v{}; v.sType = RF_STRUCTURE_TYPE_CSS_ENV_INFO; return v; }
+template <> inline RfCustomValidityInfo init<RfCustomValidityInfo>() { RfCustomValidityInfo v{}; v.sType = RF_STRUCTURE_TYPE_CUSTOM_VALIDITY_INFO; return v; }
 template <> inline RfScrollToIndexInfo init<RfScrollToIndexInfo>() { RfScrollToIndexInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO; return v; }
 template <> inline RfVirtualRange init<RfVirtualRange>() { RfVirtualRange v{}; v.sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE; return v; }
 template <> inline RfAction init<RfAction>() { RfAction v{}; v.sType = RF_STRUCTURE_TYPE_ACTION; return v; }
@@ -311,6 +312,24 @@ struct CssEnvInfo {
         return v;
     }
     operator RfCssEnvInfo() const { return c(); }
+};
+
+/// What rfSetCustomValidity sets on a field of the HTML preset (the web's setCustomValidity).
+/// The C++ form of RfCustomValidityInfo: `c()` gives the C struct.
+struct CustomValidityInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_CUSTOM_VALIDITY_INFO;
+    const void* pNext = nullptr;
+    /// The message. Not empty: the field is wrong (:invalid, a submit of its form stops at it, and its validation bubble shows this text). NULL or empty: the app's message is gone, and only the field's rules count.
+    std::string_view message{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfCustomValidityInfo c() const {
+        RfCustomValidityInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.message = message.data(); v.messageLength = message.size();
+        return v;
+    }
+    operator RfCustomValidityInfo() const { return c(); }
 };
 
 /// How rfScrollToIndex shows a row of a virtual repeat.
@@ -4219,6 +4238,9 @@ public:
     RfResult setPointerCapture() const { return check(ctx_, rfSetPointerCapture(ctx_, h_), "rfSetPointerCapture"); }
     /// Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus.
     RfResult focus() const { return check(ctx_, rfFocus(ctx_, h_), "rfFocus"); }
+    /// Set or clear the app's own validity message on a field of the HTML preset (an input, textarea or select, or the widget made of one), as the web's setCustomValidity: with a message the field is wrong whatever its value, matches :invalid (and :user-invalid once the user changed it or tried to submit), stops a submit of its form, and its bubble shows the message. An empty message clears it; a reset of the form keeps it. The same as Ui::set_custom_validity in Rust. RF_ERROR_INVALID_ARGUMENT when the node is no field of a page with the HTML preset.
+    RfResult setCustomValidity(const RfCustomValidityInfo* pInfo) const { return check(ctx_, rfSetCustomValidity(ctx_, h_, pInfo), "rfSetCustomValidity"); }
+    RfResult setCustomValidity(const rf::CustomValidityInfo& pInfo) const { RfCustomValidityInfo pInfo_ = pInfo.c(); return setCustomValidity(&pInfo_); }
     /// The parent of a node. Node 0 and RF_EMPTY for a root or a detached node.
     Node parent() const { RfNode pParent{}; check(ctx_, rfGetParent(ctx_, h_, &pParent), "rfGetParent"); return Node(ctx_, pParent); }
     /// The first child of a node. Node 0 and RF_EMPTY when it has none.

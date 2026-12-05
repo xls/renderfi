@@ -140,6 +140,7 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_HAPTIC_INFO 102
   RF_STRUCTURE_TYPE_BIOMETRIC_INFO 103
   RF_STRUCTURE_TYPE_TOAST_INFO 104
+  RF_STRUCTURE_TYPE_CUSTOM_VALIDITY_INFO 105
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -426,6 +427,11 @@ struct RfCssEnvInfo size=104 align=8
   hasDeviceTilt offset=92 size=4
   deviceTiltX offset=96 size=4
   deviceTiltY offset=100 size=4
+struct RfCustomValidityInfo size=32 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  message offset=16 size=8
+  messageLength offset=24 size=8
 struct RfScrollToIndexInfo size=32 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
@@ -1060,6 +1066,7 @@ fn rfSetSubpixelOrder(RfContext, RfSubpixelOrder) -> RfResult
 fn rfSetTextContrast(RfContext, float) -> RfResult
 fn rfSetClipboardKeys(RfContext, RfBool32) -> RfResult
 fn rfFocus(RfContext, RfNode) -> RfResult
+fn rfSetCustomValidity(RfContext, RfNode, const RfCustomValidityInfo*) -> RfResult
 fn rfFinishAutofill(RfContext, RfBool32) -> RfResult
 fn rfNextAction(RfContext, RfAction*) -> RfResult
 fn rfRenderToImage(RfContext, const RfRenderToImageInfo*, const uint8_t**, size_t*) -> RfResult
