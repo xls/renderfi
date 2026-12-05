@@ -339,7 +339,11 @@ dialog-close { width: 22; height: 22; padding: 3; border-radius: 4; color: var(-
 dialog-close:hover { color: var(--rf-fg, #d8dbe0); background-color: var(--rf-button-hover, #454953) }
 dialog-message { color: var(--rf-fg, #d8dbe0); line-height: 1.4 }
 dialog-buttons { gap: 8; margin: 6 0 0 0 }
-dialog-button { min-width: 72; padding: 5 14; border-radius: 4; border-width: 1; border-color: var(--rf-line, #3a3d44);
+/* A dialog button is a text node: in a fixed height (the skins) its line
+   would sit at the top. `display: flex` makes its text an anonymous item,
+   which `align-items` and `justify-content` center (as CSS does with the
+   text of a flex box). */
+dialog-button { display: flex; align-items: center; justify-content: center; min-width: 72; padding: 5 14; border-radius: 4; border-width: 1; border-color: var(--rf-line, #3a3d44);
                 background-color: var(--rf-button, #383b42) }
 dialog-button:hover { background-color: var(--rf-button-hover, #454953) }
 dialog-button:focus { border-color: var(--rf-accent, #4a8cff) }

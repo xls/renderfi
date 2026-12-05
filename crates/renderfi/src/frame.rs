@@ -3235,6 +3235,8 @@ fn anonymous_item(c: Rect, tl: &rf_text::TextLayout, s: &L::Style) -> Rect {
                 _ => 0,
             };
             let main = if matches!(s.flex_direction, L::FlexDirection::RowReverse | L::FlexDirection::ColumnReverse) { 2 - main } else { main };
+            // (a row starts at the right in right to left)
+            let main = if s.rtl && matches!(s.flex_direction, L::FlexDirection::Row | L::FlexDirection::RowReverse) { 2 - main } else { main };
             match s.flex_direction {
                 L::FlexDirection::Row | L::FlexDirection::RowReverse => (main, align(s.align_items)),
                 _ => (align(s.align_items), main),
