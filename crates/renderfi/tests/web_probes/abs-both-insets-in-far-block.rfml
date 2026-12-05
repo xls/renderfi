@@ -1,0 +1,24 @@
+<!-- An absolute box whose containing block is a grid or flex box above its parent (the parent is a
+     plain div). With both insets on an axis and a size, `justify-self` and `align-self` place it
+     between the insets (CSS Align 3); a percent width is of the containing block; the parent's
+     `overflow: hidden` does not clip it (its containing block is above the parent).
+     renderfi placed these boxes at the start inset, with a percent of the parent.
+     Chromium (headless, getBoundingClientRect): #a [140 190 40x20], #b [20 40 150x10],
+     #c [270 70 30x10] (both insets, justify-self: end: as wide as its content, at the end),
+     #d [270 260 40x20], #e [10 220 75x50]. -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<div style="position: relative; display: grid; width: 300px; height: 200px; margin: 10px">
+  <div style="width: 100px; height: 50px; overflow: hidden">
+    <div id="a" style="position: absolute; left: 0; right: 0; top: 0; bottom: 0; width: 40px; height: 20px; justify-self: center; align-self: end; background: red"></div>
+    <div id="b" style="position: absolute; left: 10px; top: 30px; width: 50%; height: 10px; background: blue"></div>
+    <div id="c" style="position: absolute; left: 10px; right: 10px; top: 60px; height: 10px; justify-self: end; background: green"><span style="display: inline-block; width: 30px; height: 5px"></span></div>
+  </div>
+</div>
+<div style="position: relative; display: flex; width: 300px; height: 100px; margin: 10px">
+  <div style="width: 100px; height: 50px">
+    <div id="d" style="position: absolute; inset: 0; width: 40px; height: 20px; justify-self: end; align-self: center; background: red"></div>
+    <div id="e" style="position: absolute; left: 0; top: 0; width: 25%; height: 50%; background: blue"></div>
+  </div>
+</div>
+</body>

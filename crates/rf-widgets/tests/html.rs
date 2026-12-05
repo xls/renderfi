@@ -455,7 +455,9 @@ fn widgets_on_a_page_keep_their_boxes() {
         ("cb", r#"[("checkbox", 290.0, 67.0, 200.0, 13.0), ("check-box", 290.0, 67.0, 13.0, 13.0), ("svg", 288.5, 65.5, 16.0, 16.0), ("check-label", 290.0, 67.0, 0.0, 0.0)]"#),
         // (gap 592: the combo-box and the date picker are their line and border high, and
         // the text of the field starts at the padding, as in a text input)
-        ("combo", r#"[("combo-box", 494.0, 56.0, 182.0, 24.0), ("combo-input", 495.0, 57.0, 160.0, 22.0), ("combo-arrow", 655.0, 59.0, 18.0, 18.0), ("option", 494.0, 56.0, 0.0, 0.0)]"#),
+        // (empty, it sits on the baseline of its line as a field with text does: as the
+        // select before it, as in Chromium)
+        ("combo", r#"[("combo-box", 494.0, 62.0, 182.0, 24.0), ("combo-input", 495.0, 63.0, 160.0, 22.0), ("combo-arrow", 655.0, 65.0, 18.0, 18.0), ("option", 494.0, 62.0, 0.0, 0.0)]"#),
         // (the field has the page's font, as the combo-box has: before gap 592 it was
         // 12 px monospace, so the placeholder was narrower and the line 17 high)
         ("date", r#"[("date-picker", 0.0, 106.0, 182.0, 26.0), ("date-input", 1.0, 107.0, 160.0, 24.0), ("date-button", 161.0, 110.0, 18.0, 18.0)]"#),

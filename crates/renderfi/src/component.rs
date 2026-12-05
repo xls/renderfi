@@ -527,10 +527,13 @@ impl Ui {
             }
             d
         };
-        let options = rf_markup::ParseOptions { values: Some(crate::custom::fits), html: self.html_preset(), defer_flow: true, ..Default::default() };
+        let options = rf_markup::ParseOptions { values: Some(crate::custom::fits), html: self.html_preset(), bindings: self.html_bindings(), defer_flow: true, ..Default::default() };
         let mut doc = rf_markup::parse_document_with(src, options).map_err(in_file)?;
         if doc.html {
             self.use_html_preset();
+        }
+        if doc.bindings {
+            self.set_html_bindings();
         }
         let types = self.take_components(&mut doc, file).map_err(in_file)?;
         if let Some(s) = doc.scripts.first() {

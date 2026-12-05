@@ -1,0 +1,16 @@
+<!-- An absolute box with `min-width: max-content` and `max-width: 220px` whose content is 238 px wide.
+     CSS: the min size wins over the max size, and the max-content size is the content's, not cut by
+     the box's own `max-width`. renderfi measured the content with the max width on: 220.
+     Chromium (headless, getBoundingClientRect): #a [0 0 238x10], #b [0 20 248x10] (5 px padding on
+     each side), #c [0 40 238x10] (a width of 100 too), #d [0 60 238x10] (a box with a max of its own
+     inside), the flex item #f [0 80 238x10]. -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<div style="position: relative; width: 400px; height: 80px">
+  <div id="a" style="position: absolute; left: 0; top: 0; min-width: max-content; max-width: 220px"><div style="width: 238px; height: 10px"></div></div>
+  <div id="b" style="position: absolute; left: 0; top: 20px; min-width: max-content; max-width: 220px; padding: 0 5px"><div style="width: 238px; height: 10px"></div></div>
+  <div id="c" style="position: absolute; left: 0; top: 40px; width: 100px; min-width: max-content; max-width: 220px"><div style="width: 238px; height: 10px"></div></div>
+  <div id="d" style="position: absolute; left: 0; top: 60px; min-width: max-content; max-width: 220px"><div style="max-width: 300px"><div style="width: 238px; height: 10px"></div></div></div>
+</div>
+<div style="display: flex; width: 400px"><div id="f" style="min-width: max-content; max-width: 220px"><div style="width: 238px; height: 10px"></div></div></div>
+</body>

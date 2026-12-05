@@ -46,6 +46,7 @@ pub(crate) fn parse(src: &str, options: ParseOptions, limits: &crate::ParseLimit
         spans: options.spans.then(DocSpans::default),
         value_span: Span::default(),
         html: options.html,
+        html_bindings: options.bindings,
         values: options.values,
         defer_flow: options.defer_flow,
     };
@@ -108,6 +109,10 @@ impl TextBuf {
 struct Parser<'a> {
     /// HTML rules for void elements and `<!DOCTYPE>` (`ParseOptions::html`).
     html: bool,
+    /// HTML only: `{...}` in text is a binding (`<link rel="preset"
+    /// href="html" bindings>`). Without it a brace in the text of an HTML
+    /// page is text, as in HTML: a code sample or JSON shows as written.
+    html_bindings: bool,
     /// The engine's check of `@property` initial values (`ParseOptions::values`).
     values: Option<crate::ValueCheck>,
     /// `ParseOptions::defer_flow`.
@@ -316,6 +321,11 @@ impl<'a> Parser<'a> {
             && let NodeKind::Element { attrs, .. } = &self.doc.nodes[open.node].kind
             && attrs.iter().any(|a| a.name == "text-args")
         {
+            t.braces = false;
+            t.escaped = true;
+        }
+        // (an HTML page: braces are text, unless the page asks for bindings)
+        if t.braces && self.html && !self.html_bindings {
             t.braces = false;
             t.escaped = true;
         }
@@ -597,7 +607,11 @@ impl<'a> Parser<'a> {
         }
         if get("rel").as_deref() == Some("preset") {
             match get("href").as_deref().map(str::trim) {
-                Some("html") => (self.html, self.doc.html) = (true, true),
+                Some("html") => {
+                    (self.html, self.doc.html) = (true, true);
+                    self.html_bindings |= attrs.iter().any(|a| a.name == "bindings");
+                    self.doc.bindings = self.html_bindings;
+                }
                 other => self.error(pos, format!("<link rel=\"preset\"> needs href=\"html\" (the only preset), found '{}'", other.unwrap_or(""))),
             }
             return;

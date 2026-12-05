@@ -177,7 +177,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         box .ins-rule-head [991 481.4 398x18]
           text .ins-selector [991 483.4 237.60938x14] text=":where(button) > text, select-text {"
           box .ins-grow [1234.6094 490.4 49.390625x0]
-          text .ins-place [1290 483.4 99x14] text="widgets.css:241"
+          text .ins-place [1290 483.4 99x14] text="widgets.css:246"
         box .ins-decl [991 499.4 398x20]
           box #ins-r61 .ins-check .on [995 503.9 11x11] checked=true label="use overflow" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 502.4 59.40625x14] text="overflow:"

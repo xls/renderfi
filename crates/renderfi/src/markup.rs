@@ -68,6 +68,9 @@ impl Ui {
         if doc.html {
             self.use_html_preset(); // <link rel="preset" href="html"> (html.rs)
         }
+        if doc.bindings {
+            self.set_html_bindings();
+        }
         for w in std::mem::take(&mut doc.warnings) {
             let f = file.map(|f| format!("{f}: ")).unwrap_or_default();
             self.frame.warn(format!("{f}{w}"));

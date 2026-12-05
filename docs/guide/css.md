@@ -1295,7 +1295,7 @@ For a `height` the three mean the same: the height of the content. A box with su
 A box with an `auto` width that is not stretched gets the `fit-content` width too: a flex item in a column with `align-items: center` (or `flex-start`, `flex-end`, or `auto` side margins), a grid item with `justify-self` other than `stretch`, and a box with `position: absolute`. When its text wraps, the box is as wide as the room (within its `max-width`), not as its longest line, as in browsers.
 
 The content size of text keeps its fractions, in steps of 1/64 px rounded up (the layout unit of Chromium): a button as wide as its word is 59.47 px, not 60, so a row of tabs ends where it ends in a browser. The height of a text is still rounded up to a whole pixel.
-In `min-width` and `max-width` they bound the size the box gets otherwise: `max-width: min-content` keeps a wide box as narrow as its longest word, `min-width: max-content` keeps a narrow one on one line. The content is measured without the box's own `width`. The other bounds of the box still hold when it is measured.
+In `min-width` and `max-width` they bound the size the box gets otherwise: `max-width: min-content` keeps a wide box as narrow as its longest word, `min-width: max-content` keeps a narrow one on one line. The content is measured without the box's own `width`, `min-width` and `max-width`: `min-width: max-content` with `max-width: 220px` makes a box as wide as its content, also when that is wider than 220 px (the min wins, as in CSS). The bounds of the other axis still hold when it is measured.
 As a `flex-basis` they are the content size (`fit-content` counts as `max-content`).
 In `min-width`, `max-width`, `min-height` and `max-height` they are read but do nothing (they count as `auto`). `fit-content(length)` is not supported.
 A box sized by its content is laid out again when its content changes, like any box with an `auto` size.
@@ -1411,7 +1411,7 @@ Where this is not the web's rule:
 
 `overflow: auto` is `scroll`: the scroll bar lies over the content and shows only when there is more than fits, so the two look the same. `overflow: clip` and `hidden` both cut the content, and the wheel does not scroll them.
 
-A box with `overflow` cuts only the boxes whose containing block is that box or a box inside it, as on the web. On a web page an absolute box whose containing block is above the box with `overflow` (a badge in a `div` with `overflow: hidden`, placed against a card with `position: relative` around it) is not cut by it, does not scroll with it and adds nothing to its scroll size. It is drawn and hit outside the box. A `position: fixed` box is cut by no box above it, unless a `transform` above it makes a box its containing block: then the boxes from that box up cut it. In renderfi markup every box is the containing block of the absolute boxes in it, so it cuts them all.
+A box with `overflow` cuts only the boxes whose containing block is that box or a box inside it, as on the web. On a web page an absolute box whose containing block is above the box with `overflow` (a badge in a `div` with `overflow: hidden`, placed against a card with `position: relative` around it) is not cut by it, does not scroll with it and adds nothing to its scroll size. It is drawn and hit outside the box. A `position: fixed` box is cut by no box above it, unless a `transform` above it makes a box its containing block: then the boxes from that box up cut it. In renderfi markup every box is the containing block of the absolute boxes in it, so it cuts them all. On a web page an element that holds only text (a `<p>`, a `<pre>`, a span with `display: block`) cuts its own lines too, where they run out of it, as a `div` cuts its text. The text nodes of widgets and of renderfi markup do not cut their own text: the widget's parts do.
 
 Each axis has its own value, as on the web. `overflow-x: hidden; overflow-y: auto` scrolls up and down only. `visible` next to `hidden`, `scroll` or `auto` is `auto`, and `clip` next to them is `hidden`. `overflow-x: clip; overflow-y: visible` cuts only along x: the content shows above and below the box. `overflow-clip-margin: 8px` (or `border-box 4px`, `content-box 2px`) lets `overflow: clip` draw that far outside the box. `scrollbar-gutter: stable` keeps room for the bar with `hidden`, `scroll` and `auto`, not with `clip`.
 For the layout a box has one mode, the stronger of the two axes, so a box with `clip` in both axes counts as `hidden` there (its margins do not collapse with its children's, its automatic minimum size is 0).
@@ -2579,6 +2579,8 @@ Animatable properties: `background-color`, `background-gradient-to`, `border-col
 
 A shorthand moves the longhands of it that move: `transition: background 120ms` moves `background-color` and the background layers, and `border`, `padding`, `margin`, `inset`, `outline` and `font` work the same way.
 
+The transitions of the new style count, as in CSS. A class that adds `transition: transform 200ms` and a new `transform` in the same update slides the node from where it was shown. A class that takes the transition away makes the node jump. To put a node at a new value at once and slide only the next change, call `ui.finish_transitions(node)` with that change, before the next update (see below).
+
 `visibility` switches as in CSS, with no `allow-discrete`: while one end is `visible` the node is visible. So `transition: opacity 200ms, visibility 200ms` with `visibility: hidden` fades the node out and hides it at the end, and a node that turns visible shows at once.
 
 How the new values blend:
@@ -2673,11 +2675,12 @@ When a change elsewhere gives the node a new place in its parent (a sibling goes
 
 - The layout is done once, at the new place. Each frame only moves the drawing of the node and of everything in it, like a `translate` transform. A glide costs no layout.
 - The place is measured in the parent. When the parent moves, its children go with it. A child glides by itself only when its place in the parent changes.
+- A parent that grows or shrinks at its top or left side, and keeps its bottom or right edge where it was (a stack of toasts held at the bottom of the window by `bottom: 0`), measures the places from that edge. So a new toast at the end of the stack makes the toasts above it glide up, and a new toast at the start moves none of them on screen: none glides.
 - A box that had no size before, or has none after (0 wide, 0 high or `display: none`), does not glide. There is nothing to see at its old place.
 - When the node moves again during a glide, the new glide starts from where the node is drawn now. It does not wait for the delay again.
 - A node that leaves the flow (it becomes `position: absolute` or `fixed`) stays drawn where it was, while the others glide into its space. It never glides back to an old place. It stays there until it comes back into the flow. If it comes back less than its glide time after it left (a quick change back), it glides from where it stays to its new place; else it appears at its new place.
 - When the user asks for less motion (`ui.set_reduced_motion(true)`), nodes jump to their new place. A node that leaves the flow still stays where it was: that is no motion.
-- Hit tests and `ui.layout()` use the new place, also during the glide.
+- Hit tests and `ui.layout()` use the new place, also during the glide. `ui.node_to_screen()` and `ui.screen_rect()` give the place where the node is drawn, as they do for a transform.
 - `all` does not include `layout`: write it by name. Nodes without it cost nothing.
 
 To filter a list in one step, as good web galleries do: give the items that leave `position: absolute` (and `pointer-events: none`) with a fade and a shrink. They give up their space at once but stay drawn where they were while they fade, the items that stay glide to their new places at the same time, and the items that come back fade and grow in at their places. A second change before the first one ends starts from what is drawn. The showcase's "Filtered grid" demo (`apps/showcase/assets/demos/layout/filter.css`) does this:

@@ -100,6 +100,26 @@ fn story_rows(ui: &mut Ui) {
     ui.set_list("rows", ["1", "2", "3"].iter().map(|n| Row::new(*n).with("n", *n)).collect());
 }
 
+/// The classes of transition-added-with-the-value.rfml before the change.
+fn classes_before(ui: &mut Ui) {
+    ui.set_data("a", "");
+    ui.set_data("b", "go");
+    ui.set_data("c", "");
+}
+
+/// The classes change in one update; then a frame 50 ms later (of a
+/// transition of 100 ms).
+fn classes_change(ui: &mut Ui, (w, h): (f32, f32)) {
+    ui.set_time(1.0);
+    ui.update(w, h);
+    ui.set_data("a", "go");
+    ui.set_data("b", "");
+    ui.set_data("c", "far");
+    ui.update(w, h);
+    ui.set_time(1.05);
+    ui.update(w, h);
+}
+
 /// The empty list `none` of the probe of gap 608.
 fn no_rows(ui: &mut Ui) {
     ui.set_list("none", Vec::new());
@@ -1047,6 +1067,30 @@ const PROBES: &[Probe] = &[
     probe("svg-filter-goo.rfml", 400.0, 140.0, &["no warnings", "pixel 70 70 ~ 0xe0326a 3", "pixel 138 70 ~ 0xe0326a 3", "pixel 104 70 ~ 0xdf3269 3", "pixel 104 55 = 0xffffff", "pixel 104 48 = 0xffffff", "pixel 270 70 ~ 0x3260e0 3", "pixel 238 70 = 0xffffff", "pixel 210 70 = 0xffffff", "pixel 180 70 = 0xffffff", "pixel 70 42 ~ 0xe0326a 3", "pixel 70 38 = 0xffffff", "pixel 300 70 = 0xffffff"]),
     probe("svg-filter-fe-image-element.rfml", 400.0, 260.0, &["no warnings", "pixel 45 40 = 0x00a000", "pixel 25 40 = 0xffffff", "pixel 65 40 = 0xffffff", "pixel 100 100 = 0xffffff", "pixel 285 70 = 0x00a000", "pixel 245 40 = 0xffffff", "pixel 305 70 = 0xffffff", "pixel 70 190 = 0xff0000", "pixel 70 165 = 0xffffff", "pixel 325 210 = 0x00a000", "pixel 305 205 = 0xffffff", "pixel 245 165 = 0xffffff"]),
     probe("svg-filter-user-space.rfml", 300.0, 150.0, &["no warnings", "pixel 105 55 = 0xffffff", "pixel 115 65 = 0x00ff00", "pixel 155 85 = 0x00ff00", "pixel 165 95 = 0xffffff", "pixel 25 25 = 0xffffff"]),
+    // an element that holds only text clips its own text with `overflow: hidden` or `auto`, as a div does
+    // (Chromium: right of each box the page is white)
+    probe("text-element-clips-its-text.rfml", 300.0, 200.0, &["mean 10 10 60 20 ~ 0xff0000 2", "mean 75 12 120 16 ~ 0xffffff 2", "mean 75 42 120 16 ~ 0xffffff 2", "mean 75 72 120 16 ~ 0xffffff 2", "mean 75 102 120 16 ~ 0xffffff 2"]),
+    // an empty input sits on the baseline as one with text (Chromium: #a and #b at y 8, 21 high)
+    probe("empty-input-baseline.rfml", 300.0, 100.0, &["#a y = #b y", "#a h = #b h"]),
+    // a brace in the text of an HTML page is text (Chromium: #a as wide as #b, #c as #d)
+    probe("html-braces-are-text.rfml", 400.0, 200.0, &["no warnings", "#a w = #b w", "#c w = #d w", "#a w > 100", "#e w > 30"]),
+    // a class that adds a transition and the new value in one update starts that transition (Chromium:
+    // #a [50 0], #b [0 30], #c [50 60] at 50 ms of 100 ms)
+    probe("transition-added-with-the-value.rfml", 300.0, 200.0, &["#a sx = 50", "#a sy = 0", "#b sx = 0", "#b sy = 30", "#c sx = 50", "#c sy = 60"]).with(classes_before).then(classes_change),
+    // `min-width: max-content` wins over `max-width`, and the max-content size is not cut by the box's
+    // own max (Chromium: 238 wide, 248 with the padding)
+    probe("abs-min-max-content-beats-max-width.rfml", 400.0, 200.0, &["#a rect = 0 0 238 10", "#b rect = 0 20 248 10", "#c rect = 0 40 238 10", "#d rect = 0 60 238 10", "#f rect = 0 80 238 10"]),
+    // gap 88: the static place of an absolute box in a button follows the button's `text-align`
+    // (Chromium: .a [0 50], .b [100 0], .c [216 50])
+    probe("abs-static-in-left-button.rfml", 300.0, 200.0, &[".a x = 0", ".a y = 50", ".b x = 100", ".b y = 0", ".c x = 216", ".c y = 50", "#s x = 7", "#t x = 173"]),
+    // an absolute box placed against a grid or flex box above its parent: the alignment between both
+    // insets, a percent of the containing block, no clip by the parent (Chromium, see the file)
+    probe(
+        "abs-both-insets-in-far-block.rfml",
+        400.0,
+        400.0,
+        &["#a rect = 140 190 40 20", "#b rect = 20 40 150 10", "#c rect = 270 70 30 10", "#d rect = 270 260 40 20", "#e rect = 10 220 75 50", "pixel 160 200 = 0xff0000", "top 160 200 = #a", "pixel 100 45 = 0x0000ff"],
+    ),
     probe("svg-filter-liquid-glass.rfml", 440.0, 200.0, &["no warnings", "pixel 10 10 = 0x1040a0", "pixel 30 100 = 0xf0c020", "pixel 50 100 = 0xf0c020", "pixel 70 100 = 0xf0c020", "pixel 90 100 = 0x1040a0", "pixel 100 100 = 0xf0c020", "pixel 110 100 = 0xf0c020", "pixel 130 100 = 0x1040a0", "pixel 150 100 = 0x1040a0", "pixel 170 100 = 0x1040a0", "pixel 175 100 = 0x1040a0", "mean 20 40 160 120 ~ 0x7d7e62 4", "mean 240 40 160 120 ~ 0x949674 4", "mean 250 50 60 40 ~ 0x949572 6", "mean 330 110 60 40 ~ 0x788581 6"]),
 ];
 

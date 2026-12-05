@@ -1,4 +1,4 @@
-<link rel="preset" href="html">
+<link rel="preset" href="html" bindings>
 <body style="background: #222; color: white; margin: 0; padding: 10px; font: 700 28px sans-serif">
   <!-- Texts side by side in a flex box with an element after them: the run of text is ONE anonymous
        flex item (CSS Flexbox 4), the b another, so one gap of 20px. #a is the text alone. renderfi

@@ -1899,6 +1899,9 @@ pub(crate) struct Animator {
     /// Nodes whose animations stopped because they were hidden: shown
     /// again, they are styled again and start them anew.
     hidden_stopped: rf_util::FastSet<NodeId>,
+    /// Nodes whose transitions `finish` ended: their next style starts
+    /// none (not even from the style they were shown with).
+    finished: rf_util::FastSet<NodeId>,
 }
 
 /// What a node that was hidden keeps until its transition ends: the
@@ -1924,8 +1927,11 @@ fn drop_hold(holds: &mut HashMap<NodeId, Holds>, node: NodeId, f: impl FnOnce(&m
 /// Where the style a transition starts from comes from (see [`Animator::apply`]).
 #[derive(Clone, Copy)]
 pub(crate) enum Before<'a> {
-    /// The node was shown before: from its last style.
-    Last,
+    /// The node was shown before: from the target style of its last
+    /// transitions; when it had none, from the style it was shown with
+    /// (this one). So a class that adds a transition and a new value in
+    /// the same update starts that transition, as in CSS.
+    Last(Option<&'a ComputedStyle>),
     /// The node appears (it is new, or was `display: none`): from its
     /// starting style (`@starting-style`), or with no transitions.
     Starting(Option<&'a ComputedStyle>),
@@ -2181,7 +2187,12 @@ impl Animator {
     pub fn apply(&mut self, node: NodeId, cs: &mut ComputedStyle, target: Option<&ComputedStyle>, animated: u128, hidden_above: bool, specs: &[Transition], now: f64, last_size: Option<(f32, f32)>, before: Before) -> Running {
         let spec_for = |f: usize| specs.iter().rev().find(|s| s.target.covers_field(f));
         let prev = match before {
-            Before::Last => self.targets.get(&node),
+            Before::Last(shown) => match self.targets.get(&node) {
+                Some(t) => Some(t),
+                // (`finish`: the next style starts no transition)
+                None if !self.finished.is_empty() && self.finished.remove(&node) => None,
+                None => shown,
+            },
             Before::Starting(start) => {
                 if !self.tracks.is_empty() && let Some(old) = self.tracks.remove(&node) {
                     cancel_tracks(node, old, now, self.listen, &mut self.events);
@@ -2857,6 +2868,9 @@ impl Animator {
         if !self.holds.is_empty() {
             self.holds.remove(&node);
         }
+        if !self.finished.is_empty() {
+            self.finished.remove(&node);
+        }
     }
 
     /// End the transitions of a node now, and forget the values it had:
@@ -2867,6 +2881,7 @@ impl Animator {
         let ran = self.shapes.finish(node) || ran;
         self.clear(node, now);
         self.clear_vars(node);
+        self.finished.insert(node);
         ran
     }
 
@@ -3379,6 +3394,9 @@ pub(crate) fn layout_glide(specs: &[Transition]) -> Option<GlideSpec> {
 /// - The place is measured in the parent. When the parent moves, its
 ///   children go with it (and glide with it when the parent glides); a
 ///   child glides by itself only when its place in the parent changes.
+///   A parent that grew or shrank at its top or left and kept its bottom
+///   or right edge (a stack held at the bottom) measures from that edge
+///   (`FrameState::glide_shift`).
 /// - A box with no size before or after (0 wide or 0 high, or hidden)
 ///   does not glide: there is nothing to see at the old place.
 /// - A move during a glide starts a new glide from where the node is
@@ -3463,12 +3481,15 @@ impl Glides {
     }
 
     /// The layout gave `node` the box `local` in its parent (x, y, width,
-    /// height); `flow`: it is in the flow (not `position: absolute` or
+    /// height); `shift`: how far its place moved only because the parent
+    /// grew at its top or left (the old place is moved by that much
+    /// first); `flow`: it is in the flow (not `position: absolute` or
     /// `fixed`). True when the node's drawing changed: a glide started or
     /// stopped, or it stays where it was while its layout box moved.
-    pub fn moved(&mut self, node: NodeId, local: [f32; 4], flow: bool, now: f64, reduced: bool) -> bool {
+    pub fn moved(&mut self, node: NodeId, local: [f32; 4], shift: (f32, f32), flow: bool, now: f64, reduced: bool) -> bool {
         let Some((spec, last)) = self.nodes.get_mut(&node) else { return false };
         let Some(last) = last.replace(local) else { return false };
+        let last = [last[0] + shift.0, last[1] + shift.1, last[2], last[3]];
         if !flow {
             // out of the flow: it stays where it is drawn now
             let pin = match self.pins.get_mut(&node) {

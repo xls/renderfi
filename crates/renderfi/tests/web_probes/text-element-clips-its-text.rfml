@@ -1,0 +1,16 @@
+<!-- An element that holds only text (a span with display: block, a pre, a p) with overflow: hidden or
+     auto clips its own text at its padding box, as a div with the same style does. renderfi drew the
+     text of the text elements outside their box (a div clipped it).
+     Each box is 60 x 20 at x 10 with a long red line of text (a font of 20 px): the text runs out at
+     the right. Chromium (headless, a screenshot): the pixels right of each box (x 75 .. 200) are white;
+     inside the box they are red. -->
+<link rel="preset" href="html">
+<body style="margin: 0; font: 20px/20px sans-serif; color: #ff0000">
+<style>
+  .b { width: 60px; height: 20px; margin: 10px; white-space: nowrap; background: #ff0000 }
+</style>
+<div id="d" class="b" style="overflow: hidden">MMMMMMMMMMMMMM</div>
+<span id="s" class="b" style="display: block; overflow: hidden">MMMMMMMMMMMMMM</span>
+<pre id="p" class="b" style="overflow: hidden; font: inherit">MMMMMMMMMMMMMM</pre>
+<p id="q" class="b" style="overflow: auto">MMMMMMMMMMMMMM</p>
+</body>

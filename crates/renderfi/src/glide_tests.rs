@@ -254,3 +254,66 @@ fn a_glide_that_ends_where_it_is_drawn_lets_its_bounds_go() {
     assert!(!ui.is_animating());
     near(drawn_x(&mut ui, GREEN), 20.0);
 }
+
+/// `Ui::node_to_screen` and `Ui::screen_rect` give the place where a
+/// gliding node is drawn (the layout box stays at the new place).
+#[test]
+fn node_to_screen_follows_a_glide() {
+    let (mut ui, [a, b, _, dot]) = row("glide");
+    at(&mut ui, 0.0);
+    ui.toggle_class(a, "gone").unwrap();
+    at(&mut ui, 1.0);
+    at(&mut ui, 1.05);
+    near(drawn_x(&mut ui, GREEN), 20.0);
+    assert_eq!(ui.layout(b).unwrap().rect.x, 0.0, "the layout box is at the new place");
+    near(ui.screen_rect(b).unwrap().x, 20.0);
+    near(ui.screen_rect(dot).unwrap().x, 22.0);
+    let t = ui.node_to_screen(b).unwrap();
+    near(rf_render::map_point(&t, 0.0, 0.0).0, 20.0);
+    at(&mut ui, 1.2);
+    near(ui.screen_rect(b).unwrap().x, 0.0);
+}
+
+/// A stack held at the bottom (absolute, `bottom: 0`) grows at its top
+/// when an item comes at its end: the items in it move up on screen,
+/// though their place from the stack's top stays. They glide up. An item
+/// that comes at its start moves no item on screen: none glides.
+#[test]
+fn the_items_of_a_stack_held_at_the_bottom_glide_when_it_grows() {
+    let mut ui = Ui::with_threads(1);
+    let css = ".stack { position: absolute; left: 0; bottom: 0; width: 100; flex-direction: column }
+               .toast { height: 20; flex-shrink: 0; transition: layout 100ms linear }
+               .gone { display: none }";
+    ui.set_stylesheet("glide", css).unwrap();
+    let root = ui.add(None, "box", "width: 400; height: 300").unwrap();
+    let stack = ui.add(Some(root), "box", "").unwrap();
+    ui.set(stack, "class", "stack").unwrap();
+    let toast = |ui: &mut Ui, color: &str, class: &str| {
+        let n = ui.add(Some(stack), "box", &format!("background-color: {color}")).unwrap();
+        ui.set(n, "class", class).unwrap();
+        n
+    };
+    let top = toast(&mut ui, "#0000ff", "toast gone");
+    let red = toast(&mut ui, "#ff0000", "toast");
+    let end = toast(&mut ui, "#00ff00", "toast gone");
+    ui.set_root(root).unwrap();
+    at(&mut ui, 0.0);
+    assert_eq!(ui.screen_rect(red).unwrap().y, 280.0);
+    // a toast comes at the end: the red one moves up 20 px on screen and glides there
+    ui.toggle_class(end, "gone").unwrap();
+    at(&mut ui, 1.0);
+    assert_eq!(ui.layout(red).unwrap().rect.y, 260.0);
+    near(ui.screen_rect(red).unwrap().y, 280.0);
+    at(&mut ui, 1.05);
+    near(ui.screen_rect(red).unwrap().y, 270.0);
+    at(&mut ui, 1.2);
+    near(ui.screen_rect(red).unwrap().y, 260.0);
+    assert!(!ui.is_animating());
+    // a toast at the start: the stack grows at its top, the others stay on screen
+    ui.toggle_class(top, "gone").unwrap();
+    at(&mut ui, 2.0);
+    assert_eq!(ui.layout(red).unwrap().rect.y, 260.0);
+    near(ui.screen_rect(red).unwrap().y, 260.0);
+    near(ui.screen_rect(end).unwrap().y, 280.0);
+    assert!(!ui.is_animating(), "nothing moved on screen");
+}

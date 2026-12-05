@@ -268,7 +268,7 @@ Only the readers of that signal change. Nothing is diffed or rebuilt. [State: si
 ```
 
 - A path is dotted names (`user.name`, `scene.objects.3.x`).
-- Braces work in **attributes** (`text={user.name}`) and in **text content** (`<text>Hello {user.name}</text>`), as in JSX. A brace that is text is written `&#123;` and `&#125;`. In a text with `text-args`, `{name}` is a placeholder of the arguments ([languages](themes-and-languages.md#languages)).
+- Braces work in **attributes** (`text={user.name}`) and in **text content** (`<text>Hello {user.name}</text>`), as in JSX. A brace that is text is written `&#123;` and `&#125;`. In a page of the HTML preset a brace in the text is text, as in HTML, unless the page turns bindings in text on with `<link rel="preset" href="html" bindings>` ([Porting from the web](porting-from-the-web.md#a-checklist-for-porting-a-page)). In a text with `text-args`, `{name}` is a placeholder of the arguments ([languages](themes-and-languages.md#languages)).
 - Between the braces is a path or a small **expression**: `{count * 2}`, `{done ? "task done" : "task"}`, `{count(todos, "done")}`, `class={["row", done && "done"]}`. The language is a strict subset of JavaScript; [the table is in state.md](state.md#expressions).
 - Any property can be bound: `text`, `color`, `width`, `class`, `on-click`, `value` of a widget, a custom property (`--level={pct}`).
   The value is converted like the text of an attribute, so `set_data("user.progress", "40%")` is a width.

@@ -1,0 +1,9 @@
+<!-- An empty <input> in a line of text sits on the baseline as an input with text does: the baseline
+     of an empty field is that of its text line, as if it held text. renderfi put an empty input 5 px
+     higher than the text next to it (its baseline was the bottom of its box).
+     Chromium (headless, getBoundingClientRect): #a (empty) and #b (with a value) have the same box,
+     [x 1.5 y 8 ...]: see the checks; the text #t at y 9.5. -->
+<link rel="preset" href="html">
+<body style="margin: 0; font: 16px/20px sans-serif">
+<div style="margin: 8px 0"><span id="t">Name</span> <input id="a" style="width: 60px; font: 13px sans-serif; padding: 1px 2px; border: 2px solid #888"> <input id="b" value="Ada" style="width: 60px; font: 13px sans-serif; padding: 1px 2px; border: 2px solid #888"></div>
+</body>

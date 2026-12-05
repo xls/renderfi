@@ -15,25 +15,25 @@ box.copies 220 81 1060x434 o1.00
         box.cards 238 168 600x72 o1.00
           box.card red 242 172 92x64 o1.00
             text. 250 211 30x17 o1.00
-          box.card blue 260 185 55x38 o0.00
-            text. 265 208 12x10 o1.00
-          box.card red 342 172 92x64 o1.00
-            text. 350 211 30x17 o1.00
-          box.card green 260 185 55x38 o0.00
-            text. 265 208 19x10 o1.00
-          box.card blue 260 185 55x38 o0.00
-            text. 265 208 18x10 o1.00
-          box.card green 260 185 55x38 o0.00
-            text. 265 208 17x10 o1.00
-          box.card red 442 172 92x64 o1.00
-            text. 450 211 30x17 o1.00
-          box.card blue 260 185 55x38 o0.00
-            text. 265 208 11x10 o1.00
-          box.card green 260 185 55x38 o0.00
-            text. 265 208 16x10 o1.00
-          box.card red 542 172 92x64 o1.00
-            text. 550 211 32x17 o1.00
-          box.card blue 260 185 55x38 o0.00
-            text. 265 208 12x10 o1.00
-          box.card green 260 185 55x38 o0.00
-            text. 265 208 18x10 o1.00
+          box.card blue 360 185 55x38 o0.00
+            text. 365 208 12x10 o1.00
+          box.card red 359 172 92x64 o1.00
+            text. 367 211 30x17 o1.00
+          box.card green 560 185 55x38 o0.00
+            text. 565 208 19x10 o1.00
+          box.card blue 660 185 55x38 o0.00
+            text. 665 208 18x10 o1.00
+          box.card green 760 185 55x38 o0.00
+            text. 765 208 17x10 o1.00
+          box.card red 407 184 92x64 o1.00
+            text. 415 223 30x17 o1.00
+          box.card blue 360 257 55x38 o0.00
+            text. 365 280 11x10 o1.00
+          box.card green 460 257 55x38 o0.00
+            text. 465 280 16x10 o1.00
+          box.card red 542 184 92x64 o1.00
+            text. 550 223 32x17 o1.00
+          box.card blue 660 257 55x38 o0.00
+            text. 665 280 12x10 o1.00
+          box.card green 760 257 55x38 o0.00
+            text. 765 280 18x10 o1.00

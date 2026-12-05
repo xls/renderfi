@@ -5,7 +5,7 @@
      Run: cargo run --release --example probe -- probes/380-svg-text-bound.rfml --set n=6
      Chromium (380-svg-text-bound.html, the 6 written in): both squares have a pink "6" cut out of them.
      renderfi: the left one (a static "6") has it; the right one has "{n}" cut out of it. -->
-<link rel="preset" href="html">
+<link rel="preset" href="html" bindings>
 <body style="margin: 0; background: #ed9ee5; color: #000">
 <svg width="80" height="80" viewBox="0 0 640 640"><mask id="a" maskUnits="userSpaceOnUse" x="0" y="0" width="640" height="640"><rect x="0" y="0" width="640" height="640" fill="#fff"/><text x="320" y="420" text-anchor="middle" font-weight="900" font-size="400" fill="#000">6</text></mask><rect x="0" y="0" width="640" height="640" fill="currentColor" mask="url(#a)"/></svg>
 <svg width="80" height="80" viewBox="0 0 640 640"><mask id="b" maskUnits="userSpaceOnUse" x="0" y="0" width="640" height="640"><rect x="0" y="0" width="640" height="640" fill="#fff"/><text x="320" y="420" text-anchor="middle" font-weight="900" font-size="400" fill="#000">{n}</text></mask><rect x="0" y="0" width="640" height="640" fill="currentColor" mask="url(#b)"/></svg>

@@ -1,0 +1,18 @@
+<!-- A class that adds `transition: transform` and the new transform in the same update: CSS takes the
+     transition of the new style, so the box slides from where it was shown. renderfi took the
+     transitions of the old style (none): the box jumped. #b loses the class: its new style has no
+     transition, so it jumps back. #c has the transition before and after: it slides, as before.
+     Chromium (headless, the class set, then the clock at 50 ms of 100 ms, getBoundingClientRect):
+     #a [50 0 20x20], #b [0 30 20x20], #c [50 60 20x20]. -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<style>
+  .box { width: 20px; height: 20px; background: red }
+  .go { transition: transform 100ms linear; transform: translateX(100px) }
+  .slide { transition: transform 100ms linear }
+  .slide.far { transform: translateX(100px) }
+</style>
+<div id="a" class={"box " + a}></div>
+<div id="b" class={"box " + b} style="margin-top: 10px"></div>
+<div id="c" class={"box slide " + c} style="margin-top: 10px"></div>
+</body>

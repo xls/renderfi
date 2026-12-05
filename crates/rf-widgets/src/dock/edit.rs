@@ -150,6 +150,9 @@ impl Dock {
         }
         if let Some(from) = from {
             set_flex(ui, node, from)?;
+            // (it starts at `from` at once: as in CSS, the transition that
+            // `dock-enter` adds would else run from the size it had)
+            ui.finish_transitions(node);
         }
         ui.add_class(node, "dock-enter")?;
         self.entering.retain(|(n, _)| *n != node);
