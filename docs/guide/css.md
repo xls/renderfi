@@ -2435,7 +2435,7 @@ SVG filters are the Cargo feature `svg-filters`, on by default; a slim build wit
 
 The glass is computed on the GPU from the shape itself, in the same draw as the node. There is no displacement picture and no SVG filter. For each pixel the renderer knows the distance to the edge of the box and the direction of the edge. From these two numbers it knows the surface of the glass there: the glass is a slab with a flat top and a curved rim (the bezel). `glass-edge` is the width of the rim, `glass-thickness` the height of the glass, and `glass-profile` the shape of the rim in a cut through the glass. From the surface it makes:
 
-- **Refraction.** The rim is a lens. A ray from the eye goes into the glass, bends by Snell's law (glass has an index of 1.5) and reads the backdrop further inside. So a pixel of the rim shows what is further inside the box: what is under the outer edge is pressed into a thin band, and the rest of the rim shows a little of the backdrop magnified. The flat middle is clear. On a capsule or a circle the rim is the whole radius (see "The rim" below): the lens covers the glass and bends what is behind it all over, like water, with a clear middle line. `glass-refraction` scales the bend: 1 is real glass, 0 is flat.
+- **Refraction.** The rim is a lens. A ray from the eye goes into the glass, bends by Snell's law (glass has an index of 1.5) and reads the backdrop further inside. So a pixel of the rim shows what is further inside the box: what is under the outer edge is pressed into a thin band, and the rest of the rim shows a little of the backdrop magnified. The flat middle is clear. On a capsule or a circle the rim is a wide band (see "The rim" below): it bends what is behind it toward the edge and the ends, like water, and the middle is clear. `glass-refraction` scales the bend: 1 is real glass, 0 is flat.
 - **Dispersion.** Blue bends a little more than red, as in real glass: a thin color fringe at the rim (`glass-dispersion`).
 - **Blur and saturation.** `backdrop-filter` is the filter of the glass: `blur()` and `saturate()` as for any backdrop. Without it the glass is clear, like a lens.
 - **A tint that adapts.** `glass-tint` moves the backdrop toward a color. `glass-adapt` makes the tint stronger where the backdrop is far from it. So a light glass stays light over a dark picture, and dark text on it stays readable. With `glass-tint: auto` the tint is light for a node with dark text and dark for a node with light text.
@@ -2449,9 +2449,9 @@ The glass is computed on the GPU from the shape itself, in the same draw as the 
 |---|---|---|
 | `material` | `none`, `liquid-glass` | `none` |
 | `glass-refraction` | number 0 to 1: how much the rim bends, as a part of what real glass bends | `1` |
-| `glass-edge` | `auto` or a length: the width of the curved rim. Never wider than the smallest corner radius (see "The rim"). `auto`: the radius on a capsule or a circle, a band of 12px on a box with smaller corners | `auto` |
+| `glass-edge` | `auto` or a length: the width of the curved rim. Never wider than the smallest corner radius (see "The rim"). `auto`: 0.6 of the radius on a capsule or a circle, a band of 12px on a box with smaller corners | `auto` |
 | `glass-profile` | `squircle` (rises fast at the edge and is flat early, like Apple's glass), `circle` (a quarter circle), `concave` (a bowl: high on the edge), `lip` (a squircle that turns into a bowl: a raised lip) | `squircle` |
-| `glass-thickness` | `auto` or a length: how high the lens is. Thicker glass bends more. `auto` is 1.5 times the rim | `auto` |
+| `glass-thickness` | `auto` or a length: how high the lens is. Thicker glass bends more. `auto` is twice the rim | `auto` |
 | `glass-depth` | `auto` or a number: the factor of the glass's `blur()` and of the offsets and blur of its `box-shadow`. `auto` grows with the size of the box (see "Size makes depth"), from 0.8 to 1.4. `1` keeps them as written | `auto` |
 | `glass-dispersion` | number 0 to 1 | `0.15` |
 | `glass-highlight` | number, 0 or more: the strength of the light | `0.6` |
@@ -2475,7 +2475,7 @@ Give the node a background that is transparent or nearly: the background is draw
 
 **The rim.** With `glass-edge: auto` the rim comes from the shape:
 
-- on a capsule or a circle (a bar, a search field, a round button) it is the whole radius: the lens covers the glass across its short side, as in iOS 26. With `glass-profile: circle` the glass is a rod: what is behind it is pulled and bent all over, the middle line is clear;
+- on a capsule or a circle (a bar, a search field, a round button) it is a wide band, 0.6 of the radius: what is behind is pressed and bent toward the edge and the ends, as in iOS 26, and the middle is clear. With `glass-profile: circle` the glass is a rod: what is behind it is pulled and bent all over, the middle line is clear;
 - on a box whose corners are small next to its side (a dialog, a menu, a sidebar) it is a thin band of 12px (at most a quarter of the shorter side): only the edge bends;
 - a box between the two moves from the band to the radius as its corners grow.
 
