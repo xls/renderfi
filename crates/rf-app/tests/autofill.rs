@@ -202,3 +202,94 @@ fn the_app_says_that_a_sign_in_went_through() {
     app.frame();
     assert_eq!(app.steps(&mut seen), []);
 }
+
+/// An app whose input goes through its own code first (`WindowUi::input`),
+/// as an app that takes its actions there does: it reads the actions of
+/// each input, and drops what `AppWindow::event` returns.
+struct Stage {
+    ui: Ui,
+    seen: Vec<String>,
+}
+
+impl rf_app::WindowUi for Stage {
+    fn ui(&self) -> &Ui {
+        &self.ui
+    }
+    fn ui_mut(&mut self) -> &mut Ui {
+        &mut self.ui
+    }
+    fn input(&mut self, input: renderfi::Input) -> Vec<renderfi::Action> {
+        for a in self.ui.input(input) {
+            // the app's answer to a change: Continue lights up with an address
+            if &*a.name == "signin.typed" {
+                let email = self.ui.data("signin.email").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+                self.ui.set_data("signin.complete", email.contains('@'));
+            }
+            self.seen.push(format!("{} {}", a.name, a.event));
+        }
+        Vec::new()
+    }
+}
+
+/// The email step of a sign-in in two steps, as a port has it: a bound
+/// e-mail field with on-change, an unseen password field for a saved
+/// login, and a submit button that waits for an address.
+const SIGN_IN: &str = r#"<link rel="preset" href="html">
+<div>
+  <form on-submit="signin.email">
+    <input id="email" type="email" inputmode="email" autocomplete="username" spellcheck="false" text={bind signin.email} on-change="signin.typed">
+    <input id="pw" style="position: absolute; opacity: 0; width: 1px; height: 1px" type="password" autocomplete="current-password" tabindex="-1" text={bind signin.filledPw}>
+    <button id="go" type="submit" disabled={!signin.complete}>Continue</button>
+  </form>
+</div>"#;
+
+fn stage_frame(platform: &mut pf::Platform, win: &mut AppWindow<Stage>) {
+    platform.advance_clock(FRAME);
+    for e in platform.wait_events(Some(Duration::ZERO)) {
+        // (the app takes its actions in `Stage::input`)
+        win.event(&e);
+    }
+    win.draw();
+}
+
+/// On iOS each key goes into the system's hidden text field and comes to
+/// the app as `Event::Autofill`. Its on-change must reach the app's own
+/// input code, as a typed key's does. (It went past it: an app that takes
+/// its actions there never heard of the address, and its Continue stayed
+/// grey.)
+#[test]
+fn keys_typed_in_the_system_field_reach_the_apps_input() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_data("signin.email", "");
+    ui.set_data("signin.filledPw", "");
+    ui.set_data("signin.complete", false);
+    let root = ui.load_markup(SIGN_IN).unwrap();
+    ui.set_root(root).unwrap();
+    let mut platform = pf::Platform::headless();
+    platform.set_virtual_clock(FRAME);
+    let desc = pf::WindowDesc { width: 400, height: 300, ..Default::default() };
+    let mut win = AppWindow::open(&mut platform, &desc, Stage { ui, seen: Vec::new() }, None).unwrap();
+    stage_frame(&mut platform, &mut win);
+    let email = win.ui.ui.find("email").unwrap();
+    win.ui.ui.focus(Some(email));
+    stage_frame(&mut platform, &mut win);
+    let address = "ada@example.org";
+    for i in 1..=address.len() {
+        let typed = &address[..i];
+        platform.inject(pf::Event::Autofill { window: win.id(), field: email.0, text: typed.into(), selection: Some((i, i)) });
+        stage_frame(&mut platform, &mut win);
+        assert_eq!(win.ui.ui.data("signin.email").and_then(Value::as_str), Some(typed), "the bound signal after {typed:?}");
+        assert_eq!(win.ui.seen.len(), i, "an on-change for each key: {:?}", win.ui.seen);
+    }
+    assert!(win.ui.seen.iter().all(|a| a == "signin.typed change"), "{:?}", win.ui.seen);
+    let go = win.ui.ui.find("go").unwrap();
+    assert_eq!(win.ui.ui.get(go, "disabled").unwrap(), Value::Bool(false), "Continue is lit");
+    // a saved login fills both fields at once
+    let pw = win.ui.ui.find("pw").unwrap();
+    platform.inject(pf::Event::Autofill { window: win.id(), field: email.0, text: "bo@example.org".into(), selection: Some((14, 14)) });
+    platform.inject(pf::Event::Autofill { window: win.id(), field: pw.0, text: "secret".into(), selection: None });
+    stage_frame(&mut platform, &mut win);
+    assert_eq!(win.ui.ui.data("signin.email").and_then(Value::as_str), Some("bo@example.org"));
+    assert_eq!(win.ui.ui.data("signin.filledPw").and_then(Value::as_str), Some("secret"));
+    assert_eq!(win.ui.seen.len(), address.len() + 1, "the fill's on-change too: {:?}", win.ui.seen);
+}

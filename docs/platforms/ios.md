@@ -46,7 +46,9 @@ RF_PLATFORM_LOG=1 scripts/build_ios.sh modeler --device --run --log   # and show
 - A device build needs a development provisioning profile and its
   certificate. See [Signing for a device](#signing-for-a-device).
 - `RF_*` variables of the shell are given to the app (`RF_PLATFORM_LOG=1`,
-  `RF_VERBOSE=1`, `RF_SHOW_FPS=1`, ...).
+  `RF_VERBOSE=1`, `RF_SHOW_FPS=1`, ...). The lines of `RF_PLATFORM_LOG`
+  also go to the system log, so the Console app and `log stream` show
+  them without `--log` (for example "ios: autofill field 1 changed").
 - `--plist extra.plist` adds keys to the Info.plist: usage texts
   (`NSMicrophoneUsageDescription` to record), `UIBackgroundModes` with
   `audio` to play in the background, URL schemes, fewer orientations.
@@ -146,7 +148,7 @@ field. So autofill has views of its own
   (`hitTest:withEvent:`), so a tap places renderfi's caret.
 - The text field of the edited field is the first responder. The user
   types into it, and after every change its text and selection go to the
-  app (`Event::Autofill`, then `Ui::autofill_input`): renderfi's field
+  app (`Event::Autofill`, then `Input::Autofill`): renderfi's field
   shows the same text and caret, and sends `on-change`. What the app does
   to the text or the caret goes the other way. The other text fields are
   read at the same time, because iOS fills them in without the focus.

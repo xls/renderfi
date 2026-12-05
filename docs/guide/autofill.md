@@ -114,8 +114,11 @@ How it works: `Ui::autofill_form` makes the form (the fields with their
 boxes, texts and hints, as `rf_util::autofill::FormState`), rf-app gives
 it to the window after each frame (`Window::set_autofill`), and the
 window sends `Event::Autofill` when the system changed a field
-(`Ui::autofill_input` takes it). An app with a loop of its own does the
-same three calls. On iOS the window keeps a hidden `UITextField` for each
+(rf-app gives it to the UI as `Input::Autofill`, the same as
+`Ui::autofill_input`). It goes the way of every input: an app whose
+`WindowUi::input` takes the actions gets the field's `on-change` there,
+as for a typed key. An app with a loop of its own does the same three
+calls. On iOS the window keeps a hidden `UITextField` for each
 field at the field's box, and the one of the edited field takes the
 keyboard, so the user types into the system's field and renderfi's field
 shows the same text; see [ios.md](../platforms/ios.md). The web does
