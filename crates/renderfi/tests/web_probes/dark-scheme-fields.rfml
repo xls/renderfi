@@ -1,0 +1,17 @@
+<!-- Form controls in the dark color scheme (`color-scheme: dark` on the root; the web parity demo found it).
+     Chromium (the same page): every field has a dark background and light text, whatever its type:
+       #t #tm #l #d #n #ta   background rgb(59, 59, 59), color white, border rgb(133, 133, 133)
+       #s                    background rgb(107, 107, 107), color white
+     renderfi gave the text input dark colors, but the time field and the list field (a combo-box) a white
+     background with light text. -->
+<link rel="preset" href="html">
+<style>:root { color-scheme: dark }</style>
+<body style="margin: 0">
+<input id="t" value="Hi">
+<input id="tm" type="time" value="10:30">
+<input id="l" list="dl" value="a"><datalist id="dl"><option value="a"></option></datalist>
+<input id="d" type="date" value="2026-12-03">
+<input id="n" type="number" value="5">
+<select id="s"><option>One</option></select>
+<textarea id="ta">x</textarea>
+</body>

@@ -371,6 +371,18 @@ const PROBES: &[Probe] = &[
     probe("number-input-page-font.rfml", 500.0, 100.0, &["#n fs = #t fs", "#n fs = 20"]),
     // a number input shows its value as written ("5"), its text starts at the padding as in a text input
     probe("number-input-value-text.rfml", 500.0, 100.0, &["#n h = #t h", "#n fs = 16", "#q x > #n right"]).then(number_texts),
+    // in the dark color scheme every field is dark with light text, as the text input (Chromium: 0x3b3b3b, white)
+    // (with the default skin, which gives the text input its field color)
+    probe(
+        "dark-scheme-fields.rfml",
+        600.0,
+        200.0,
+        &[
+            "#t bg < 0x404040", "#t color > 0xc0c0c0", "#tm bg = #t bg", "#tm color = #t color", "#l bg = #t bg", "#l color = #t color", "#d bg = #t bg", "#d color = #t color", "#n bg = #t bg", "#n color = #t color",
+            "#ta bg = #t bg", "#ta color = #t color", "#s bg < 0x707070", "#s color = #t color",
+        ],
+    )
+    .with(default_skin),
     // A page's own `--accent` (here an RGB triple for rgb(var(--accent)))
     // is not read by the built-in checkbox: its theme variables are
     // --rf-*. No warning; the box keeps the light skin's accent.
@@ -1033,6 +1045,11 @@ fn press_outside_dialog(ui: &mut Ui, size: (f32, f32)) {
     let mut acts = touch(ui, size, Down, 2.0, 2.0);
     acts.extend(touch(ui, size, Up, 2.0, 2.0));
     assert!(!acts.iter().any(|a| a.event == "close"), "a press outside closes the dialog: {acts:?}");
+}
+
+/// The default skin of rf-widgets (it gives `input` and `textarea` their look).
+fn default_skin(ui: &mut Ui) {
+    rf_widgets::skin::set(ui, rf_widgets::skin::Skin::Default).unwrap();
 }
 
 /// The shown numbers of number-input-value-text.rfml: as written, not with

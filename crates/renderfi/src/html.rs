@@ -52,7 +52,7 @@ pub(crate) const SHEET: &str = "preset:html";
 /// checkbox and a radio are as tall as their 13 px box.
 const STYLES: &str = "
 @layer preset-html {
-  :root { font-size: 16px; line-height: normal; color: black; user-select: text; --rf-select-height: auto;
+  :root { font-size: 16px; line-height: normal; color-scheme: light; color: light-dark(black, white); background-color: light-dark(transparent, #121212); user-select: text; --rf-select-height: auto;
     --rf-field-height: auto; --rf-combo-input-padding: 0; --rf-date-input-padding: 1px 0; --rf-check-height: auto }
   head, title, meta, base, template, noscript, area, track, colgroup, col, optgroup { display: none }
   html, body, div, section, header, footer, nav, main, article, aside, address, hgroup, search, blockquote, figure, figcaption, ul, ol, menu, dl, dt, dd, p, h1, h2, h3, h4, h5, h6, pre, hr, fieldset, details, summary { display: block }
@@ -253,6 +253,10 @@ pub(crate) struct Html {
     pub(crate) first: Vec<(NodeId, (Atom, Value))>,
     /// The root that was given a color scheme (`light_page`).
     scheme_root: NodeId,
+    /// The class of the scheme the preset gave the root (`light`, `dark`).
+    scheme_class: Option<&'static str>,
+    /// The page or the app chose the scheme's class itself.
+    scheme_chosen: bool,
 }
 
 /// Indexes into `Html::table`.
@@ -393,6 +397,8 @@ impl Ui {
             autofocus: None,
             first: Vec::new(),
             scheme_root: NodeId::NULL,
+            scheme_class: None,
+            scheme_chosen: false,
         }));
         let mut styles = if had_dialog { STYLES.to_string() } else { format!("{STYLES}{DIALOG_STYLES}") };
         if !had_widgets {
@@ -854,14 +860,38 @@ impl Ui {
     }
 
     /// A page of the preset is light, like a browser's page: its root gets
-    /// the class `light` (the widgets' light colors) unless the page chose
-    /// a side with the class `dark` or `light` (`skin::set_scheme` does).
-    /// Done once for each root.
+    /// the class `light` (the widgets' light colors), or `dark` when the
+    /// page's color scheme is dark (`color-scheme: dark` on the root, or
+    /// `light dark` and the app is dark), so every form control follows
+    /// it as in a browser. Not when the page or the app chose a side with
+    /// the class `dark` or `light` (`skin::set_scheme` does).
     fn light_page(&mut self, h: &mut Html) -> bool {
-        let Some(root) = self.ctx.root().filter(|&r| r != h.scheme_root) else { return false };
-        h.scheme_root = root;
-        let chosen = self.has_class(root, "dark") || self.has_class(root, "light");
-        !chosen && self.add_class(root, "light").is_ok()
+        let Some(root) = self.ctx.root() else { return false };
+        if root != h.scheme_root {
+            h.scheme_root = root;
+            h.scheme_class = None;
+            h.scheme_chosen = self.has_class(root, "dark") || self.has_class(root, "light");
+        }
+        // (a class of ours that is gone: the app chose a side; read with
+        // no allocation, this runs after every update)
+        let has = |c: &str| self.ctx.get_set(root, atoms::CLASS).and_then(Value::as_str).is_some_and(|s| s.split_whitespace().any(|x| x == c));
+        if h.scheme_class.is_some_and(|c| !has(c)) {
+            h.scheme_chosen = true;
+        }
+        if h.scheme_chosen {
+            return false;
+        }
+        let app_dark = self.preferred_color_scheme() == crate::ColorScheme::Dark;
+        let dark = self.frame.layout(root).map(|l| &l.style.text).is_some_and(|t| if t.rare != 0 { t.rare().dark(app_dark) } else { app_dark });
+        let want = if dark { "dark" } else { "light" };
+        if h.scheme_class == Some(want) {
+            return false;
+        }
+        if let Some(old) = h.scheme_class {
+            let _ = self.remove_class(root, old);
+        }
+        h.scheme_class = Some(want);
+        self.add_class(root, want).is_ok()
     }
 
     /// Before an update: give the cells of the tables their places. All
