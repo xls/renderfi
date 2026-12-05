@@ -8,6 +8,7 @@
 //!   UIKit callback ends up there and becomes [`Event`]s.
 //! - `ffi.rs`: UIKit links and constants (Core Foundation, Core Graphics
 //!   and Core Animation are in `backend/apple.rs`, shared with macOS).
+//! - `motion.rs`: the device's tilt from Core Motion.
 //! - this file: launching, the backend and window objects, the event
 //!   loop, the frame clock, appearance, the clipboard and haptics.
 //!
@@ -73,6 +74,7 @@
 
 mod ffi;
 mod fields;
+mod motion;
 mod view;
 
 use std::cell::{Cell, RefCell};
@@ -808,6 +810,19 @@ impl BackendImpl for IosBackend {
         for event in std::mem::take(&mut *self.shared.app_events.borrow_mut()) {
             handler(event);
         }
+    }
+
+    /// Core Motion's device attitude (motion.rs).
+    fn set_device_tilt(&mut self, on: bool) -> bool {
+        motion::set(on)
+    }
+
+    fn device_tilt(&self) -> Option<[f32; 2]> {
+        motion::tilt()
+    }
+
+    fn device_tilt_running(&self) -> bool {
+        motion::running()
     }
 
     fn haptic(&self, haptic: Haptic) -> bool {

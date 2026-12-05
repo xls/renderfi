@@ -9,6 +9,12 @@
 //! played. On a desktop the system plays none (the line says so), and in a
 //! browser `navigator.vibrate` plays them where it is there.
 //!
+//! At the bottom a card leans with the device: CSS `env(device-tilt-x)`
+//! and `env(device-tilt-y)` (iOS Core Motion, Android the game rotation
+//! vector, the web `deviceorientation`; iOS Safari asks at the first tap).
+//! The line under it shows the values. The sensor runs only while the card
+//! is there. On a desktop the values stay 0.
+//!
 //!   scripts/build_android.sh haptics --sim --run
 //!   scripts/build_ios.sh haptics --device --run
 //!   cargo run --release -p haptics
@@ -45,6 +51,8 @@ const STYLE: &str = r##"
     .about { font-size: 12; color: #9aa0ab }
     .hold { padding: 24; border-radius: 10; border-width: 2; border-style: dashed; border-color: #4a4f5c;
             align-items: center; color: #9aa0ab }
+    .tilt { align-items: center; justify-content: center; height: 140; border-radius: 14; background-color: #2f6fdb;
+            transform: perspective(500px) rotateX(env(device-tilt-x)) rotateY(env(device-tilt-y)) }
   </style>"##;
 
 /// The page: the status line, a button per kind, the place to hold.
@@ -59,6 +67,8 @@ pub fn markup() -> String {
   <text class="status" text={{status}}>Tap a kind to feel it.</text>
   <box class="kinds">{buttons}</box>
   <box class="hold" id="hold" on-long-press="haptic.hold"><text>Hold here: a long press plays a heavy tap</text></box>
+  <box class="tilt" id="tilt"><text>Tilt the device: the card leans with it</text></box>
+  <text class="status" text={{tilt}}>No tilt yet.</text>
 </box>"#
     )
 }
@@ -78,6 +88,8 @@ pub fn haptic_of(action: &Action) -> Option<Haptic> {
 #[derive(Default)]
 pub struct App {
     pub window: Option<AppWindow>,
+    /// The tilt the line under the card shows.
+    tilt: Option<[f32; 2]>,
 }
 
 impl App {
@@ -123,6 +135,14 @@ impl rf_app::App for App {
             // a long press fires while the finger is held: from the UI's
             // update, not from an input event
             let actions = window.ui.take_actions();
+            // the tilt the card reads, as numbers: x grows when the top
+            // edge comes toward you, y when the right edge goes away
+            let tilt = window.ui.device_tilt();
+            if tilt != self.tilt {
+                self.tilt = tilt;
+                let line = tilt.map_or_else(|| "No tilt (no sensor, or not allowed yet).".to_string(), |[x, y]| format!("Tilt x {x:.1} deg, y {y:.1} deg"));
+                window.ui.set_data("tilt", line);
+            }
             self.play(platform, actions);
         }
         Flow::Continue

@@ -38,3 +38,17 @@ fn the_place_to_hold_plays_a_heavy_tap_on_a_long_press_only() {
     action.name = "something.else".into();
     assert_eq!(haptics::haptic_of(&action), None);
 }
+
+#[test]
+fn the_card_leans_with_the_device_and_runs_the_sensor() {
+    let mut platform = pf::Platform::headless();
+    platform.inject_device_tilt(Some([0.0, 0.0]));
+    let mut app = haptics::App::default();
+    app.init(&mut platform).expect("the app opens on the headless platform");
+    let zero = Some(std::time::Duration::ZERO);
+    for _ in 0..3 {
+        rf_app::turn(&mut app, &mut platform, zero);
+    }
+    assert!(platform.device_tilt_running(), "the card reads the tilt");
+    assert_eq!(app.window.as_ref().unwrap().ui.device_tilt(), Some([0.0, 0.0]));
+}

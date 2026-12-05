@@ -30,9 +30,10 @@
 //! The app's life: `Event::Lifecycle` is injected like any event (an
 //! injected `Online` or `Offline` sets `Platform::online`), and
 //! `set_visible` queues `Hidden` and `Shown` as the window systems do.
-//! `Platform::inject_system_quit` stands for a log out, and
-//! `Platform::inject_monitors` for the screens. A maximized window takes
-//! the size of the main screen.
+//! `Platform::inject_system_quit` stands for a log out,
+//! `Platform::inject_monitors` for the screens, and
+//! `Platform::inject_device_tilt` for a motion sensor. A maximized window
+//! takes the size of the main screen.
 //!
 //! The pointer lock (`Window::set_pointer_lock`) always works and follows
 //! the rules of the real backends for injected events: `PointerDelta`
@@ -156,6 +157,11 @@ struct State {
     preferred_dark: Vec<Option<bool>>,
     /// The calls of `Platform::haptic` (`Platform::haptic_calls`).
     haptics: Vec<crate::Haptic>,
+    /// What the pretend motion sensor reads (`inject_device_tilt`);
+    /// `None`: there is none.
+    tilt: Option<[f32; 2]>,
+    /// The pretend sensor runs (`set_device_tilt`).
+    tilt_on: bool,
 }
 
 /// The screen of the headless backend while no test set others.
@@ -535,6 +541,38 @@ impl BackendImpl for HeadlessBackend {
 
     fn monitors(&self) -> Vec<Monitor> {
         self.state.borrow().monitors.clone().unwrap_or_else(|| vec![default_monitor()])
+    }
+
+    /// The pretend sensor: on while asked, when there is one.
+    fn set_device_tilt(&mut self, on: bool) -> bool {
+        let mut st = self.state.borrow_mut();
+        st.tilt_on = on && st.tilt.is_some();
+        st.tilt.is_some()
+    }
+
+    fn device_tilt(&self) -> Option<[f32; 2]> {
+        let st = self.state.borrow();
+        st.tilt.filter(|_| st.tilt_on)
+    }
+
+    fn device_tilt_running(&self) -> bool {
+        self.state.borrow().tilt_on
+    }
+
+    /// A new reading wakes the loop while the sensor runs, as a real one does.
+    fn inject_device_tilt(&mut self, tilt: Option<[f32; 2]>) {
+        // (inject the sensor before a window wants it: a sensor that
+        // appears later does not start by itself)
+        let mut st = self.state.borrow_mut();
+        st.tilt = tilt;
+        if tilt.is_none() {
+            st.tilt_on = false;
+        }
+        let running = st.tilt_on;
+        drop(st);
+        if running {
+            self.wake.wake();
+        }
     }
 
     fn inject_monitors(&mut self, monitors: Vec<Monitor>) {

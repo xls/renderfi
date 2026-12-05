@@ -1748,6 +1748,13 @@ pub(crate) struct FrameState {
     /// The nodes whose styles read `env()`: a new [`rf_core::CssEnv`]
     /// styles only these again.
     env_nodes: FastSet<NodeId>,
+    /// What `env(device-tilt-x)` and `env(device-tilt-y)` read (tilt.rs);
+    /// `None`: their fallback.
+    tilt: Option<[f32; 2]>,
+    /// The nodes whose sheets read `env(device-tilt-*)`: a new tilt
+    /// makes their sheets again, and only theirs. While there is one, the
+    /// device's motion sensor runs.
+    tilt_nodes: FastSet<NodeId>,
     /// The nodes whose styles read the window's size: `vw`, `vh`, `vmin`,
     /// `vmax`, and the container units (the window's size while there is
     /// no container). A new window size styles only these again.
@@ -2492,6 +2499,8 @@ struct Reads {
     props: Vec<Atom>,
     /// The attributes of the node that an `attr()` reads, with their values.
     attrs: Vec<(Atom, Option<Value>)>,
+    /// `env(device-tilt-*)`: the sheet is the node's own (tilt.rs).
+    tilt: bool,
 }
 
 impl Reads {
@@ -7790,6 +7799,7 @@ impl FrameState {
         self.skips.clear();
         self.inheriting.clear();
         self.tree_nodes.clear();
+        self.tilt_nodes.clear();
         self.child_vars.clear();
         self.sheets.clear();
         self.sheet_cache.clear();
@@ -7872,6 +7882,9 @@ impl FrameState {
                 self.placing.remove(&n);
                 if !self.env_nodes.is_empty() {
                     self.env_nodes.remove(&n);
+                }
+                if !self.tilt_nodes.is_empty() {
+                    self.tilt_nodes.remove(&n);
                 }
                 if !self.viewport_nodes.is_empty() {
                     self.viewport_nodes.remove(&n);
@@ -8956,6 +8969,11 @@ impl FrameState {
     /// a new one.
     #[allow(clippy::too_many_arguments)]
     fn make_sheet<'a>(&mut self, ctx: &Context, pass: &mut StylePass<'a, '_>, index: &'a StyleIndex, node: NodeId, ty: TypeId, parent_vars: &Arc<Vars>, matched: Vec<(u64, u32)>) -> Arc<Sheet> {
+        // (a sheet that reads `env(device-tilt-*)` is never shared: the
+        // node reads it only when `convert_decl` makes it one now)
+        if !self.tilt_nodes.is_empty() {
+            self.tilt_nodes.remove(&node);
+        }
         // (the declarations of the node's own style are part of the key:
         // the cards of a list that set the same `--rf-accent` share one sheet,
         // and so their subtrees share theirs)
@@ -9029,7 +9047,7 @@ impl FrameState {
         // (what each `inherit` and each `attr()` read, for the next node
         // like this one; not with the place among the siblings,
         // `sibling-index()`: that is this node's alone)
-        let read: Option<InheritReads> = (reads_above && !inherits.any).then(|| inherits.props.iter().map(|&prop| (prop, self.inherit_value(ctx, node, prop))).collect());
+        let read: Option<InheritReads> = (reads_above && !inherits.any && !inherits.tilt).then(|| inherits.props.iter().map(|&prop| (prop, self.inherit_value(ctx, node, prop))).collect());
         let attrs: InheritReads = std::mem::take(&mut inherits.attrs).into_boxed_slice();
         if reads_above {
             self.inheriting.insert(node, (!inherits.any).then(|| inherits.props.into_boxed_slice()));
@@ -9054,7 +9072,7 @@ impl FrameState {
                 self.sheet_cache_len += 1;
             }
         }
-        if !reads_above {
+        if !reads_above && !inherits.tilt {
             self.sheet_cache.entry(key).or_default().push(sheet.clone());
             self.sheet_cache_len += 1;
             // (a few per kind of node: a value that each row sets anew fills no list)
@@ -9355,6 +9373,17 @@ impl FrameState {
         } else {
             value
         };
+        // `env(device-tilt-x)` and `-y`: the tilt now (tilt.rs)
+        let tilted = crate::tilt::reads_tilt(&value);
+        let value = match tilted {
+            true => {
+                self.tilt_nodes.insert(node);
+                inherits.tilt = true;
+                substituted = true;
+                Cow::Owned(crate::tilt::substitute(&value, self.tilt))
+            }
+            false => value,
+        };
         let atom = match self.names.get(name) {
             Some(a) => *a,
             None => {
@@ -9399,10 +9428,13 @@ impl FrameState {
                         }
                     },
                 };
-                if per_prop.len() > 1024 {
-                    per_prop.clear();
+                // (a value with the tilt in it changes 30 times a second: not kept)
+                if !tilted {
+                    if per_prop.len() > 1024 {
+                        per_prop.clear();
+                    }
+                    per_prop.insert(value.into_owned(), v.clone());
                 }
-                per_prop.insert(value.into_owned(), v.clone());
                 v
             }
         };
@@ -9692,6 +9724,21 @@ impl FrameState {
         }
     }
 
+    /// True when a sheet reads `env(device-tilt-*)`.
+    pub(crate) fn reads_tilt(&self) -> bool {
+        !self.tilt_nodes.is_empty()
+    }
+
+    /// Set what `env(device-tilt-*)` reads. Only the nodes whose sheets
+    /// read it are matched again (their sheets are their own).
+    pub(crate) fn set_tilt(&mut self, tilt: Option<[f32; 2]>) {
+        if tilt == self.tilt {
+            return;
+        }
+        self.tilt = tilt;
+        self.press_dirty.extend(self.tilt_nodes.iter().copied());
+    }
+
     /// True when a style reads `env()`.
     pub(crate) fn reads_env(&self) -> bool {
         !self.env_nodes.is_empty()
@@ -9700,6 +9747,8 @@ impl FrameState {
     /// Set what CSS `env()` reads. Only the nodes whose styles read
     /// `env()` are styled again.
     pub(crate) fn set_css_env(&mut self, css_env: rf_core::CssEnv) {
+        // (the tilt is not read by the length math: see `set_tilt`)
+        let css_env = rf_core::CssEnv { device_tilt: None, ..css_env };
         if css_env == self.css_env {
             return;
         }

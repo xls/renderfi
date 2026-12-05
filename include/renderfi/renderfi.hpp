@@ -263,7 +263,7 @@ struct ScrollToInfo {
     operator RfScrollToInfo() const { return c(); }
 };
 
-/// What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports.
+/// What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, the title bar area of a window whose content goes under the title bar, the part the keyboard on the screen covers, and the tilt of the device. Zero it, set sType, then what the platform reports.
 /// The C++ form of RfCssEnvInfo: `c()` gives the C struct.
 struct CssEnvInfo {
     RfStructureType sType = RF_STRUCTURE_TYPE_CSS_ENV_INFO;
@@ -284,6 +284,12 @@ struct CssEnvInfo {
     float keyboardSlideSeconds{};
     /// The curve of that slide, as cubic-bezier(x1, y1, x2, y2). All 0: ease-out.
     float keyboardSlideCurve[4]{};
+    /// True while the device's motion sensor runs and gave a reading: then deviceTiltX and deviceTiltY are env(device-tilt-x) and env(device-tilt-y). Else these give their fallback (0 without one).
+    RfBool32 hasDeviceTilt{};
+    /// The last reading in degrees: the turn of the device around the screen's x axis (to the right) since the pose it had when the sensor started; it grows when the top edge comes toward the user. The UI smooths the readings, takes at most 30 a second and clamps them to -90..90.
+    float deviceTiltX{};
+    /// The same around the screen's y axis (up); it grows when the right edge goes away from the user.
+    float deviceTiltY{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfCssEnvInfo c() const {
         RfCssEnvInfo v{};
@@ -299,6 +305,9 @@ struct CssEnvInfo {
         v.keyboardArea = keyboardArea;
         v.keyboardSlideSeconds = keyboardSlideSeconds;
         for (size_t i = 0; i < 4; ++i) v.keyboardSlideCurve[i] = keyboardSlideCurve[i];
+        v.hasDeviceTilt = hasDeviceTilt;
+        v.deviceTiltX = deviceTiltX;
+        v.deviceTiltY = deviceTiltY;
         return v;
     }
     operator RfCssEnvInfo() const { return c(); }
@@ -5092,9 +5101,11 @@ public:
     /// Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why.
     RfResult setMediaSignal(const RfMediaSignalInfo* pInfo) const { return check(ctx_, rfSetMediaSignal(ctx_, pInfo), "rfSetMediaSignal"); }
     RfResult setMediaSignal(const rf::MediaSignalInfo& pInfo) const { RfMediaSignalInfo pInfo_ = pInfo.c(); return setMediaSignal(&pInfo_); }
-    /// Set what CSS env() reads: the safe area insets, the title bar area and the part the keyboard on the screen covers. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window.
+    /// Set what CSS env() reads: the safe area insets, the title bar area, the part the keyboard on the screen covers and the tilt of the device. Only the nodes whose styles use env() are styled again (for the tilt: only those that read env(device-tilt-*)). The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window. The rfRun loop does it by itself.
     RfResult setCssEnv(const RfCssEnvInfo* pInfo) const { return check(ctx_, rfSetCssEnv(ctx_, pInfo), "rfSetCssEnv"); }
     RfResult setCssEnv(const rf::CssEnvInfo& pInfo) const { RfCssEnvInfo pInfo_ = pInfo.c(); return setCssEnv(&pInfo_); }
+    /// True while a computed style reads env(device-tilt-x) or env(device-tilt-y) and the user did not ask for reduced motion. A host with its own window layer runs the device's motion sensor only then (it costs battery) and gives its readings with rfSetCssEnv; it asks after each rfUpdate. The rfRun loop does it by itself.
+    RfBool32 getDeviceTiltWanted() const { RfBool32 pWanted{}; check(ctx_, rfGetDeviceTiltWanted(ctx_, &pWanted), "rfGetDeviceTiltWanted"); return pWanted; }
     /// Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).
     RfResult setSubpixelOrder(RfSubpixelOrder order) const { return check(ctx_, rfSetSubpixelOrder(ctx_, order), "rfSetSubpixelOrder"); }
     /// How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5.

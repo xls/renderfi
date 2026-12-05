@@ -188,6 +188,7 @@ typedef struct RfPluginApi {
     PFN_rfMatchMedia rfMatchMedia;
     PFN_rfSetMediaSignal rfSetMediaSignal;
     PFN_rfSetCssEnv rfSetCssEnv;
+    PFN_rfGetDeviceTiltWanted rfGetDeviceTiltWanted;
     PFN_rfSetSubpixelOrder rfSetSubpixelOrder;
     PFN_rfSetTextContrast rfSetTextContrast;
     PFN_rfSetClipboardKeys rfSetClipboardKeys;
@@ -596,6 +597,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfMatchMedia = (PFN_rfMatchMedia)pContext->getProcAddress("rfMatchMedia", 12);
     rf_plugin_api.rfSetMediaSignal = (PFN_rfSetMediaSignal)pContext->getProcAddress("rfSetMediaSignal", 16);
     rf_plugin_api.rfSetCssEnv = (PFN_rfSetCssEnv)pContext->getProcAddress("rfSetCssEnv", 11);
+    rf_plugin_api.rfGetDeviceTiltWanted = (PFN_rfGetDeviceTiltWanted)pContext->getProcAddress("rfGetDeviceTiltWanted", 21);
     rf_plugin_api.rfSetSubpixelOrder = (PFN_rfSetSubpixelOrder)pContext->getProcAddress("rfSetSubpixelOrder", 18);
     rf_plugin_api.rfSetTextContrast = (PFN_rfSetTextContrast)pContext->getProcAddress("rfSetTextContrast", 17);
     rf_plugin_api.rfSetClipboardKeys = (PFN_rfSetClipboardKeys)pContext->getProcAddress("rfSetClipboardKeys", 18);
@@ -996,6 +998,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfMatchMedia rf_plugin_api.rfMatchMedia
 #define rfSetMediaSignal rf_plugin_api.rfSetMediaSignal
 #define rfSetCssEnv rf_plugin_api.rfSetCssEnv
+#define rfGetDeviceTiltWanted rf_plugin_api.rfGetDeviceTiltWanted
 #define rfSetSubpixelOrder rf_plugin_api.rfSetSubpixelOrder
 #define rfSetTextContrast rf_plugin_api.rfSetTextContrast
 #define rfSetClipboardKeys rf_plugin_api.rfSetClipboardKeys

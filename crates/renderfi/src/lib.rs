@@ -96,6 +96,7 @@ mod markup;
 mod measure;
 mod media;
 mod keyboard;
+mod tilt;
 mod material;
 pub mod links;
 pub mod native;
@@ -149,6 +150,7 @@ pub use gesture::{Axis, Pan, PanStep, PinchPhase};
 pub use motion::{MotionChannel, MotionInfo, MotionKind};
 pub use scroll::{ScrollAlign, ScrollBehavior, ScrollConfig, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
 pub use keyboard::KEYBOARD_MARGIN;
+pub use tilt::{TILT_MAX, TILT_RATE, TILT_SMOOTH, TILT_STEP};
 pub use rf_core::{
     Atom, Color, Context, CssEnv, Error, KeyboardSlide, EventDesc, EventInfo, IntoAtom, Kind, Length, LengthUnit, Node, NodeId, Op, OpError, PropDesc, PropertyInfo, Registry, Remote,
     Transaction, TypeDesc, TypeId, TypeInfo, Value, atoms, flags, style,
@@ -306,6 +308,8 @@ pub struct Ui {
     /// The keyboard on the screen: its slide and the field it keeps in
     /// view (keyboard.rs).
     keyboard: keyboard::Keyboard,
+    /// `env(device-tilt-*)` (tilt.rs).
+    tilt: tilt::Tilt,
     /// The `@font-face` rules of the sheets and their loads (fontface.rs).
     font_faces: fontface::FontFaces,
     style_index: Option<rf_markup::StyleIndex>,
@@ -449,6 +453,7 @@ impl Ui {
             gates_seen: None,
             gate_viewport: (0.0, 0.0),
             keyboard: keyboard::Keyboard::default(),
+            tilt: tilt::Tilt::default(),
             font_faces: Default::default(),
             style_index: None,
             window_material: rf_util::Material::None,
@@ -1734,6 +1739,7 @@ impl Ui {
             self.gesture_tick(); // a long press that is due (gesture.rs)
         }
         self.keyboard_tick(); // the keyboard's slide: env(keyboard-inset-*) on its way (keyboard.rs)
+        self.tilt_tick(); // env(device-tilt-*): the next smoothed value, when a style reads it (tilt.rs)
         self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
         self.motions_tick(); // motion values (motion.rs): poses only
         if self.input.drag_out.is_some() {
@@ -2130,6 +2136,10 @@ impl Ui {
     /// `env(keyboard-inset-*)` moves frame by frame, and the focused node
     /// scrolls above the keyboard with the same time and curve (see
     /// [`Ui::keyboard_top`]).
+    ///
+    /// `device_tilt` is a reading of the device's motion sensor:
+    /// `env(device-tilt-x)` and `env(device-tilt-y)` follow it smoothed,
+    /// at most 30 times a second (see [`Ui::device_tilt_wanted`]).
     pub fn set_css_env(&mut self, env: CssEnv) {
         self.keyboard_env(env);
     }
@@ -2347,6 +2357,8 @@ mod motion_path_tests;
 mod object_fit_tests;
 #[cfg(test)]
 mod values_tests;
+#[cfg(test)]
+mod tilt_tests;
 #[cfg(test)]
 mod kept_tests;
 mod exit;

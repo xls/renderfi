@@ -122,6 +122,7 @@ running and gets a new window surface.
 | Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the input type, the action key, capitals, suggestions and a password field |
 | Autofill | The fields of the form around the edited field that have an `autocomplete` field name ([what the form is](../guide/autofill.md#whole-forms-on-ios-android-and-the-web)) are the virtual children of the activity's text view (`onProvideAutofillVirtualStructure`), each with its autofill hint (`View.AUTOFILL_HINT_*`, else androidx's `HintConstants`: `postalCode`, `smsOTPCode`, `birthDateFull`...; [the table](../guide/autofill.md#the-field-names-on-ios-and-android)), its box, its text and its input type. The `AutofillManager` hears which child has the focus (`notifyViewEntered` with its box, `notifyViewExited`), each change of a text (`notifyValueChanged`), and the end of the form: `commit` when a sent form goes away or the app calls `Ui::finish_autofill(true)` (the service may offer to save), else `cancel`. A read-only field of the form (the user name on the password page of a sign-in in two steps, shown or not) is a child too, with its value and hint, not enabled and not focusable: the service reads it to save the user name with the password, and a fill that aims at it is dropped. What the service fills in (`View.autofill`) is typed into renderfi's fields. Which calls to make comes from `rf_platform::autofill` (no Android code, tested on Linux). The Rust side is type-checked; the Java side was not compiled on the machine that wrote it (no `javac` there), and **nothing of it ran on a phone or in the emulator yet**: see the list at the end (9 to 14) |
 | Keyboard frame | `Window::keyboard_rect` from the IME inset (`env(keyboard-inset-*)`); `Window::keyboard_slide`: the time of the insets animation (`WindowInsetsAnimation`, in `onPrepare`) with `KEYBOARD_CURVE_ANDROID`. The focused field scrolls above the keyboard with the same slide ([keyboard](../guide/css.md#the-keyboard-on-the-screen)) |
+| Device tilt | CSS `env(device-tilt-x)`, `env(device-tilt-y)` ([the device's tilt](../guide/css.md#the-devices-tilt)), `Platform::device_tilt`: the game rotation vector sensor (`TYPE_GAME_ROTATION_VECTOR`, the NDK's `ASensorManager`), about 30 readings a second on the app thread's looper, on the axes of the screen as the UI is shown (`Display.getRotation`, read again when the configuration changes). It runs only while a style reads the tilt and the activity is started. No permission. Not tried on a phone yet |
 | Frame clock | `AChoreographer`, at the display's rate; it stops when the app is idle |
 | Appearance | Dark mode from the configuration; a change redraws |
 | Life cycle | Stop: `Hidden` and `Freeze`, the window surface goes (no GPU work); start: `Shown` and `Resume`, and the renderer draws into the new surface; `LowMemory`; focus |
@@ -198,7 +199,15 @@ store of the cache needs the folder from `Context.getCacheDir()`
    moment.
 8. Haptics: `examples/haptics` has a button for each kind; each one feels
    different. In the emulator (no motor) `adb shell dumpsys vibrator_manager`
-   lists what the app played.
+   lists what the app played. The device's tilt, in the same app: the blue
+   card at the bottom leans with the phone, and the line under it shows
+   the values. They start at 0 in the pose the phone has at the start. Tip
+   the top edge toward you: x grows; turn the right edge away from you: y
+   grows; in landscape the same holds for the screen's edges as you see
+   them. Lay it still: the values stop. Home and back: they start at 0
+   again. `adb shell dumpsys sensorservice` lists the game rotation vector
+   as active only while the app is shown. In the emulator, the extended
+   controls (Virtual sensors) turn the device.
 
 Autofill (a form with `autocomplete="username"` and `current-password`
 fields; an autofill service turned on in the system's settings, Google's

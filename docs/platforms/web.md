@@ -152,11 +152,21 @@ Three more things differ from native code:
 | Clipboard | text: `navigator.clipboard`; Ctrl+V uses the `paste` event (no permission question) |
 | Drops | text, and files as `blob:` URLs in a `text/uri-list` (the name after `#`); a `drop-accept="files"` target gets these URLs as its paths |
 | File dialogs | rf-services: an open dialog is the page's file picker (`<input type="file">`), its files come as the same `blob:` URLs; a save dialog answers at once with the suggested name and `rf_services::write_file` downloads the bytes; no folders, no notifications. Sharing (`Services::share`) is `navigator.share` where the browser has it (`rf_services::can_share()`), with the `blob:` files of the picker as `File`s; call it while a click or a key is handled; a cancel is `Failed` |
+| Device tilt | CSS `env(device-tilt-x)`, `env(device-tilt-y)`: `deviceorientation` events while a style reads the tilt (see [The device's tilt](#the-devices-tilt)) |
 | Appearance | `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast`, and the pointing devices: the page's own `(pointer)`, `(hover)`, `(any-pointer)` and `(any-hover)`, with change listeners, are what the UI's `@media` sees (a phone: `(pointer: coarse)` and `(hover: none)`) |
 | Frame clock | `requestAnimationFrame`; an idle page asks for no frames |
 | Assets | a bundle in the program (`rf_bundle`), or `fetch`: `ui.set_assets(HttpAssets::new())` loads paths relative to the page, `ui.set_url_source(HttpAssets::new())` loads URLs |
 | Pointer lock, full screen | the browser's (it only gives them after a click) |
 | Screen readers | a hidden copy of the accessibility tree in the page, with ARIA roles (see below) |
+
+### The device's tilt
+
+CSS `env(device-tilt-x)` and `env(device-tilt-y)` ([the device's tilt](../guide/css.md#the-devices-tilt)) come from the page's `deviceorientation` events. The loader listens only while a style of the app reads the tilt, sends at most 30 events a second to the program, and gives the screen's turn (`screen.orientation.angle`) with them.
+
+- **Chrome and Firefox on Android** send the events without a question.
+- **iOS Safari** (and every browser on iOS) sends them only after the user allowed them, and the page may ask only inside a tap (`DeviceOrientationEvent.requestPermission`). So the loader asks at the first tap on the canvas after a style began to read the tilt, and Safari shows its question. Until the user says yes, and when the user says no, `env()` gives its fallback (0 without one).
+- The events need a secure page (`https://`, or `localhost`).
+- A desktop browser has no sensor: no events come, and `env()` gives its fallback.
 
 ### The page's life
 

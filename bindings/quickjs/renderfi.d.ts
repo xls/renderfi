@@ -452,7 +452,7 @@ declare namespace rf {
         behavior: ScrollBehavior;
     }
 
-    /** What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports. */
+    /** What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, the title bar area of a window whose content goes under the title bar, the part the keyboard on the screen covers, and the tilt of the device. Zero it, set sType, then what the platform reports. */
     interface CssEnvInfo {
         /** env(safe-area-inset-top) in logical pixels. */
         safeAreaInsetTop: number;
@@ -470,6 +470,12 @@ declare namespace rf {
         keyboardSlideSeconds: number;
         /** The curve of that slide, as cubic-bezier(x1, y1, x2, y2). All 0: ease-out. */
         keyboardSlideCurve: number[];
+        /** True while the device's motion sensor runs and gave a reading: then deviceTiltX and deviceTiltY are env(device-tilt-x) and env(device-tilt-y). Else these give their fallback (0 without one). */
+        hasDeviceTilt: boolean;
+        /** The last reading in degrees: the turn of the device around the screen's x axis (to the right) since the pose it had when the sensor started; it grows when the top edge comes toward the user. The UI smooths the readings, takes at most 30 a second and clamps them to -90..90. */
+        deviceTiltX: number;
+        /** The same around the screen's y axis (up); it grows when the right edge goes away from the user. */
+        deviceTiltY: number;
     }
 
     /** How rfScrollToIndex shows a row of a virtual repeat. */
@@ -2328,8 +2334,10 @@ declare namespace rf {
         matchMedia(query: string): boolean;
         /** Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why. */
         setMediaSignal(info: Init<MediaSignalInfo>): void;
-        /** Set what CSS env() reads: the safe area insets, the title bar area and the part the keyboard on the screen covers. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window. */
+        /** Set what CSS env() reads: the safe area insets, the title bar area, the part the keyboard on the screen covers and the tilt of the device. Only the nodes whose styles use env() are styled again (for the tilt: only those that read env(device-tilt-*)). The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window. The rfRun loop does it by itself. */
         setCssEnv(info: Init<CssEnvInfo>): void;
+        /** True while a computed style reads env(device-tilt-x) or env(device-tilt-y) and the user did not ask for reduced motion. A host with its own window layer runs the device's motion sensor only then (it costs battery) and gives its readings with rfSetCssEnv; it asks after each rfUpdate. The rfRun loop does it by itself. */
+        getDeviceTiltWanted(): boolean;
         /** Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba). */
         setSubpixelOrder(order: SubpixelOrder): void;
         /** How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5. */

@@ -106,6 +106,7 @@ mod data;
 mod keycode;
 mod keysym;
 mod locale;
+mod tilt;
 mod utf16;
 mod vkey;
 
@@ -889,6 +890,8 @@ struct Shared {
     /// Haptics that wait for their time, the first one first
     /// ([`Platform::haptic`] on a backend without its own timer).
     haptics_due: Vec<(rf_util::time::Instant, Haptic)>,
+    /// The windows that want the device's tilt ([`Platform::want_device_tilt`]).
+    tilt_wanted: Vec<WindowId>,
 }
 
 /// A window. Dropping it closes the window.
@@ -1039,7 +1042,7 @@ impl Platform {
         Platform::from_backend(Box::new(backend::headless::HeadlessBackend::new()))
     }
     fn from_backend(backend: Box<dyn BackendImpl>) -> Platform {
-        Platform { shared: Rc::new(RefCell::new(Shared { backend, next_id: 1, loop_log: Default::default(), haptics_due: Vec::new() })) }
+        Platform { shared: Rc::new(RefCell::new(Shared { backend, next_id: 1, loop_log: Default::default(), haptics_due: Vec::new(), tilt_wanted: Vec::new() })) }
     }
     /// The backend, for one call. A call from inside `wait_events` (an
     /// app handler) cannot have it: that is a bug of the caller.
@@ -1291,6 +1294,61 @@ impl Platform {
     pub fn inject_monitors(&mut self, monitors: Vec<Monitor>) {
         self.imp().inject_monitors(monitors);
     }
+    /// Run the device's motion sensor for `window` (`on`) or not: the
+    /// sensor runs while at least one window wants it, and stops (it
+    /// costs battery) when none does. rf-app's window wants it while its
+    /// UI reads `env(device-tilt-*)` (`renderfi::Ui::device_tilt_wanted`)
+    /// and the window is shown. Cheap: call it after each update; the
+    /// system is told only of a change. Each reading wakes the loop; read
+    /// it with [`Platform::device_tilt`].
+    ///
+    /// The sensors: iOS Core Motion (the device's attitude), Android the
+    /// game rotation vector sensor, the web `DeviceOrientationEvent` (iOS
+    /// Safari asks the user first: see `docs/platforms/web.md`). The
+    /// desktops have none.
+    pub fn want_device_tilt(&self, window: WindowId, on: bool) {
+        let change = {
+            let mut sh = self.shared.borrow_mut();
+            let had = !sh.tilt_wanted.is_empty();
+            match on {
+                true if !sh.tilt_wanted.contains(&window) => sh.tilt_wanted.push(window),
+                false => sh.tilt_wanted.retain(|w| *w != window),
+                true => {}
+            }
+            let any = !sh.tilt_wanted.is_empty();
+            (any != had).then_some(any)
+        };
+        if let Some(on) = change {
+            backend::trace!("device tilt sensor {}", if on { "on" } else { "off" });
+            self.imp().set_device_tilt(on);
+        }
+    }
+    /// The last reading of the device's motion sensor: the tilt of the
+    /// device around the screen's x axis and its y axis, in degrees, since
+    /// the pose it had when the sensor started (each -90..90). `None`
+    /// while the sensor does not run or gave nothing yet, and where there
+    /// is none (the desktops). See [`Platform::want_device_tilt`].
+    ///
+    /// The axes are those of the screen as the UI is shown (they turn
+    /// with the screen's orientation): x to the right, y up, and z out of
+    /// the screen to the user. The angles turn by the right-hand rule: x
+    /// grows when the top edge of the screen comes toward the user, y
+    /// grows when the right edge goes away from the user.
+    pub fn device_tilt(&self) -> Option<[f32; 2]> {
+        self.imp().device_tilt()
+    }
+    /// True while the device's motion sensor runs.
+    pub fn device_tilt_running(&self) -> bool {
+        self.imp().device_tilt_running()
+    }
+    /// Headless only: the pretend device's sensor reads `tilt` from now on
+    /// (`None`: it has no sensor). While the sensor runs
+    /// ([`Platform::device_tilt_running`]), [`Platform::device_tilt`]
+    /// gives it, and each new reading wakes the loop. At first the
+    /// headless platform has no sensor. Real backends ignore the call.
+    pub fn inject_device_tilt(&mut self, tilt: Option<[f32; 2]>) {
+        self.imp().inject_device_tilt(tilt);
+    }
     /// True when the network can be reached, as far as the system tells
     /// cheaply (Linux: a default route; macOS and Windows: not known, so
     /// true; the web: `navigator.onLine`). A change comes as
@@ -1339,6 +1397,22 @@ impl Platform {
     /// the mouse. `None` on real backends.
     pub fn display_ticker(&self) -> Option<DisplayTicker> {
         self.imp().display_ticker().map(|imp| DisplayTicker { imp })
+    }
+}
+
+impl Drop for Window {
+    /// A window that goes wants the device's tilt no more
+    /// ([`Platform::want_device_tilt`]): the sensor stops with the last one.
+    fn drop(&mut self) {
+        let Some(shared) = self.platform.upgrade() else { return };
+        let id = self.imp.id();
+        let Ok(mut sh) = shared.try_borrow_mut() else { return };
+        if sh.tilt_wanted.contains(&id) {
+            sh.tilt_wanted.retain(|w| *w != id);
+            if sh.tilt_wanted.is_empty() {
+                sh.backend.set_device_tilt(false);
+            }
+        }
     }
 }
 

@@ -106,6 +106,10 @@ impl<U: WindowUi> AppWindow<U> {
         self.ui.ui_mut().update(w as f32, h as f32);
         self.ui.after_update();
         self.clipboard.serve(&mut self.window, self.ui.ui_mut());
+        // no motion sensor while nothing is seen (battery)
+        if let Some(platform) = self.window.platform() {
+            platform.want_device_tilt(self.window.id(), false);
+        }
     }
 
     /// True while the window draws: it can be seen and the app is not

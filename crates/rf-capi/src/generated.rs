@@ -1009,6 +1009,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfMatchMedia = rfMatchMedia;
         const _: $crate::generated::PFN_rfSetMediaSignal = rfSetMediaSignal;
         const _: $crate::generated::PFN_rfSetCssEnv = rfSetCssEnv;
+        const _: $crate::generated::PFN_rfGetDeviceTiltWanted = rfGetDeviceTiltWanted;
         const _: $crate::generated::PFN_rfSetSubpixelOrder = rfSetSubpixelOrder;
         const _: $crate::generated::PFN_rfSetTextContrast = rfSetTextContrast;
         const _: $crate::generated::PFN_rfSetClipboardKeys = rfSetClipboardKeys;
@@ -1394,6 +1395,7 @@ macro_rules! rf_proc_table {
             ("rfGetChildren", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetChildren, unsafe extern "C" fn()>(rfGetChildren) })),
             ("rfGetComputedValue", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetComputedValue, unsafe extern "C" fn()>(rfGetComputedValue) })),
             ("rfGetCredential", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetCredential, unsafe extern "C" fn()>(rfGetCredential) })),
+            ("rfGetDeviceTiltWanted", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetDeviceTiltWanted, unsafe extern "C" fn()>(rfGetDeviceTiltWanted) })),
             ("rfGetDocument", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetDocument, unsafe extern "C" fn()>(rfGetDocument) })),
             ("rfGetEventInfo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetEventInfo, unsafe extern "C" fn()>(rfGetEventInfo) })),
             ("rfGetFeatures", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetFeatures, unsafe extern "C" fn()>(rfGetFeatures) })),
@@ -1817,6 +1819,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfMatchMedia", "owner"),
     ("rfSetMediaSignal", "owner"),
     ("rfSetCssEnv", "owner"),
+    ("rfGetDeviceTiltWanted", "owner"),
     ("rfSetSubpixelOrder", "owner"),
     ("rfSetTextContrast", "owner"),
     ("rfSetClipboardKeys", "owner"),
@@ -2128,7 +2131,7 @@ const _: () = {
     assert!(offset_of!(RfScrollToInfo, setX) == 24);
     assert!(offset_of!(RfScrollToInfo, setY) == 28);
     assert!(offset_of!(RfScrollToInfo, behavior) == 32);
-    assert!(size_of::<RfCssEnvInfo>() == 96 && align_of::<RfCssEnvInfo>() == 8);
+    assert!(size_of::<RfCssEnvInfo>() == 104 && align_of::<RfCssEnvInfo>() == 8);
     assert!(offset_of!(RfCssEnvInfo, sType) == 0);
     assert!(offset_of!(RfCssEnvInfo, pNext) == 8);
     assert!(offset_of!(RfCssEnvInfo, safeAreaInsetTop) == 16);
@@ -2141,6 +2144,9 @@ const _: () = {
     assert!(offset_of!(RfCssEnvInfo, keyboardArea) == 56);
     assert!(offset_of!(RfCssEnvInfo, keyboardSlideSeconds) == 72);
     assert!(offset_of!(RfCssEnvInfo, keyboardSlideCurve) == 76);
+    assert!(offset_of!(RfCssEnvInfo, hasDeviceTilt) == 92);
+    assert!(offset_of!(RfCssEnvInfo, deviceTiltX) == 96);
+    assert!(offset_of!(RfCssEnvInfo, deviceTiltY) == 100);
     assert!(size_of::<RfScrollToIndexInfo>() == 32 && align_of::<RfScrollToIndexInfo>() == 8);
     assert!(offset_of!(RfScrollToIndexInfo, sType) == 0);
     assert!(offset_of!(RfScrollToIndexInfo, pNext) == 8);
