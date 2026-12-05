@@ -182,6 +182,10 @@ pub enum Input {
     /// path (rf-app's `WindowUi::input`) with the paste's actions (a
     /// field's `on-change`).
     Paste { text: Option<String>, html: Option<String> },
+    /// A screen reader's request: press, focus, a new text or value, a
+    /// selection, copy and paste... (see the `access_request` module). Its
+    /// actions come as those of a click or a key do.
+    Access(crate::AccessRequest),
     /// The system took the pointer (an OS drag started, a touch was
     /// cancelled). Ends a press without a click, a text selection drag, a
     /// splitter drag, and a running `on-drag` drag (with "drag-cancel").
@@ -742,6 +746,8 @@ impl Ui {
             // (clipboard.rs; the hooks see it there, as a paste)
             Input::Paste { text: None, html: None } => {}
             Input::Paste { text, html } => actions.extend(self.paste(text.as_deref(), html.as_deref())),
+            // (access_request.rs)
+            Input::Access(request) => actions.extend(self.access_request(request)),
             Input::PointerCancel => self.pointer_cancel(&mut actions),
             Input::DropEnter { x, y, mimes } => {
                 self.input.last_drop = None;

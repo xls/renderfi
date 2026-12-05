@@ -9,8 +9,8 @@
 mod common;
 
 use common::*;
-use renderfi::{Action, Input, Key, Modifiers, NodeId, Ui};
-use rf_access::{Bridge, CLIPBOARD, MAIN, Options};
+use renderfi::{Action, ClipboardRequest, Input, Key, Modifiers, NodeId, Ui};
+use rf_access::{Bridge, MAIN, Options};
 use rf_dbus::{Connection, Message, PrivateBus, Value};
 use rf_widgets::Widgets;
 use std::sync::{Arc, Mutex, mpsc};
@@ -156,14 +156,25 @@ fn coordinates_text_writes_and_relations() {
     asked(&mut bridge, &mut t, "the insert", |ui, _| text_of(ui) == "hello!");
     assert_eq!(sr.call(&name, "EditableText", "DeleteText", &[Value::I32(0), Value::I32(1)]), [Value::Bool(true)]);
     asked(&mut bridge, &mut t, "the delete", |ui, _| text_of(ui) == "ello!");
-    // copy, cut and paste: an action for the app, which owns the clipboard
+    // copy, cut and paste: as the keys, requests of the UI for the
+    // window's clipboard
+    let mut clips = Vec::new();
     sr.call(&name, "EditableText", "CopyText", &[Value::I32(0), Value::I32(2)]);
-    let got = asked(&mut bridge, &mut t, "the copy", |_, a| !a.is_empty());
-    assert_eq!((&*got[0].name, got[0].event), (CLIPBOARD, "copy"));
+    wait_for("the copy's request", || {
+        bridge.actions(&mut t.0);
+        clips.extend(t.0.take_clipboard_requests());
+        !clips.is_empty()
+    });
+    assert!(matches!(&clips[0], ClipboardRequest::Set { primary: false, clip } if clip.text == "el"), "{clips:?}");
     assert_eq!(t.0.selected_text().as_deref(), Some("el"));
     assert_eq!(sr.call(&name, "EditableText", "PasteText", &[Value::I32(1)]), [Value::Bool(true)]);
-    let got = asked(&mut bridge, &mut t, "the paste", |_, a| !a.is_empty());
-    assert_eq!(got[0].event, "paste");
+    clips.clear();
+    wait_for("the paste's request", || {
+        bridge.actions(&mut t.0);
+        clips.extend(t.0.take_clipboard_requests());
+        !clips.is_empty()
+    });
+    assert!(matches!(clips[0], ClipboardRequest::Paste { primary: false, .. }), "{clips:?}");
     assert_eq!(t.0.selection(), Some((name_node, 1, 1)));
 
     // a slider's value from the screen reader: the widget sets it and sends on-change

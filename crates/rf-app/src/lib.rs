@@ -34,7 +34,7 @@
 //! - [`ClipboardHost`]: copy, cut and paste of the UI (the keys of the
 //!   platform, the edit menu, the primary selection on Linux) through the
 //!   window's clipboard. `AppWindow` has one, so this needs no app code.
-//! - [`accessibility`], [`update_access`], [`clipboard_actions`]: the screen
+//! - [`accessibility`], [`update_access`]: the screen
 //!   reader bridge (rf-access) of the app; [`AppWindow::update_access`]
 //!   gives it each window of an app with several.
 //! - [`add_in`]: add-ins, code that joins the app's loop with no line in
@@ -98,7 +98,7 @@ pub mod tools;
 #[cfg(not(feature = "tools"))]
 use tools::fps;
 pub use add_in::{AddIn, Claims, FrameContext, add_in, add_in_names, claim_add_in_event, remove_add_in, with_add_in};
-pub use clipboard::{ClipboardHost, clipboard_actions};
+pub use clipboard::ClipboardHost;
 pub use frame_clock::{FrameClock, FrameStats, RATE_SPAN, frame_rate};
 pub use lifecycle::LifeStats;
 pub use saved::{SavedState, WindowPlacement};
@@ -625,15 +625,19 @@ impl<U: WindowUi> AppWindow<U> {
         self.id().0
     }
 
-    /// What a screen reader asked of this window (press, set a value...),
-    /// as actions: handle them like those of [`AppWindow::event`]. Its
-    /// copy, cut and paste are done here, through the window's clipboard.
+    /// What a screen reader asked of this window (press, set a value...):
+    /// each request goes to [`WindowUi::input`] as `Input::Access`, as a
+    /// click or a key does, and this returns what that returned (handle it
+    /// like what [`AppWindow::event`] returns). Its copy, cut and paste go
+    /// through the window's clipboard, as the keys do.
     pub fn access_actions(&mut self, access: &mut rf_access::Bridge) -> Vec<Action> {
         rf_trace::zone!("app.access");
-        let asked = access.window(self.access_key()).actions(self.ui.ui_mut());
-        let actions = clipboard_actions(self.ui.ui_mut(), asked);
+        let mut out = Vec::new();
+        for request in access.window(self.access_key()).requests() {
+            out.extend(self.ui.input(Input::Access(request)));
+        }
         self.clipboard.serve(&mut self.window, self.ui.ui_mut());
-        actions
+        out
     }
 
     /// After [`AppWindow::draw`] (`drew`: what it returned): this window's

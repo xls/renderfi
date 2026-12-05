@@ -2,7 +2,8 @@
 //! input code (`WindowUi::input`), as a typed key's does. An app that
 //! takes its actions there, and drops what `event` returns, misses none:
 //! a paste answered by the clipboard, a drag that leaves the window, a
-//! key typed in iOS's hidden field (tests/autofill.rs).
+//! key typed in iOS's hidden field (tests/autofill.rs). A screen reader's
+//! request (`AppWindow::access_actions`) goes the same way.
 
 use renderfi::{Action, Input, Ui};
 use rf_app::{AppWindow, WindowUi};
@@ -88,4 +89,21 @@ fn a_drag_that_leaves_the_window_reaches_the_apps_input() {
     turn(&mut platform, &mut win);
     assert_eq!(win.ui.seen.last().map(String::as_str), Some("card drag-cancel"), "{:?}", win.ui.seen);
     assert!(win.window.drag_state().unwrap().started.is_some(), "a drag of the system started");
+}
+
+/// A screen reader's requests (`AppWindow::access_actions`) go to the
+/// app's input code as `Input::Access`: a press of a button, a new text
+/// for a field.
+#[test]
+fn a_screen_readers_press_reaches_the_apps_input() {
+    let mut platform = pf::Platform::headless();
+    let mut win = open(&mut platform, r#"<box><box id="save" role="button" on-click="save" style="width: 60; height: 20"/><input id="name" on-change="named" style="width: 200"/></box>"#);
+    let mut access = rf_access::Bridge::off();
+    let (save, name) = (win.ui.ui.find("save").unwrap(), win.ui.ui.find("name").unwrap());
+    access.ask(win.access_key(), rf_access::Request::Click(rf_access::AccessId::node(save)));
+    access.ask(win.access_key(), rf_access::Request::SetText(rf_access::AccessId::node(name), "Ada".into()));
+    let left = win.access_actions(&mut access);
+    assert!(left.is_empty(), "an action only in what access_actions returns: {left:?}");
+    assert_eq!(win.ui.seen, ["save click", "named change"]);
+    assert_eq!(win.ui.ui.get(name, "text").unwrap().as_str(), Some("Ada"));
 }

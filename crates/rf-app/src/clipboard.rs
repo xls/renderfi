@@ -10,7 +10,7 @@
 //!
 //! [`AppWindow`]: crate::AppWindow
 
-use renderfi::{Action, ClipboardRequest, EditCommand, Input, Ui};
+use renderfi::{Action, ClipboardRequest, Input, Ui};
 use rf_platform as pf;
 
 /// Moves a `Ui`'s clipboard requests to a window and the answers back.
@@ -88,23 +88,4 @@ impl ClipboardHost {
             _ => None,
         }
     }
-}
-
-/// A screen reader's copy, cut and paste (actions named
-/// `rf_access::CLIPBOARD`) run as edit commands on the UI, whose requests
-/// the window's [`ClipboardHost`] serves. The other actions come back,
-/// with what the commands caused (a cut's `on-change`).
-/// [`crate::AppWindow::access_actions`] does this by itself.
-pub fn clipboard_actions(ui: &mut Ui, actions: Vec<Action>) -> Vec<Action> {
-    if !actions.iter().any(|a| &*a.name == rf_access::CLIPBOARD) {
-        return actions;
-    }
-    let mut out = Vec::with_capacity(actions.len());
-    for a in actions {
-        match EditCommand::from_name(a.event).filter(|_| &*a.name == rf_access::CLIPBOARD) {
-            Some(command) => out.extend(ui.edit_command(command)),
-            None => out.push(a),
-        }
-    }
-    out
 }
