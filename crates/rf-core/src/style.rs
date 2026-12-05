@@ -2888,10 +2888,11 @@ fn button_box<'a>(cs: &mut ComputedStyle, values: impl Iterator<Item = &'a (Atom
     // its content in a block, as HTML says: `display: flex` or `block`
     // makes it a block-level box, not one as wide as the block)
     cs.layout.fit_in_block = true;
-    let (mut display, mut justify, mut align) = (None, false, false);
+    let (mut display, mut justify, mut align, mut text_align) = (None, false, false, false);
     for (name, value) in values {
         match *name {
             a::DISPLAY => display = Some(atom(value.clone())),
+            a::TEXT_ALIGN => text_align = true,
             a::JUSTIFY_CONTENT => justify = true,
             a::ALIGN_ITEMS => align = true,
             _ => {}
@@ -2908,8 +2909,27 @@ fn button_box<'a>(cs: &mut ComputedStyle, values: impl Iterator<Item = &'a (Atom
         if display.is_some_and(|x| x == a::BLOCK || x == a::FLOW_ROOT) {
             cs.items = true;
         }
+        // A browser puts the button's lines by its `text-align` (HTML
+        // gives it `center`): a `text-align` set on the button (or in the
+        // type's sheet) moves the content and the place of an absolute
+        // child with no insets (`line_start`). Without one it is centred.
+        // (`at_end`: the line is at the end of the row, None: centred)
+        let rtl = cs.layout.rtl;
+        let at_end = match cs.text.align {
+            _ if !text_align => None,
+            TextAlign::Center => None,
+            TextAlign::Left => Some(rtl),
+            TextAlign::Right => Some(!rtl),
+            TextAlign::End => Some(true),
+            TextAlign::Start | TextAlign::Justify => Some(false),
+        };
+        cs.layout.line_start = text_align.then(|| at_end.map_or(0.5, |end| (end != rtl) as u8 as f32));
         if !justify {
-            cs.layout.justify_content = L::JustifyContent::Center;
+            cs.layout.justify_content = match at_end {
+                None => L::JustifyContent::Center,
+                Some(false) => L::JustifyContent::FlexStart,
+                Some(true) => L::JustifyContent::FlexEnd,
+            };
         }
         if !align {
             cs.layout.align_items = L::AlignItems::Center;

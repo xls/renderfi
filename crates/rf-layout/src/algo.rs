@@ -1227,6 +1227,13 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                 StaticIn::Content(p) | StaticIn::Flow(p, _) => ((0.0, 0.0), StaticArea::Content, p),
                 StaticIn::Flex(f) => (static_align(f, cs), StaticArea::Content, f),
                 StaticIn::Grid(g) => (grid_static_align(g, cs), StaticArea::Padding, g),
+                StaticIn::Line(b, (cw, ch)) => {
+                    // (the start of the first line of the centred content)
+                    let (l, t) = (bx.bor.left + bx.pad.left, bx.bor.top + bx.pad.top);
+                    let (aw, ah) = (size.width - bx.pb.width, size.height - bx.pb.height);
+                    let k = b.line_start.unwrap_or(0.0);
+                    ((0.0, 0.0), StaticArea::At(l + k * (aw - cw).max(0.0), t + (ah - ch) / 2.0), b)
+                }
             };
             let at_y = match parent {
                 StaticIn::Flow(_, ys) => ys.get(k).copied(),
@@ -1246,7 +1253,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             self.contents_boxes(&contents);
         }
         let own = match parent {
-            StaticIn::Content(p) | StaticIn::Flow(p, _) | StaticIn::Flex(p) | StaticIn::Grid(p) => p,
+            StaticIn::Content(p) | StaticIn::Flow(p, _) | StaticIn::Flex(p) | StaticIn::Grid(p) | StaticIn::Line(p, _) => p,
         };
         ext.content(bx, own.overflow != Overflow::Visible)
     }
@@ -2211,7 +2218,16 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             let margin_end = if row { (it.me, it.ce) } else { (it.ce, it.me) };
             self.place(it.node, x, y, out, Some(margin_end), &mut ext);
         }
-        let content = self.finish(ext, abs, hidden, size, bx, StaticIn::Flex(style));
+        // (an HTML button: the in-flow content is one centred block, see `Style::line_start`)
+        let parent = match style.line_start {
+            Some(_) if row => {
+                let w: f32 = items.iter().map(|it| it.target + it.margin_m()).sum();
+                let h = items.iter().map(|it| it.cross + it.margin_c()).fold(0.0, f32::max);
+                StaticIn::Line(style, (w, h))
+            }
+            _ => StaticIn::Flex(style),
+        };
+        let content = self.finish(ext, abs, hidden, size, bx, parent);
         Output { size, content, baseline: if inp.baseline { baseline } else { 0.0 }, ..Output::ZERO }
     }
 
@@ -2302,7 +2318,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let ob = &own_bx.bor;
         let (pad_l, pad_r, pad_t, pad_b) = match area {
             StaticArea::Content => (own_bx.pad.left, own_bx.pad.right, own_bx.pad.top, own_bx.pad.bottom),
-            StaticArea::Padding => (0.0, 0.0, 0.0, 0.0),
+            StaticArea::Padding | StaticArea::At(..) => (0.0, 0.0, 0.0, 0.0),
         };
         let (area_l, area_r) = (ob.left + pad_l, own_size.width - ob.right - pad_r);
         let (area_t, area_b) = (ob.top + pad_t, own_size.height - ob.bottom - pad_b);
@@ -2334,6 +2350,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             (Some(l), None) => pbor.left + l + ml,
             (Some(l), Some(_)) if !rtl => pbor.left + l + ml,
             (_, Some(r)) => psize.width - pbor.right - r - mr - w,
+            (None, None) if let StaticArea::At(at, _) = area => if rtl { at - mr - w } else { at + ml },
             (None, None) if rtl => area_r - mr - w - align.0 * free(area_r - area_l, w + ml + mr),
             (None, None) => area_l + ml + align.0 * free(area_r - area_l, w + ml + mr),
         };
@@ -2349,6 +2366,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             (Some(t), _) => pbor.top + t + mt,
             (None, Some(b)) => psize.height - pbor.bottom - b - mb - h,
             (None, None) if !fixed && let Some(y) = at_y => y + mt,
+            (None, None) if let StaticArea::At(_, at) = area => at + mt,
             (None, None) => area_t + mt + align.1 * free(area_b - area_t, h + mt + mb),
         };
         let known = Size { width: Some(w), height: Some(h) };
@@ -2401,6 +2419,9 @@ enum StaticIn<'a> {
     Flex(&'a Style),
     /// A grid container (see [`grid_static_align`]).
     Grid(&'a Style),
+    /// An HTML button (see [`Style::line_start`]), with the size of its
+    /// in-flow content (across, down).
+    Line(&'a Style, (f32, f32)),
 }
 
 /// The box a static position is aligned in.
@@ -2408,6 +2429,9 @@ enum StaticIn<'a> {
 enum StaticArea {
     Content,
     Padding,
+    /// A point (x, y) from the parent's corner: the box's corner is there
+    /// (in right to left its right top corner).
+    At(f32, f32),
 }
 
 /// Where a grid container puts an absolutely positioned child with no

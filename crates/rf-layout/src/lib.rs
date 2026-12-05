@@ -459,6 +459,14 @@ pub struct Style {
     /// not the width of the block (an HTML button, whatever its display).
     /// A flex or grid parent sizes it as any item.
     pub fit_in_block: bool,
+    /// An HTML button whose display is its own (a flex row here): CSS
+    /// lays out its content as one block, centred down. An absolute child
+    /// with no insets sits where that block's first line starts (its
+    /// static position): at this part of the room across that the in-flow
+    /// content leaves (0 the left, 0.5 the middle, 1 the right: the
+    /// button's `text-align`), and at the top of the centred content.
+    /// None: as the only item of a flex row.
+    pub line_start: Option<f32>,
     /// CSS `safe` and `unsafe` of `justify-self` (bits 0 and 1:
     /// [`Style::SAFE`], [`Style::UNSAFE`]) and of `align-self` (the same
     /// bits shifted by 2): what an absolutely positioned box larger than
@@ -706,6 +714,7 @@ impl Default for Style {
             placed_later: false,
             inline_level: false,
             fit_in_block: false,
+            line_start: None,
             self_safety: 0,
             grid: None,
             grid_column: GridPlacement::AUTO,

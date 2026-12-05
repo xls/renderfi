@@ -1031,6 +1031,9 @@ const PROBES: &[Probe] = &[
     // `min-width: max-content` wins over `max-width`, and the max-content size is not cut by the box's
     // own max (Chromium: 238 wide, 248 with the padding)
     probe("abs-min-max-content-beats-max-width.rfml", 400.0, 200.0, &["#a rect = 0 0 238 10", "#b rect = 0 20 248 10", "#c rect = 0 40 238 10", "#d rect = 0 60 238 10", "#f rect = 0 80 238 10"]),
+    // gap 88: the static place of an absolute box in a button follows the button's `text-align`
+    // (Chromium: .a [0 50], .b [100 0], .c [216 50])
+    probe("abs-static-in-left-button.rfml", 300.0, 200.0, &[".a x = 0", ".a y = 50", ".b x = 100", ".b y = 0", ".c x = 216", ".c y = 50", "#s x = 7", "#t x = 173"]),
     // an absolute box placed against a grid or flex box above its parent: the alignment between both
     // insets, a percent of the containing block, no clip by the parent (Chromium, see the file)
     probe(
