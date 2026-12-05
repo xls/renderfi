@@ -14,6 +14,9 @@
 //! ime "ni"
 //! ime-finish
 //! autofill 4294967300 3 3 "ada"
+//! paste text "hello"
+//! access click 4294967300 0
+//! access set-text 4294967301 0 "ada"
 //! cancel
 //! drop-enter 40 60 "text/uri-list"
 //! drop-move 42 60
@@ -30,6 +33,7 @@
 use crate::app::{Actions, TestApp};
 use crate::driver::Driver;
 use crate::keys;
+use renderfi::access_request::{AccessId, AccessRequest, ClipboardOp};
 use renderfi::{Input, Modifiers, PinchPhase, PointerEvent, PointerKind, PointerPhase, ScrollPhase, ScrollSource};
 use std::fmt::Write;
 use std::path::PathBuf;
@@ -114,6 +118,13 @@ pub fn line(event: &Input) -> String {
             let sel = selection.map_or("- -".to_string(), |(a, b)| format!("{a} {b}"));
             format!("autofill {} {sel} {text:?}", node.0)
         }
+        // `paste text "t"`, `paste html "h"`, `paste both "t" "h"`, `paste none`
+        Input::Paste { text: Some(t), html: None } => format!("paste text {t:?}"),
+        Input::Paste { text: None, html: Some(h) } => format!("paste html {h:?}"),
+        Input::Paste { text: Some(t), html: Some(h) } => format!("paste both {t:?} {h:?}"),
+        Input::Paste { text: None, html: None } => "paste none".into(),
+        // `access <what> <node> <part> ...`
+        Input::Access(r) => access_line(r),
         Input::PointerCancel => "cancel".into(),
         Input::DropEnter { x, y, mimes } => format!("drop-enter {x} {y}{}", mimes.iter().map(|m| format!(" {m:?}")).collect::<String>()),
         Input::DropMove { x, y } => format!("drop-move {x} {y}"),
@@ -228,6 +239,18 @@ pub fn parse(script: &str) -> Result<Vec<ScriptStep>, String> {
                 let text = unquote(word()?).ok_or_else(|| bad("needs a quoted text"))?;
                 Input::Autofill { node, text, selection }
             }
+            "paste" => {
+                let (kind, after) = rest.split_once(' ').unwrap_or((rest, ""));
+                let texts = quoted_list(after).ok_or_else(|| bad("needs quoted texts"))?;
+                match (kind, texts.as_slice()) {
+                    ("text", [t]) => Input::Paste { text: Some(t.clone()), html: None },
+                    ("html", [h]) => Input::Paste { text: None, html: Some(h.clone()) },
+                    ("both", [t, h]) => Input::Paste { text: Some(t.clone()), html: Some(h.clone()) },
+                    ("none", []) => Input::Paste { text: None, html: None },
+                    _ => return Err(bad("needs text, html, both or none, with quoted texts")),
+                }
+            }
+            "access" => Input::Access(parse_access(rest).ok_or_else(|| bad("not a screen reader's request"))?),
             "cancel" => Input::PointerCancel,
             "drop-leave" => Input::DropLeave,
             "drop-move" => {
@@ -302,6 +325,75 @@ fn quoted_list(s: &str) -> Option<Vec<String>> {
 }
 
 /// A `"..."` text as Rust's `{:?}` writes it (with `\"`, `\\`, `\n`, `\t`, `\u{..}`).
+/// The script line of a screen reader's request (without `access `).
+fn access_line(r: &AccessRequest) -> String {
+    let at = |id: &AccessId| format!("{} {}", id.node.0, id.part);
+    let what = match r {
+        AccessRequest::Click(id) => format!("click {}", at(id)),
+        AccessRequest::Focus(id) => format!("focus {}", at(id)),
+        AccessRequest::SetText(id, t) => format!("set-text {} {t:?}", at(id)),
+        AccessRequest::Part(id, name) => format!("part {} {name:?}", at(id)),
+        AccessRequest::SetValue(id, v) => format!("set-value {} {v}", at(id)),
+        AccessRequest::Select(id, a, b) => format!("select {} {a} {b}", at(id)),
+        AccessRequest::Edit(id, a, b, t) => format!("edit {} {a} {b} {t:?}", at(id)),
+        AccessRequest::Clipboard(id, op, a, b) => format!("clipboard {} {} {a} {b}", at(id), op.event()),
+        AccessRequest::ScrollIntoView(id) => format!("scroll-into-view {}", at(id)),
+        AccessRequest::Step(id, up) => format!("step {} {}", at(id), if *up { "up" } else { "down" }),
+        AccessRequest::Expand(id, open) => format!("expand {} {}", at(id), if *open { "open" } else { "close" }),
+    };
+    format!("access {what}")
+}
+
+/// A screen reader's request from its script line (after `access `).
+fn parse_access(rest: &str) -> Option<AccessRequest> {
+    let mut words = rest.trim().splitn(4, ' ');
+    let what = words.next()?;
+    let id = AccessId { node: renderfi::NodeId(words.next()?.parse().ok()?), part: words.next()?.parse().ok()? };
+    let more = words.next().unwrap_or("");
+    let mut nums = more.split_whitespace();
+    let mut num = || nums.next()?.parse::<usize>().ok();
+    Some(match what {
+        "click" => AccessRequest::Click(id),
+        "focus" => AccessRequest::Focus(id),
+        "set-text" => AccessRequest::SetText(id, unquote(more)?),
+        "part" => AccessRequest::Part(id, part_name(&unquote(more)?)),
+        "set-value" => AccessRequest::SetValue(id, more.trim().parse().ok()?),
+        "select" => AccessRequest::Select(id, num()?, num()?),
+        "edit" => {
+            let (a, b) = (num()?, num()?);
+            let text = more.split_whitespace().skip(2).fold(more.trim_start(), |r, n| r[n.len()..].trim_start());
+            AccessRequest::Edit(id, a, b, unquote(text)?)
+        }
+        "clipboard" => {
+            let mut w = more.split_whitespace();
+            let op = match w.next()? {
+                "copy" => ClipboardOp::Copy,
+                "cut" => ClipboardOp::Cut,
+                "paste" => ClipboardOp::Paste,
+                _ => return None,
+            };
+            AccessRequest::Clipboard(id, op, w.next()?.parse().ok()?, w.next()?.parse().ok()?)
+        }
+        "scroll-into-view" => AccessRequest::ScrollIntoView(id),
+        "step" => AccessRequest::Step(id, more.trim() == "up"),
+        "expand" => AccessRequest::Expand(id, more.trim() == "open"),
+        _ => return None,
+    })
+}
+
+/// A widget part's action name as the request holds it (`&'static str`):
+/// each name a script uses is kept once for the whole run.
+fn part_name(name: &str) -> &'static str {
+    static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(n) = names.iter().find(|n| **n == name) {
+        return n;
+    }
+    let n: &'static str = Box::leak(name.to_string().into_boxed_str());
+    names.push(n);
+    n
+}
+
 fn unquote(s: &str) -> Option<String> {
     let inner = s.trim().strip_prefix('"')?.strip_suffix('"')?;
     let mut out = String::new();
@@ -367,6 +459,21 @@ mod tests {
             Input::ImeFinish,
             Input::Autofill { node: renderfi::NodeId(4294967300), text: "ada \"b\"".into(), selection: Some((3, 3)) },
             Input::Autofill { node: renderfi::NodeId(7), text: String::new(), selection: None },
+            Input::Paste { text: Some("a \"b\"".into()), html: None },
+            Input::Paste { text: None, html: Some("<b>x</b>".into()) },
+            Input::Paste { text: Some("x".into()), html: Some("<i>x</i>".into()) },
+            Input::Paste { text: None, html: None },
+            Input::Access(AccessRequest::Click(AccessId::node(renderfi::NodeId(4294967300)))),
+            Input::Access(AccessRequest::Focus(AccessId { node: renderfi::NodeId(5), part: 2 })),
+            Input::Access(AccessRequest::SetText(AccessId::node(renderfi::NodeId(5)), "a \"b\"".into())),
+            Input::Access(AccessRequest::Part(AccessId { node: renderfi::NodeId(5), part: 3 }, "increment")),
+            Input::Access(AccessRequest::SetValue(AccessId::node(renderfi::NodeId(6)), 12.5)),
+            Input::Access(AccessRequest::Select(AccessId::node(renderfi::NodeId(6)), 1, 3)),
+            Input::Access(AccessRequest::Edit(AccessId::node(renderfi::NodeId(6)), 1, 1, "x".into())),
+            Input::Access(AccessRequest::Clipboard(AccessId::node(renderfi::NodeId(6)), ClipboardOp::Cut, 0, 2)),
+            Input::Access(AccessRequest::ScrollIntoView(AccessId::node(renderfi::NodeId(7)))),
+            Input::Access(AccessRequest::Step(AccessId::node(renderfi::NodeId(7)), false)),
+            Input::Access(AccessRequest::Expand(AccessId::node(renderfi::NodeId(7)), true)),
             Input::PointerLeave,
             Input::PointerCancel,
             Input::DropEnter { x: 1.0, y: 2.0, mimes: vec!["text/uri-list".into(), "text/plain;charset=utf-8".into()] },

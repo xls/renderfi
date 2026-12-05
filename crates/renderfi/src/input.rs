@@ -177,6 +177,15 @@ pub enum Input {
     /// an `Input` it reaches the app's own input path (rf-app's
     /// `WindowUi::input`) like a typed key.
     Autofill { node: NodeId, text: String, selection: Option<(usize, usize)> },
+    /// The clipboard's answer to a paste: plain text, HTML, or both. The
+    /// same as [`Ui::paste`]. As an `Input` it reaches the app's own input
+    /// path (rf-app's `WindowUi::input`) with the paste's actions (a
+    /// field's `on-change`).
+    Paste { text: Option<String>, html: Option<String> },
+    /// A screen reader's request: press, focus, a new text or value, a
+    /// selection, copy and paste... (see the `access_request` module). Its
+    /// actions come as those of a click or a key do.
+    Access(crate::AccessRequest),
     /// The system took the pointer (an OS drag started, a touch was
     /// cancelled). Ends a press without a click, a text selection drag, a
     /// splitter drag, and a running `on-drag` drag (with "drag-cancel").
@@ -457,7 +466,9 @@ impl Ui {
         if let Input::Pointer(e) = event {
             return self.pointer_input(e);
         }
+        // (a paste goes to the hooks as a paste: `Ui::paste`)
         if self.has_hooks()
+            && !matches!(event, Input::Paste { .. })
             && let Some(actions) = self.hook_input(&event)
         {
             return actions;
@@ -732,6 +743,11 @@ impl Ui {
             Input::ImeFinish => actions.extend(self.finish_composition()),
             // (autofill.rs)
             Input::Autofill { node, text, selection } => actions.extend(self.autofill_edit(node, &text, selection)),
+            // (clipboard.rs; the hooks see it there, as a paste)
+            Input::Paste { text: None, html: None } => {}
+            Input::Paste { text, html } => actions.extend(self.paste(text.as_deref(), html.as_deref())),
+            // (access_request.rs)
+            Input::Access(request) => actions.extend(self.access_request(request)),
             Input::PointerCancel => self.pointer_cancel(&mut actions),
             Input::DropEnter { x, y, mimes } => {
                 self.input.last_drop = None;

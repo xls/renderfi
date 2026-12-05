@@ -16,6 +16,7 @@
 //! ```
 
 mod access;
+pub mod access_request;
 mod assets;
 mod pool;
 mod scope;
@@ -115,6 +116,7 @@ mod part_report;
 pub use part_report::PartReach;
 
 pub use access::{AccessNode, AccessRange, Relation, TableInfo};
+pub use access_request::{AccessId, AccessRequest};
 pub use anchor::Anchor3d;
 pub use animate::{AnimationClock, AnimationInfo, AnimationKind, Easing, TransitionTiming};
 pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, FetchCheck, FetchStep, HttpAssets, assets_from_env, is_url, normalize_path};
