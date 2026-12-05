@@ -83,8 +83,9 @@ impl Builder {
         // pixel next to it)
         let room = numbers.merge * 0.25 + numbers.bloom[2] + 1.0;
         let r = [r[0] - room, r[1] - room, r[2] + room, r[3] + room];
-        // (the colour that spills onto the glass is read further out)
-        let reach = numbers.spill[1];
+        // (the colour that spills onto the glass, and the bowl of a rim
+        // that bends outward, are read further out)
+        let reach = numbers.reach;
         let read = [r[0] - reach, r[1] - reach, r[2] + reach, r[3] + reach];
         // how long a logical pixel is on screen
         let s = if flat {

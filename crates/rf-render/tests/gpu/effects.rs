@@ -1317,7 +1317,9 @@ fn glass_scene(fonts: &FontCollection, font: FontId, gap: f32, light: f32, key: 
 /// 0.2% of the pixels (hard edges of the stripes and the text seen
 /// through the bent rim, where the two read a filtered texel a little
 /// apart) may differ more, none by more than 16. (Measured on Vulkan:
-/// at most 2 pixels differ by more than 3, the worst by 5.)
+/// none differ by more than 3, the worst by 3. The colour of the light
+/// once came from the backdrop divided by its alpha: over a nearly
+/// transparent backdrop the two rounded it apart, by up to 37.)
 const GLASS: Limits = Limits { exact: 3, edge_fraction: 0.002, worst: 16 };
 
 #[test]
