@@ -76,18 +76,32 @@ pub fn format_number(v: f64, precision: usize, unit: &str) -> String {
 /// `v` with `precision` digits after the point, the language's decimal
 /// separator, no group separators, and `unit` after it.
 pub fn format_number_in(locale: &Locale, v: f64, precision: usize, unit: &str) -> String {
-    let mut s = locale.format_plain(v, Digits::Fixed(precision.min(255) as u8));
+    format_digits(locale, v, Some(precision), unit)
+}
+
+/// `v` with `precision` digits after the point, or (None) as many as it
+/// needs (`5`, `0.25`), as a web page's number input shows its value.
+fn format_digits(locale: &Locale, v: f64, precision: Option<usize>, unit: &str) -> String {
+    let digits = match precision {
+        Some(p) => Digits::Fixed(p.min(255) as u8),
+        None => Digits::Significant(15),
+    };
+    let mut s = locale.format_plain(v, digits);
     s.push_str(unit);
     s
 }
 
-fn round_to(v: f64, precision: usize) -> f64 {
-    let f = 10f64.powi(precision.min(15) as i32);
+fn round_to(v: f64, precision: Option<usize>) -> f64 {
+    let Some(p) = precision else { return v };
+    let f = 10f64.powi(p.min(15) as i32);
     (v * f).round() / f
 }
 
-fn precision(ui: &Ui, n: &Names, field: NodeId) -> usize {
-    number(ui, field, n.precision).max(0.0) as usize
+/// The digits after the point; None (`precision` below 0): as many as the
+/// value needs.
+fn precision(ui: &Ui, n: &Names, field: NodeId) -> Option<usize> {
+    let p = number(ui, field, n.precision);
+    (p >= 0.0).then_some(p as usize)
 }
 
 /// Round to the precision and keep in range.
@@ -123,7 +137,7 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, field: NodeId) -> Result<(), Error> {
     // the page asked for another (`inputmode` on the field)
     let editor = parts::part(ui, field, EDITOR)?;
     super::shared::keyboard_hint(ui, field, editor, "inputmode", "decimal")?;
-    let text = format_number_in(&ui.locale(), number(ui, field, n.value), precision(ui, n, field), &string(ui, field, n.unit));
+    let text = format_digits(&ui.locale(), number(ui, field, n.value), precision(ui, n, field), &string(ui, field, n.unit));
     ui.set(parts::part(ui, field, VALUE)?, atoms::TEXT, text.as_str())?;
     ui.set(field, atoms::VALUE_TEXT, text)
 }
@@ -257,7 +271,7 @@ impl Widgets {
         }
         self.commit_edit(ui)?;
         let editor = parts::part(ui, field, EDITOR)?;
-        let text = format_number_in(&ui.locale(), value(ui, field), precision(ui, &self.n, field), "");
+        let text = format_digits(&ui.locale(), value(ui, field), precision(ui, &self.n, field), "");
         ui.set(editor, atoms::TEXT, text)?;
         ui.add_class(field, "editing")?;
         self.show_editor(ui, field, true)?;

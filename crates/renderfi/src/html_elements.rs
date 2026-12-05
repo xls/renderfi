@@ -531,6 +531,14 @@ impl Ui {
                     let _ = self.ctx.set(node, p, v);
                 }
             }
+            // a number input shows its value as written (`5`, not `5.000`)
+            // and steps by 1, as in a browser, unless the page gives a step
+            "input" if self.is_type(node, self.ctx.intern("number-field")) => {
+                let _ = self.ctx.set(node, "precision", Value::Int(-1));
+                if attr("step").is_none_or(|s| s.trim().parse::<f64>().is_err()) && attrs.iter().all(|a| a.name != "step" || !matches!(a.value, AttrValue::Binding(_))) {
+                    let _ = self.ctx.set(node, "step", 1.0);
+                }
+            }
             "input" if self.is_type(node, atoms::INPUT) => {
                 // the pattern of the type (email, url ...) when none is written
                 let t = attr("type").unwrap_or("text").to_ascii_lowercase();

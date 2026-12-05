@@ -369,6 +369,8 @@ const PROBES: &[Probe] = &[
     probe("dialog-press-outside.rfml", 400.0, 300.0, &["#keep w > 0", "#keep h > 0"]).then(press_outside_dialog),
     // a number input takes the font of a text input, not the widget's small monospace one (Chromium: the same size, 13.333px)
     probe("number-input-page-font.rfml", 500.0, 100.0, &["#n fs = #t fs", "#n fs = 20"]),
+    // a number input shows its value as written ("5"), its text starts at the padding as in a text input
+    probe("number-input-value-text.rfml", 500.0, 100.0, &["#n h = #t h", "#n fs = 16", "#q x > #n right"]).then(number_texts),
     // A page's own `--accent` (here an RGB triple for rgb(var(--accent)))
     // is not read by the built-in checkbox: its theme variables are
     // --rf-*. No warning; the box keeps the light skin's accent.
@@ -1031,6 +1033,18 @@ fn press_outside_dialog(ui: &mut Ui, size: (f32, f32)) {
     let mut acts = touch(ui, size, Down, 2.0, 2.0);
     acts.extend(touch(ui, size, Up, 2.0, 2.0));
     assert!(!acts.iter().any(|a| a.event == "close"), "a press outside closes the dialog: {acts:?}");
+}
+
+/// The shown numbers of number-input-value-text.rfml: as written, not with
+/// three digits after the point.
+fn number_texts(ui: &mut Ui, _: (f32, f32)) {
+    for (sel, want) in [("#n number-value", "5"), ("#q number-value", "0.25")] {
+        let n = node(ui, sel).unwrap();
+        assert_eq!(ui.get(n, "text").unwrap().as_str(), Some(want), "{sel}");
+        // (the text starts at the padding: 1 px border and 4 px padding)
+        let field = ui.context().node(n).unwrap().parent.unwrap();
+        assert_eq!(ui.layout(n).unwrap().rect.x, ui.layout(field).unwrap().rect.x + 5.0, "{sel} starts at the padding");
+    }
 }
 
 /// Enter in `#email` of 603-form-submit-email-type-warns.rfml: the form's submit.
