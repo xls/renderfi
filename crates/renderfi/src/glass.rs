@@ -75,6 +75,7 @@ pub(crate) fn glass_of(g: &GlassStyle, e: &NodeEffects, text: u32, shapes: Vec<G
         cache: Some(key),
         stats: false,
         glow: None,
+        presence: g.presence,
     }
 }
 
@@ -122,7 +123,12 @@ impl FrameState {
         }
         let l = first?;
         let e = l.style.paint.effects.as_deref()?;
-        let mut glass = glass_of(e.glass_on()?, e, l.style.text.color, shapes, merge, id.0);
+        let g = e.glass_on()?;
+        // (a glass that is not there: nothing to draw)
+        if g.presence <= 0.0 {
+            return None;
+        }
+        let mut glass = glass_of(g, e, l.style.text.color, shapes, merge, id.0);
         // a child that glows lights the whole group: the strongest one
         glass.glow = glows.into_iter().max_by(|a, b| a.strength.total_cmp(&b.strength));
         Some(glass)

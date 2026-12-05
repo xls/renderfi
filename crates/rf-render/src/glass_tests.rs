@@ -219,7 +219,7 @@ fn stripes_behind_a_pill_are_pressed_toward_the_rim() {
     let n = numbers(&pill);
     let boxes = pill.boxes((0.0, 0.0), 1.0);
     let stripe = |x: f32| if x.rem_euclid(2.0) < 1.0 { 0.0 } else { 1.0 };
-    let seen = |x: f32| pixel(&n, &boxes, [x, 28.0], PLAIN, None, |shift| [stripe(x + shift[0]), (x + shift[0]) / 200.0, 0.0, 1.0]).0;
+    let seen = |x: f32| pixel(&n, &boxes, [x, 28.0], PLAIN, None, |shift| [stripe(x + shift[0]), (x + shift[0]) / 200.0, 0.0, 1.0], |_| [0.0; 4]).0;
     // the middle is unchanged
     for i in 0..400 {
         let x = n.edge + 0.1 + i as f32 * 0.4;
@@ -340,17 +340,17 @@ fn a_pixel_of_glass() {
     let inside = |eta: f32| bent(s, eta) * path;
     assert!(inside(ETA) > 0.8, "{}", inside(ETA));
     // the middle: the backdrop as it is, the pixel all inside
-    let (c, cover) = pixel(&n, &boxes, [50.5, 30.5], PLAIN, None, read_at([50.5, 30.5]));
+    let (c, cover) = pixel(&n, &boxes, [50.5, 30.5], PLAIN, None, read_at([50.5, 30.5]), |_| [0.0; 4]);
     assert!(cover == 1.0 && near(c[0], 0.505) && c[3] == 1.0, "{c:?} {cover}");
     // outside: nothing
-    assert_eq!(pixel(&n, &boxes, [120.5, 30.5], PLAIN, None, read_at([120.5, 30.5])).1, 0.0);
+    assert_eq!(pixel(&n, &boxes, [120.5, 30.5], PLAIN, None, read_at([120.5, 30.5]), |_| [0.0; 4]).1, 0.0);
     // half a pixel on the left edge
-    assert!(near(pixel(&n, &boxes, [0.0, 30.5], PLAIN, None, read_at([0.0, 30.5])).1, 0.5));
+    assert!(near(pixel(&n, &boxes, [0.0, 30.5], PLAIN, None, read_at([0.0, 30.5]), |_| [0.0; 4]).1, 0.5));
     // 2 pixels inside the left edge: read further right
-    let (c, _) = pixel(&n, &boxes, [2.0, 30.5], PLAIN, None, read_at([2.0, 30.5]));
+    let (c, _) = pixel(&n, &boxes, [2.0, 30.5], PLAIN, None, read_at([2.0, 30.5]), |_| [0.0; 4]);
     assert!(near(c[0], (2.0 + inside(ETA)) / 100.0), "{c:?}");
     // and from the right edge to the left
-    let (c, _) = pixel(&n, &boxes, [98.0, 30.5], PLAIN, None, read_at([98.0, 30.5]));
+    let (c, _) = pixel(&n, &boxes, [98.0, 30.5], PLAIN, None, read_at([98.0, 30.5]), |_| [0.0; 4]);
     assert!(near(c[0], (98.0 - inside(ETA)) / 100.0), "{c:?}");
     // dispersion: blue from further inside than green, red from less far
     let split = Glass { dispersion: 0.5, ..plain.clone() };
@@ -360,18 +360,18 @@ fn a_pixel_of_glass() {
         let (_, s, path) = surface(&ns, 2.0);
         bent(s, eta) * path
     };
-    let (c, _) = pixel(&ns, &boxes, [2.0, 30.5], PLAIN, None, read_at([2.0, 30.5]));
+    let (c, _) = pixel(&ns, &boxes, [2.0, 30.5], PLAIN, None, read_at([2.0, 30.5]), |_| [0.0; 4]);
     let red = split_inside(ETA * (1.0 - SPREAD * 0.5));
     let blue = split_inside(ETA * (1.0 + SPREAD * 0.5));
     assert!(near(c[0], (2.0 + red) / 100.0) && near(c[1], (2.0 + split_inside(ETA)) / 100.0) && near(c[2], (2.0 + blue) / 100.0), "{c:?}");
     assert!(c[2] > c[1] && c[1] > c[0]);
     // the colour matrix of the filter
-    let (c, _) = pixel(&n, &boxes, [50.5, 30.5], PLAIN, Some(&ColorMatrix::invert(1.0)), read_at([50.5, 30.5]));
+    let (c, _) = pixel(&n, &boxes, [50.5, 30.5], PLAIN, Some(&ColorMatrix::invert(1.0)), read_at([50.5, 30.5]), |_| [0.0; 4]);
     assert!(near(c[0], 0.495), "{c:?}");
     // a shape twice as large on screen (the inverse halves): the same
     // place of the shape reads twice as far in device pixels
     let half = [0.5, 0.0, 0.0, 0.5];
-    let (c, cover) = pixel(&n, &boxes, [2.0, 30.5], half, None, |shift| [shift[0] / 100.0, shift[1], 0.0, 1.0]);
+    let (c, cover) = pixel(&n, &boxes, [2.0, 30.5], half, None, |shift| [shift[0] / 100.0, shift[1], 0.0, 1.0], |_| [0.0; 4]);
     assert!(cover == 1.0 && near(c[0], 2.0 * inside(ETA) / 100.0) && c[1] == 0.0, "{c:?}");
 }
 
@@ -379,7 +379,7 @@ fn a_pixel_of_glass() {
 fn the_tint_keeps_text_readable() {
     let boxes = one_box().boxes((0.0, 0.0), 1.0);
     let at = [50.5, 30.5];
-    let over = |glass: &Glass, backdrop: f32| pixel(&numbers(glass), &boxes, at, PLAIN, None, |_| [backdrop, backdrop, backdrop, 1.0]).0[0];
+    let over = |glass: &Glass, backdrop: f32| pixel(&numbers(glass), &boxes, at, PLAIN, None, |_| [backdrop, backdrop, backdrop, 1.0], |_| [0.0; 4]).0[0];
     let base = Glass { highlight: 0.0, shade: 0.0, ..one_box() };
     // no tint: the backdrop
     assert!(near(over(&base, 0.2), 0.2));
@@ -403,7 +403,7 @@ fn the_tint_keeps_text_readable() {
 #[test]
 fn the_light_shines_where_the_surface_faces_it() {
     let boxes = one_box().boxes((0.0, 0.0), 1.0);
-    let gray = |glass: &Glass, q: [f32; 2]| pixel(&numbers(glass), &boxes, q, PLAIN, None, |_| [0.5, 0.5, 0.5, 1.0]).0[0];
+    let gray = |glass: &Glass, q: [f32; 2]| pixel(&numbers(glass), &boxes, q, PLAIN, None, |_| [0.5, 0.5, 0.5, 1.0], |_| [0.0; 4]).0[0];
     // light from the top
     let lit = Glass { light: 0.0, highlight: 1.0, shade: 0.0, refraction: 0.0, ..one_box() };
     let (top, bottom, left, middle) = (gray(&lit, [50.0, 0.25]), gray(&lit, [50.0, 59.75]), gray(&lit, [0.25, 30.0]), gray(&lit, [50.0, 30.0]));
@@ -507,7 +507,17 @@ fn a_glass_is_a_record_that_reads_what_is_behind_it() {
     // it moves: its own change is not a change behind it (who keeps the
     // backdrop compares the box)
     assert_eq!(update(&scene(0xFF00_FF00, 30.0, 60.0)), (true, Some(false)));
-    // a glow grows in it: new pixels, the same backdrop
+    // it comes and goes (its presence), and a glow grows in it: new
+    // pixels, the same backdrop
+    for presence in [0.2, 0.7, 1.0] {
+        let mut dl = scene(0xFF00_FF00, 30.0, 60.0);
+        for c in dl.cmds.iter_mut() {
+            if let crate::Cmd::Glass(g) = c {
+                g.presence = presence;
+            }
+        }
+        assert_eq!(update(&dl), (true, Some(false)), "{presence}");
+    }
     for strength in [0.3, 0.9, 0.0] {
         let mut dl = scene(0xFF00_FF00, 30.0, 60.0);
         for c in dl.cmds.iter_mut() {
@@ -536,7 +546,7 @@ fn a_glow_is_strongest_under_the_finger_and_ends_at_its_radius() {
     let base = Glass { highlight: 0.0, shade: 0.0, dispersion: 0.0, ..one_box() };
     let touched = Glass { glow: Some(GlassGlow { at: [30.0, 30.0], radius: 60.0, strength: 1.0 }), ..base.clone() };
     let (plain, lit) = (numbers(&base), numbers(&touched));
-    let more = |x: f32| pixel(&lit, &boxes, [x, 30.0], PLAIN, None, gray).0[0] - pixel(&plain, &boxes, [x, 30.0], PLAIN, None, gray).0[0];
+    let more = |x: f32| pixel(&lit, &boxes, [x, 30.0], PLAIN, None, gray, |_| [0.0; 4]).0[0] - pixel(&plain, &boxes, [x, 30.0], PLAIN, None, gray, |_| [0.0; 4]).0[0];
     assert!(near(more(30.0), GLOW_LIGHT), "{}", more(30.0));
     assert!(more(30.0) > more(50.0) && more(50.0) > more(70.0) && more(70.0) > 0.0);
     assert_eq!(more(95.0), 0.0, "past the radius");
@@ -545,6 +555,46 @@ fn a_glow_is_strongest_under_the_finger_and_ends_at_its_radius() {
     moved.move_by(5.0, -2.0);
     assert_eq!(moved.numbers((1.0, 1.0), 2.0, true).glow, [72.0, 58.0, 120.0, 1.0]);
     assert_eq!(numbers(&base).glow, [0.0; 4]);
+}
+
+#[test]
+fn a_glass_that_is_not_there_is_the_backdrop_and_grows_with_its_presence() {
+    let boxes = one_box().boxes((0.0, 0.0), 1.0);
+    let touch = GlassGlow { at: [10.0, 30.0], radius: 80.0, strength: 1.0 };
+    let full = Glass { tint: 0x80FF_FFFF, adapt: 0.5, highlight: 1.0, shade: 0.5, dispersion: 0.3, glow: Some(touch), ..one_box() };
+    // the numbers that bend and light are scaled by the presence
+    let (one, half) = (numbers(&full), numbers(&Glass { presence: 0.5, ..full.clone() }));
+    assert!(near(half.refraction, one.refraction * 0.5) && near(half.highlight, one.highlight * 0.5) && near(half.shade, one.shade * 0.5) && near(half.glow[3], 0.5));
+    assert_eq!((one.presence, half.presence), (1.0, 0.5));
+    // the plain backdrop is a ramp; the filtered one (the blur) is dark
+    let plain = |q: [f32; 2]| {
+        move |shift: [f32; 2]| {
+            let v = ((q[0] + shift[0]) / 100.0).clamp(0.0, 1.0);
+            [v, 0.5, 1.0 - v, 1.0]
+        }
+    };
+    let blurred = |_: [f32; 2]| [0.1, 0.1, 0.1, 1.0];
+    let none = numbers(&Glass { presence: 0.0, ..full.clone() });
+    for q in [[1.0, 30.0], [3.5, 30.0], [8.0, 12.0], [50.0, 30.0], [90.0, 50.0]] {
+        let (c, cover) = pixel(&none, &boxes, q, PLAIN, None, blurred, plain(q));
+        assert_eq!((c, cover), (plain(q)([0.0, 0.0]), 1.0), "{q:?}: the backdrop as it is");
+    }
+    // more presence, further from the backdrop: in the middle the blur
+    // and a dark tint, on the rim the light
+    let gray = |v: f32| move |_: [f32; 2]| [v, v, v, 1.0];
+    let middle = Glass { tint: 0x8000_0000, glow: None, ..full.clone() };
+    let rim = Glass { tint: 0, adapt: 0.0, shade: 0.0, highlight: 0.3, glow: None, ..full.clone() };
+    for (glass, q, blur) in [(middle, [50.0, 30.0], 0.1), (rim, [3.5, 30.0], 0.4)] {
+        let mut last = -1.0;
+        for i in 0..=8 {
+            let n = numbers(&Glass { presence: i as f32 / 8.0, ..glass.clone() });
+            let (c, _) = pixel(&n, &boxes, q, PLAIN, None, gray(blur), gray(0.4));
+            let away = (0..3).map(|k| (c[k] - 0.4).abs()).sum::<f32>();
+            assert!(away > last, "{q:?} at {}: {away} after {last}", i as f32 / 8.0);
+            last = away;
+        }
+        assert!(last > 0.003, "{q:?}: {last}");
+    }
 }
 
 /// The smallest step of the read across the rim of `n`, for the index

@@ -1589,7 +1589,8 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
         s = hs.y * thickness / edge;
     }
     let path: f32 = hs.x * thickness * numbers.bounds.x;
-    var color: vec4f = glass_read(p + glass_shift(n, glass_bent(s, 1.5) * path, inv), e);
+    let at: vec2f = p + glass_shift(n, glass_bent(s, 1.5) * path, inv);
+    var color: vec4f = glass_read(at, e);
     let spread: f32 = numbers.bounds.z;
     if (spread > 0.0 && x < 1.0) {
         let red: vec4f = glass_read(p + glass_shift(n, glass_bent(s, 1.5 * (1.0 - 0.3 * spread)) * path, inv), e);
@@ -1599,9 +1600,15 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
     if ((flags & FLAG_MATRIX) != 0u) {
         color = color_matrix(color, clips[index + 1u]);
     }
+    // a glass that is partly there: toward the plain backdrop (no blur again)
+    let presence: f32 = numbers.rest.y;
+    if (presence < 1.0) {
+        let raw: vec4f = pool_color(u_mask, at * e.local.xy + e.local.zw, e.transform, true, vec2i(e.cut.zw));
+        color = mix(raw, color, presence);
+    }
     let weights: vec3f = vec3f(0.2126, 0.7152, 0.0722);
     let tint: vec4f = numbers.round_rect;
-    let amount: f32 = clamp(tint.a + numbers.local.x * abs(dot(color.rgb, weights) - dot(tint.rgb, weights) * color.a), 0.0, 1.0);
+    let amount: f32 = clamp(tint.a + numbers.local.x * abs(dot(color.rgb, weights) - dot(tint.rgb, weights) * color.a), 0.0, 1.0) * presence;
     // the normal of the surface on screen, and the lights on it
     let nz: f32 = 1.0 / sqrt(1.0 + s * s);
     let normal: vec3f = vec3f(s * seen * nz, nz);

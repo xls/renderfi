@@ -24,7 +24,9 @@
    --rf-glass-clarity (0 to 1) is how clear all the glass is: see "how
    clear the glass is" below.
    A pressed part of glass glows from inside, from under the finger (see
-   "the glow of a touch" below).
+   "the glow of a touch" below). Menus, popovers, dialogs and toasts come
+   and go by bending the light, not by a fade (see "glass that comes and
+   goes" below).
    With `prefers-reduced-transparency` there is no glass: the parts are
    opaque, as in Harbor. With `prefers-contrast: more` the glass stays,
    but less clear. */
@@ -103,6 +105,23 @@
 :root { --rf-glass-glow-time: 300ms }
 @media (prefers-reduced-motion: reduce) {
   :root { --rf-glass-glow-time: 100ms }
+}
+
+/* ---- glass that comes and goes ----------------------------------------------------
+
+   As in iOS 26, glass does not fade in and out: it materializes. Menus,
+   popovers, dialogs and toasts start with no glass (`glass-presence: 0`,
+   the page shows as it is) and the bend, the blur, the tint, the light
+   and the shadow grow together; their fill grows from transparent. The
+   content on the glass fades in. A dialog or a toast that closes goes
+   the same way back. Dialogs still grow a little and toasts still slide:
+   only the fade of the glass is gone. With reduced motion it is shorter.
+   --rf-glass-in and --rf-glass-out are the times (the time out fits in
+   the time the widget keeps a closing dialog or toast). */
+
+:root { --rf-glass-in: 240ms; --rf-glass-out: 120ms }
+@media (prefers-reduced-motion: reduce) {
+  :root { --rf-glass-in: 80ms; --rf-glass-out: 60ms }
 }
 
 /* ---- variables: dark, then light ------------------------------------------- */
@@ -311,12 +330,66 @@ toast-close:active, toast-less:active, toast-clear:active { glass-glow: 1 }
 toolbar { background-color: var(--rf-bar-liquid); backdrop-filter: var(--rf-menu-filter) }
 tab-strip, segmented { backdrop-filter: var(--rf-menu-filter) }
 /* a pressed glass lights up, and glows from under the finger */
-toast, segmented, tab-strip { transition: glass-highlight 150ms ease-out, glass-glow var(--rf-glass-glow-time) ease-out }
+segmented, tab-strip { transition: glass-highlight 150ms ease-out, glass-glow var(--rf-glass-glow-time) ease-out }
+toast { transition: glass-highlight 150ms ease-out, glass-glow var(--rf-glass-glow-time) ease-out,
+  glass-presence var(--rf-glass-in) ease-out, background-color var(--rf-glass-in) ease-out }
 toolbar { transition: glass-glow var(--rf-glass-glow-time) ease-out }
 /* (the toasts keep their glides: one transition list) */
-toast-group > toast { transition: transform var(--rf-toast-move-time) var(--rf-toast-move-easing), glass-highlight 150ms ease-out, glass-glow var(--rf-glass-glow-time) ease-out }
+toast-group > toast { transition: transform var(--rf-toast-move-time) var(--rf-toast-move-easing), glass-highlight 150ms ease-out, glass-glow var(--rf-glass-glow-time) ease-out,
+  glass-presence var(--rf-glass-in) ease-out, background-color var(--rf-glass-in) ease-out }
 toast:active, segmented:active, tab-strip:active { glass-highlight: calc(var(--rf-glass-highlight) + 0.35); glass-glow: 1 }
 toolbar:active { glass-glow: 1 }
+
+/* ---- glass that comes and goes (see the top of the file) ----------------------- */
+
+/* menus, lists and popovers: no fade of the whole popup (Harbor's
+   rf-popup-in), the glass grows and the items fade in */
+popup, native-popup, native-popup-details, .popover, .command-palette { animation: none;
+  transition: glass-presence var(--rf-glass-in) ease-out, background-color var(--rf-glass-in) ease-out }
+/* (:where: a child's own transitions win) */
+:where(popup, native-popup, native-popup-details, .popover, .command-palette) > * { transition: opacity var(--rf-glass-in) ease-out }
+@starting-style {
+  popup, native-popup, native-popup-details, .popover, .command-palette { glass-presence: 0; background-color: transparent }
+  popup > *, native-popup > *, native-popup-details > *, .popover > *, .command-palette > * { opacity: 0 }
+}
+/* dialogs: they still grow in and shrink out a little */
+@keyframes rf-glass-dialog-in { from { transform: scale(0.94) } to { transform: scale(1) } }
+@keyframes rf-glass-dialog-out { from { transform: scale(1) } to { transform: scale(0.96) } }
+dialog { transition: glass-presence var(--rf-glass-in) ease-out, background-color var(--rf-glass-in) ease-out }
+:where(dialog) > * { transition: opacity var(--rf-glass-in) ease-out }
+dialog.open { animation: rf-glass-dialog-in 160ms ease-out }
+dialog.closing { animation: rf-glass-dialog-out var(--rf-glass-out) ease-in forwards; glass-presence: 0; background-color: transparent;
+  transition: glass-presence var(--rf-glass-out) ease-in, background-color var(--rf-glass-out) ease-in }
+dialog.closing > * { opacity: 0; transition: opacity var(--rf-glass-out) ease-in }
+@starting-style {
+  dialog.open { glass-presence: 0; background-color: transparent }
+  dialog.open > * { opacity: 0 }
+}
+/* toasts: they still slide in and out */
+@keyframes rf-glass-toast-in { from { transform: translateX(48px) } to { transform: translateX(0) } }
+@keyframes rf-glass-toast-out { from { transform: translateX(0) } to { transform: translateX(48px) } }
+@keyframes rf-glass-toast-in-left { from { transform: translateX(-48px) } }
+@keyframes rf-glass-toast-out-left { to { transform: translateX(-48px) } }
+@keyframes rf-glass-toast-down { from { transform: translateY(-48px) } }
+@keyframes rf-glass-toast-up-out { to { transform: translateY(-48px) } }
+@keyframes rf-glass-toast-up { from { transform: translateY(48px) } }
+@keyframes rf-glass-toast-down-out { to { transform: translateY(48px) } }
+toast { animation: rf-glass-toast-in 220ms ease-out }
+toast.closing { animation: rf-glass-toast-out 160ms ease-in forwards }
+toast-stack.top-left toast, toast-stack.bottom-left toast { animation: rf-glass-toast-in-left 220ms ease-out }
+toast-stack.top-left toast.closing, toast-stack.bottom-left toast.closing { animation: rf-glass-toast-out-left 160ms ease-in forwards }
+toast-stack.top-center toast { animation: rf-glass-toast-down 220ms ease-out }
+toast-stack.top-center toast.closing { animation: rf-glass-toast-up-out 160ms ease-in forwards }
+toast-stack.bottom-center toast { animation: rf-glass-toast-up 220ms ease-out }
+toast-stack.bottom-center toast.closing { animation: rf-glass-toast-down-out 160ms ease-in forwards }
+toast.closing { glass-presence: 0; background-color: transparent;
+  transition: glass-presence var(--rf-glass-out) ease-in, background-color var(--rf-glass-out) ease-in }
+:where(toast) > * { transition: opacity var(--rf-glass-in) ease-out }
+toast.closing > * { opacity: 0; transition: opacity var(--rf-glass-out) ease-in }
+@starting-style {
+  toast { glass-presence: 0; background-color: transparent }
+  toast > * { opacity: 0 }
+}
 
 /* ---- less glass ------------------------------------------------------------- */
 

@@ -99,7 +99,20 @@
 //!    ([`glow`]). It is strongest under the finger and ends at the
 //!    radius. The style side makes the radius grow and the strength fade;
 //!    the blurred backdrop stays as it is, so a glow blurs nothing again.
-//! 8. The pixel is the result where the shape covers it, what was there
+//! 8. **Presence**: `presence` (0 to 1) is how much of the glass there
+//!    is, for a glass that comes and goes by bending the light instead of
+//!    a fade (Apple: it "materializes"). It scales the refraction (and
+//!    with it the dispersion), the tint, the shade, the lights and the
+//!    glow, and the blur: the colour read is the plain backdrop mixed
+//!    toward the filtered one by `presence`, at the same bent point. So at
+//!    0 the pixel is the backdrop as it is. The blur is mixed, not made
+//!    smaller: a blur radius that changes in every frame would filter the
+//!    backdrop again in every frame, a mix reads the two copies the glass
+//!    has anyway (the filtered one and the plain one for its edge), and
+//!    the kept backdrop holds while the glass comes and goes. A blur
+//!    mixed by half is not the half blur, but in motion the two look
+//!    alike.
+//! 9. The pixel is the result where the shape covers it, what was there
 //!    elsewhere.
 
 use crate::Rect;
@@ -239,6 +252,9 @@ pub struct Glass {
     pub stats: bool,
     /// A glow inside the glass (a touch). `None`: none.
     pub glow: Option<GlassGlow>,
+    /// How much of the glass there is, 0 to 1 (see the module text, step
+    /// 8): 0 draws the backdrop as it is.
+    pub presence: f32,
 }
 
 impl Default for Glass {
@@ -261,6 +277,7 @@ impl Default for Glass {
             cache: None,
             stats: false,
             glow: None,
+            presence: 1.0,
         }
     }
 }
@@ -306,25 +323,27 @@ impl Glass {
         let (edge, thickness) = (edge * k, thickness * k);
         let (sin, cos) = self.light.to_radians().sin_cos();
         let (up, flat) = self.elevation.clamp(0.0, 90.0).to_radians().sin_cos();
+        let presence = self.presence.clamp(0.0, 1.0);
         let ch = |shift: u32| ((self.tint >> shift) & 0xFF) as f32 / 255.0;
         Numbers {
-            refraction: self.refraction.clamp(0.0, 1.0).min(most),
+            refraction: self.refraction.clamp(0.0, 1.0).min(most) * presence,
             edge,
             thickness,
             profile: self.profile,
             dispersion,
             tint: [ch(16), ch(8), ch(0), ch(24)],
             adapt: self.adapt.max(0.0),
-            highlight: self.highlight.max(0.0),
-            shade: self.shade.clamp(0.0, 1.0),
+            highlight: self.highlight.max(0.0) * presence,
+            shade: self.shade.clamp(0.0, 1.0) * presence,
             merge: if self.shapes.len() > 1 { self.merge.max(0.0) * 2.0 * k } else { 0.0 },
             light: [sin, -cos],
             light3: [sin * flat, -cos * flat, up],
             flat: shine(up),
             glow: match self.glow {
-                Some(g) if g.strength > 0.0 && g.radius > 0.0 => [(g.at[0] + off.0) * k, (g.at[1] + off.1) * k, g.radius * k, g.strength],
+                Some(g) if g.strength > 0.0 && g.radius > 0.0 && presence > 0.0 => [(g.at[0] + off.0) * k, (g.at[1] + off.1) * k, g.radius * k, g.strength * presence],
                 _ => [0.0; 4],
             },
+            presence,
         }
     }
 
@@ -484,6 +503,10 @@ pub struct Numbers {
     pub flat: f32,
     /// The glow: its center x y, its radius, its strength (all 0: none).
     pub glow: [f32; 4],
+    /// How much of the glass there is (0 to 1). The refraction, the
+    /// lights, the shade and the glow above are already scaled by it; the
+    /// tint and the blur are scaled in [`pixel`].
+    pub presence: f32,
 }
 
 /// The light of the glow `glow` (center x y, radius, strength: see
@@ -655,9 +678,12 @@ pub fn lights(n: &Numbers, normal: [f32; 3], seen: [f32; 2]) -> f32 {
 /// shapes. `inverse`: device pixels to those pixels (a b c d: the columns
 /// of the 2 x 2 matrix; `[1, 0, 0, 1]` without a transform). `read`: the
 /// filtered backdrop (r g b a, premultiplied, 0 to 1) at the pixel moved
-/// by a device offset. Returns the premultiplied colour of the glass and
-/// how much of the pixel the shape covers.
-pub fn pixel(n: &Numbers, shapes: &[[f32; 8]], q: [f32; 2], inverse: [f32; 4], matrix: Option<&ColorMatrix>, read: impl Fn([f32; 2]) -> [f32; 4]) -> ([f32; 4], f32) {
+/// by a device offset; `plain`: the same of the backdrop before the
+/// filter (read only while `presence` is under 1). Returns the
+/// premultiplied colour of the glass and how much of the pixel the shape
+/// covers.
+#[allow(clippy::too_many_arguments)]
+pub fn pixel(n: &Numbers, shapes: &[[f32; 8]], q: [f32; 2], inverse: [f32; 4], matrix: Option<&ColorMatrix>, read: impl Fn([f32; 2]) -> [f32; 4], plain: impl Fn([f32; 2]) -> [f32; 4]) -> ([f32; 4], f32) {
     let f = field(shapes, n.merge, q);
     let normal = [f[1], f[2]];
     // the direction in device pixels
@@ -676,16 +702,22 @@ pub fn pixel(n: &Numbers, shapes: &[[f32; 8]], q: [f32; 2], inverse: [f32; 4], m
         [(inverse[3] * local[0] - inverse[2] * local[1]) / det, (-inverse[1] * local[0] + inverse[0] * local[1]) / det]
     };
     let straight = |c: [f32; 4]| through(c, matrix);
-    let mut color = read(shift(bent(s, ETA) * path));
+    let at = shift(bent(s, ETA) * path);
+    let mut color = read(at);
     if n.dispersion > 0.0 && x < 1.0 {
         let red = read(shift(bent(s, ETA * (1.0 - SPREAD * n.dispersion)) * path));
         let blue = read(shift(bent(s, ETA * (1.0 + SPREAD * n.dispersion)) * path));
         color = [red[0], color[1], blue[2], color[3]];
     }
     color = straight(color);
+    // a glass that is partly there: toward the plain backdrop
+    if n.presence < 1.0 {
+        let raw = plain(at);
+        color = std::array::from_fn(|i| raw[i] + (color[i] - raw[i]) * n.presence);
+    }
     let alpha = color[3];
     let lum = |c: &[f32]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-    let amount = (n.tint[3] + n.adapt * (lum(&color) - lum(&n.tint) * alpha).abs()).clamp(0.0, 1.0);
+    let amount = (n.tint[3] + n.adapt * (lum(&color) - lum(&n.tint) * alpha).abs()).clamp(0.0, 1.0) * n.presence;
     // the normal of the surface, on screen
     let nz = 1.0 / (1.0 + s * s).sqrt();
     let normal3 = [s * seen[0] * nz, s * seen[1] * nz, nz];
@@ -723,11 +755,11 @@ pub fn render(behind: &Pixels, filtered: &Pixels, matrix: Option<&ColorMatrix>, 
         for x in 0..behind.width {
             let p = [(corner[0] + x as i32) as f32 + 0.5, (corner[1] + y as i32) as f32 + 0.5];
             let q = [inverse[0] * p[0] + inverse[2] * p[1] + inverse[4], inverse[1] * p[0] + inverse[3] * p[1] + inverse[5]];
-            let read = |shift: [f32; 2]| {
-                let [b, g, r, a] = bilinear(filtered, x as f32 + shift[0], y as f32 + shift[1], Edge::Clamp);
+            let from = |pixels: &Pixels, shift: [f32; 2]| {
+                let [b, g, r, a] = bilinear(pixels, x as f32 + shift[0], y as f32 + shift[1], Edge::Clamp);
                 [r / 255.0, g / 255.0, b / 255.0, a / 255.0]
             };
-            let (c, cover) = pixel(n, shapes, q, inv, matrix, read);
+            let (c, cover) = pixel(n, shapes, q, inv, matrix, |s| from(filtered, s), |s| from(behind, s));
             if cover <= 0.0 {
                 continue;
             }

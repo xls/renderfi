@@ -490,3 +490,60 @@ fn with_reduced_motion_the_glow_does_not_grow_nor_spread() {
     ui.set_time(0.3);
     assert!(!ui.is_animating() && !ui.needs_render(400.0, 300.0));
 }
+
+// ---- glass that comes and goes ----------------------------------------------------
+
+/// The presence of each glass of the next frame, and the alpha of each
+/// box-shadow.
+fn presences(ui: &mut Ui) -> (Vec<f32>, Vec<u32>) {
+    ui.update(400.0, 300.0);
+    let flat = ui.display_list().flatten();
+    let glass = flat.cmds.iter().filter_map(|c| if let Cmd::Glass(g) = c { Some(g.presence) } else { None }).collect();
+    let shadows = flat.cmds.iter().filter_map(|c| if let Cmd::BoxShadow(s) = c { Some(s.color >> 24) } else { None }).collect();
+    (glass, shadows)
+}
+
+#[test]
+fn glass_presence_scales_the_glass_and_its_shadow_and_0_draws_none() {
+    let css = |p: &str| format!(".panel {{ material: liquid-glass; glass-shadow: none; box-shadow: 0 4px 12px #00000080; glass-presence: {p} }}");
+    let mut ui = ui_with(&css("1"), PANEL);
+    assert_eq!(presences(&mut ui), (vec![1.0], vec![0x80]));
+    let mut ui = ui_with(&css("0.5"), PANEL);
+    assert_eq!(presences(&mut ui), (vec![0.5], vec![0x40]));
+    let mut ui = ui_with(&css("0"), PANEL);
+    let (glass, shadows) = presences(&mut ui);
+    assert!(glass.is_empty() && shadows.iter().all(|&a| a == 0), "{glass:?} {shadows:?}");
+    // a group that is not there draws nothing either
+    let group = ".row { glass-merge: 8px } .g { material: liquid-glass; width: 40; height: 40; glass-presence: 0 }";
+    let mut ui = ui_with(group, r#"<box class="row"><box class="g"/><box class="g"/></box>"#);
+    assert!(presences(&mut ui).0.is_empty());
+}
+
+#[test]
+fn a_glass_materializes_with_starting_style_and_goes_with_a_class() {
+    let css = ".panel { material: liquid-glass; backdrop-filter: blur(8px); glass-shadow: none; transition: glass-presence 200ms linear }
+               @starting-style { .panel { glass-presence: 0 } }
+               .panel.closing { glass-presence: 0 }";
+    let mut ui = ui_with(css, r#"<box id="page" style="width: 400; height: 300; background-color: #204060"/>"#);
+    let page = ui.find("page").unwrap();
+    let panel = ui.load_markup(r#"<box id="panel" class="panel" style="width: 200; height: 100"/>"#).unwrap();
+    ui.append_child(page, panel).unwrap();
+    // it comes: from nothing, in steps that only grow
+    let mut seen = Vec::new();
+    for i in 0..=12 {
+        ui.set_time(i as f64 * 0.02);
+        seen.push(presences(&mut ui).0.first().copied().unwrap_or(0.0));
+    }
+    assert!(seen[0] == 0.0 && seen.windows(2).all(|w| w[1] >= w[0]) && seen[5] > 0.3 && seen[5] < 0.7 && seen[12] == 1.0, "{seen:?}");
+    // the filter of the glass is the same in every frame: its backdrop is not filtered again
+    // (the presence mixes the plain and the filtered backdrop: rf-render)
+    // it goes: back to nothing, and no glass is drawn
+    ui.add_class(panel, "closing").unwrap();
+    let mut gone = Vec::new();
+    for i in 0..=12 {
+        ui.set_time(1.0 + i as f64 * 0.02);
+        gone.push(presences(&mut ui).0.first().copied().unwrap_or(0.0));
+    }
+    assert!(gone.windows(2).all(|w| w[1] <= w[0]) && gone[12] == 0.0, "{gone:?}");
+    assert!(presences(&mut ui).0.is_empty());
+}

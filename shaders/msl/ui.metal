@@ -1796,7 +1796,8 @@ static float4 glass(Varyings in, texture2d<float> u_mask, texture2d<float> u_col
         s = hs.y * thickness / edge;
     }
     float path = hs.x * thickness * numbers.bounds.x;
-    float4 color = glass_read(u_color, p + glass_shift(n, glass_bent(s, 1.5) * path, inv), e);
+    float2 at = p + glass_shift(n, glass_bent(s, 1.5) * path, inv);
+    float4 color = glass_read(u_color, at, e);
     float spread = numbers.bounds.z;
     if (spread > 0.0 && x < 1.0) {
         float4 red = glass_read(u_color, p + glass_shift(n, glass_bent(s, 1.5 * (1.0 - 0.3 * spread)) * path, inv), e);
@@ -1806,9 +1807,15 @@ static float4 glass(Varyings in, texture2d<float> u_mask, texture2d<float> u_col
     if ((flags & FLAG_MATRIX) != 0u) {
         color = color_matrix(color, clips[index + 1u]);
     }
+    // a glass that is partly there: toward the plain backdrop (no blur again)
+    float presence = numbers.rest.y;
+    if (presence < 1.0) {
+        float4 raw = pool_color(u_mask, at * e.local.xy + e.local.zw, e.transform, true, int2(e.cut.zw));
+        color = mix(raw, color, presence);
+    }
     float3 weights = float3(0.2126, 0.7152, 0.0722);
     float4 tint = numbers.round_rect;
-    float amount = clamp(tint.a + numbers.local.x * abs(dot(color.rgb, weights) - dot(tint.rgb, weights) * color.a), 0.0, 1.0);
+    float amount = clamp(tint.a + numbers.local.x * abs(dot(color.rgb, weights) - dot(tint.rgb, weights) * color.a), 0.0, 1.0) * presence;
     // the normal of the surface on screen, and the lights on it
     float nz = 1.0 / sqrt(1.0 + s * s);
     float3 normal = float3(s * seen * nz, nz);

@@ -1296,7 +1296,8 @@ fn glass_scene(fonts: &FontCollection, font: FontId, gap: f32, light: f32, key: 
     dl.glass(Glass { shapes: group, merge: 28.0, refraction: 0.8, edge: Some(16.0), profile: GlassProfile::Circle, dispersion: 0.3, light, elevation: 30.0, cache: key.map(|k| k + 1), ..Glass::default() });
     // corners that differ, edges inside pixels, a dark tint, a lip
     let odd = rf_render::GlassShape { rect: Rect::new(240.4, 30.7, 110.2, 80.5), radii: [0.0, 12.0, 40.0, 6.0] };
-    dl.glass(Glass { shapes: vec![odd], filter: filter([FilterOp::Blur(3.0)]), tint: 0x5010_1418, adapt: 0.4, highlight: 1.0, shade: 0.5, light, profile: GlassProfile::Lip, thickness: Some(10.0), ..Glass::default() });
+    // (and only partly there)
+    dl.glass(Glass { shapes: vec![odd], filter: filter([FilterOp::Blur(3.0)]), tint: 0x5010_1418, adapt: 0.4, highlight: 1.0, shade: 0.5, light, profile: GlassProfile::Lip, thickness: Some(10.0), presence: 0.6, ..Glass::default() });
     // turned and larger, with a filter that is only a colour matrix
     dl.push_transform(around(300.0, 170.0, 20.0, 1.2), false);
     // (a glow that reaches from one shape into the other)
@@ -1306,7 +1307,7 @@ fn glass_scene(fonts: &FontCollection, font: FontId, gap: f32, light: f32, key: 
     // partly outside the target, and cut by a round clip
     dl.glass(Glass { shapes: vec![shape(-30.0, 210.0, 120.0, 80.0, 20.0)], filter: frost.clone(), light, profile: GlassProfile::Concave, elevation: 70.0, ..Glass::default() });
     dl.push_clip(Rect::new(200.0, 215.0, 70.0, 40.0), 12.0);
-    dl.glass(Glass { shapes: vec![shape(180.0, 205.0, 160.0, 70.0, 30.0)], filter: frost, refraction: 1.0, light, ..Glass::default() });
+    dl.glass(Glass { shapes: vec![shape(180.0, 205.0, 160.0, 70.0, 30.0)], filter: frost, refraction: 1.0, light, presence: 0.3, ..Glass::default() });
     dl.pop_clip();
     dl
 }
@@ -1340,19 +1341,19 @@ fn glass_matches() {
 fn a_frame_of_kept_glass_is_one_step() {
     let Some(mut gpu) = renderer() else { return };
     let none = FontCollection::new();
-    let scene = |light: f32, elevation: f32, under: u32, glow: f32| {
+    let scene = |light: f32, elevation: f32, under: u32, glow: f32, presence: f32| {
         let mut dl = DisplayList::new();
         stripes(&mut dl, Rect::new(0.0, 0.0, 380.0, 240.0));
         dl.rect(Rect::new(60.0, 60.0, 40.0, 40.0), 0.0, Fill::Solid(under));
         let glow = (glow > 0.0).then_some(rf_render::GlassGlow { at: [200.0, 80.0], radius: 40.0 + glow * 100.0, strength: glow });
-        dl.glass(rf_render::Glass { shapes: vec![shape(30.0, 30.0, 200.0, 100.0, 30.0), shape(240.0, 40.0, 80.0, 80.0, 40.0)], merge: 30.0, filter: filter([FilterOp::Blur(8.0)]), light, elevation, cache: Some(9), glow, ..Default::default() });
+        dl.glass(rf_render::Glass { shapes: vec![shape(30.0, 30.0, 200.0, 100.0, 30.0), shape(240.0, 40.0, 80.0, 80.0, 40.0)], merge: 30.0, filter: filter([FilterOp::Blur(8.0)]), light, elevation, cache: Some(9), glow, presence, ..Default::default() });
         dl
     };
-    let mut glowing = |light: f32, elevation: f32, under: u32, glow: f32| {
-        compare(&mut gpu, "fx-glass-step", &scene(light, elevation, under, glow), &none, 400, 260, 1.0, GLASS);
+    let mut glowing = |light: f32, elevation: f32, under: u32, glow: f32, presence: f32| {
+        compare(&mut gpu, "fx-glass-step", &scene(light, elevation, under, glow, presence), &none, 400, 260, 1.0, GLASS);
         (gpu.stats().build.steps, gpu.stats().build.effect_passes)
     };
-    let mut steps = |light: f32, elevation: f32, under: u32| glowing(light, elevation, under, 0.0);
+    let mut steps = |light: f32, elevation: f32, under: u32| glowing(light, elevation, under, 0.0, 1.0);
     let first = steps(-45.0, 45.0, 0xFFFF_FFFF);
     assert!(first.0 > 1 && first.1 >= 2, "{first:?}");
     // nothing changed, and only the light changed (around, and up): the
@@ -1365,7 +1366,12 @@ fn a_frame_of_kept_glass_is_one_step() {
     assert_eq!(steps(200.0, 45.0, 0xFF00_0000), (1, 0));
     // a glow that grows and fades: the kept backdrop in every frame
     for glow in [0.2, 0.6, 1.0, 0.5, 0.0] {
-        assert_eq!(glowing(200.0, 45.0, 0xFF00_0000, glow), (1, 0), "glow {glow}");
+        assert_eq!(glowing(200.0, 45.0, 0xFF00_0000, glow, 1.0), (1, 0), "glow {glow}");
+    }
+    // a glass that comes and goes: the plain and the kept filtered copy
+    // mixed, never filtered again
+    for presence in [0.1, 0.4, 0.8, 1.0, 0.5, 0.05] {
+        assert_eq!(glowing(200.0, 45.0, 0xFF00_0000, 0.0, presence), (1, 0), "presence {presence}");
     }
 }
 

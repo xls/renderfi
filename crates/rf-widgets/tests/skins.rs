@@ -1097,3 +1097,77 @@ fn a_pressed_glass_glows_in_the_liquid_glass_skin() {
         assert!(glass_glows(&mut ui).is_empty(), "reduced {reduced}: gone after {fade}s");
     }
 }
+
+/// The presence of the glass of `node` in the next frame (None: no glass
+/// drawn for it).
+fn presence_of(ui: &mut Ui, node: renderfi::NodeId) -> Option<f32> {
+    let (w, h) = SIZE;
+    ui.update(w, h);
+    let flat = ui.display_list().flatten();
+    flat.cmds.iter().find_map(|c| match c {
+        renderfi::Cmd::Glass(g) if g.cache == Some(node.0) => Some(g.presence),
+        _ => None,
+    })
+}
+
+/// Frames of 1/60 s from now, `n` of them: the presence of the glass of
+/// `node` in each.
+fn presence_frames(ui: &mut Ui, g: &mut Gallery, node: renderfi::NodeId, n: usize) -> Vec<f32> {
+    let t0 = ui.now();
+    (1..=n)
+        .map(|i| {
+            ui.set_time(t0 + i as f64 / 60.0);
+            ui.update(SIZE.0, SIZE.1);
+            g.frame(ui);
+            presence_of(ui, node).unwrap_or(0.0)
+        })
+        .collect()
+}
+
+/// In the Liquid Glass skin a dialog and a menu come by bending the light
+/// (glass-presence grows from 0), not by a fade: the dialog's opacity
+/// stays 1. The dialog goes the same way back.
+#[test]
+fn the_liquid_glass_skin_materializes_dialogs_and_menus() {
+    for reduced in [false, true] {
+        let (mut ui, mut g) = open(Skin::LiquidGlass, Scheme::Dark);
+        ui.set_reduced_motion(reduced);
+        let dialog = node(&ui, "dialog");
+        g.open_dialog(&mut ui);
+        let opacity = |ui: &Ui| ui.computed(dialog, "opacity");
+        let mut seen = vec![presence_of(&mut ui, dialog).unwrap_or(0.0)];
+        let t0 = ui.now();
+        let mut opaque = true;
+        for i in 1..=30 {
+            ui.set_time(t0 + i as f64 / 60.0);
+            ui.update(SIZE.0, SIZE.1);
+            g.frame(&mut ui);
+            seen.push(presence_of(&mut ui, dialog).unwrap_or(0.0));
+            opaque &= opacity(&ui) == Some(Value::Float(1.0));
+        }
+        assert!(opaque, "reduced {reduced}: the dialog does not fade");
+        assert!(seen[0] < 0.2 && seen.windows(2).all(|w| w[1] >= w[0] - 1e-6) && *seen.last().unwrap() == 1.0, "reduced {reduced}: {seen:?}");
+        let frames_in = seen.iter().position(|&p| p == 1.0).unwrap();
+        assert!(if reduced { frames_in <= 7 } else { frames_in >= 10 }, "reduced {reduced}: in {frames_in} frames: {seen:?}");
+        // Escape closes it: the glass goes back toward nothing
+        for pressed in [true, false] {
+            g.input(&mut ui, Input::Key { key: Key::Escape, pressed, mods: Modifiers::default() });
+        }
+        let out = presence_frames(&mut ui, &mut g, dialog, 8);
+        assert!(out.windows(2).all(|w| w[1] <= w[0] + 1e-6) && out[1] < 1.0 && *out.last().unwrap() < 0.3, "reduced {reduced}: {out:?}");
+        g.settle(&mut ui);
+        assert_eq!(presence_of(&mut ui, dialog), None, "reduced {reduced}: closed");
+        // the File menu: its popup grows from no glass
+        let menu = node(&ui, "menu-file");
+        let (x, y) = middle(&ui, menu);
+        g.input(&mut ui, Input::PointerMove { x, y });
+        g.input(&mut ui, Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
+        g.input(&mut ui, Input::PointerUp { x, y, button: PointerButton::Primary });
+        ui.update(SIZE.0, SIZE.1);
+        g.frame(&mut ui);
+        let root = ui.context().root().unwrap();
+        let popup = *all_of(&ui, root, "popup").last().expect("the menu is open");
+        let menu_in = presence_frames(&mut ui, &mut g, popup, 20);
+        assert!(menu_in[0] < 0.5 && menu_in.windows(2).all(|w| w[1] >= w[0] - 1e-6) && *menu_in.last().unwrap() == 1.0, "reduced {reduced}: {menu_in:?}");
+    }
+}

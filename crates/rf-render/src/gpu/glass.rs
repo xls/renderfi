@@ -18,7 +18,8 @@
 //!   (r g b, strength); `local` = adapt, highlight, shade, merge;
 //!   `transform` = the light in the plane (x, y), the number of shapes,
 //!   the profile (`Profile::code`); `offset` (the shader's `rest.x`) = the
-//!   specular of the flat top; `round_space` = the light in 3D (x y z);
+//!   specular of the flat top, `offset[1]` (`rest.y`) the presence;
+//!   `round_space` = the light in 3D (x y z);
 //!   `round_rest` = the glow (center x y, radius, strength; see
 //!   `Numbers::glow`);
 //! - one entry per shape: `bounds` = x0 y0 x1 y1, `round` = the radii
@@ -108,7 +109,7 @@ impl Builder {
             round: n.tint,
             local: [n.adapt, n.highlight, n.shade, n.merge],
             transform: [n.light[0], n.light[1], shapes.len() as f32, n.profile.code()],
-            offset: [n.flat, 0.0],
+            offset: [n.flat, n.presence],
             round_space: [n.light3[0], n.light3[1], n.light3[2], 0.0],
             round_offset: [n.glow[0], n.glow[1]],
             perspective: [n.glow[2], n.glow[3]],

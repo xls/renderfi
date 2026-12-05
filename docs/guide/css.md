@@ -427,7 +427,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `z-index` | a whole number, or `auto` (see [Position and stacking](#position-and-stacking)) | `auto` |
 | `filter` | functions such as `blur(4px)`, `saturate(1.8)`, `drop-shadow(...)`, or `none` (see [Effects](#effects)) | none |
 | `backdrop-filter` | the same functions, for what is behind the node | none |
-| `material`, `glass-refraction`, `glass-edge`, `glass-profile`, `glass-thickness`, `glass-depth`, `glass-shadow`, `glass-dispersion`, `glass-highlight`, `glass-light-angle`, `glass-light-elevation`, `glass-tint`, `glass-adapt`, `glass-shade`, `glass-glow`, `glass-merge` | the glass material. Only in renderfi (see [Liquid glass](#liquid-glass)) | `none` |
+| `material`, `glass-refraction`, `glass-edge`, `glass-profile`, `glass-thickness`, `glass-depth`, `glass-shadow`, `glass-dispersion`, `glass-highlight`, `glass-light-angle`, `glass-light-elevation`, `glass-tint`, `glass-adapt`, `glass-shade`, `glass-glow`, `glass-presence`, `glass-merge` | the glass material. Only in renderfi (see [Liquid glass](#liquid-glass)) | `none` |
 | `mix-blend-mode` | `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`, `plus-lighter` | `normal` |
 | `background-attachment` | `scroll`, `fixed`, `local`, one per layer (see [Backgrounds](#backgrounds)) | `scroll` |
 | `background-blend-mode` | a blend mode per layer | `normal` |
@@ -2440,6 +2440,7 @@ The glass is computed on the GPU from the shape itself, in the same draw as the 
 - **Light.** A light shines on the curved rim. `glass-light-angle` says where it comes from and `glass-light-elevation` how high it is. Where the rim reflects the light to the eye there is a soft highlight: a low light puts it near the edge, a high light further inside. The silhouette glows too (the Fresnel effect: glass reflects more at a flat angle), most where the edge faces the light and a little on the far side. The light takes some color from what is around the glass (the blurred backdrop, read along the surface). `glass-highlight` is the strength of all of it.
 - **A shade.** The rim is darker on the side away from the light, and darker where it is steep, which makes the glass look thick (`glass-shade`).
 - **A glow.** A touch lights the glass from inside, from under the finger (`glass-glow`, see "A touch glows" below).
+- **Presence.** How much of the glass there is (`glass-presence`, see "Glass that comes and goes" below).
 
 | property | value | default |
 |---|---|---|
@@ -2458,6 +2459,7 @@ The glass is computed on the GPU from the shape itself, in the same draw as the 
 | `glass-adapt` | number, 0 or more: how much stronger the tint is over a backdrop far from it | `0.5` |
 | `glass-shade` | number 0 to 1 | `0.25` |
 | `glass-glow` | number, 0 or more: the strength of the glow of a touch. `1` adds 0.3 of white under the finger | `0` |
+| `glass-presence` | number 0 to 1: how much of the glass there is. `0` draws no glass | `1` |
 | `glass-merge` | on a container: `none` or a length (see "Glass that flows together") | `none` |
 
 ```css
@@ -2515,6 +2517,18 @@ A transition of `glass-glow` makes the fade. A new press in a glass that still g
 ```
 
 The glow is a light in the one draw of the glass: its backdrop is not blurred again. Only while the glow grows or its strength changes are the glass and its neighbours drawn again; when the strength is back at 0, nothing more is drawn.
+
+**Glass that comes and goes.** Apple's glass does not fade in and out: it materializes, by bending the light more and more. `glass-presence` is how much of the glass there is, from 0 to 1. It scales all of the glass together: the bend of the rim (and its color fringe), the blur, the tint, the shade, the lights, the glow and the alpha of the node's `box-shadow`. At 0 no glass is drawn: the page shows as it is. Transition it with `@starting-style` for the way in and a class for the way out, and let the content fade:
+
+```css
+.menu { material: liquid-glass; backdrop-filter: blur(20px); transition: glass-presence 240ms ease-out, background-color 240ms ease-out }
+.menu > * { transition: opacity 240ms ease-out }
+@starting-style { .menu { glass-presence: 0; background-color: transparent } .menu > * { opacity: 0 } }
+.menu.closing { glass-presence: 0; background-color: transparent }
+.menu.closing > * { opacity: 0 }
+```
+
+The node's own background is not part of the glass: fade it as above. The blur is not made smaller in each frame (that would blur the backdrop again in every frame): the glass mixes the plain backdrop and the blurred one, which it has anyway, by `glass-presence`. So the kept backdrop holds while the glass comes and goes. A blur mixed by half is not the half blur, but in motion the two look alike.
 
 **Clear or tinted.** The same way, one number can make all glass clearer or more frosted, like the Clear and Tinted choice of macOS 26. The Liquid Glass skin does this with `--rf-glass-clarity` (see [Skinning](skinning.md)): an `@property` of syntax `"<number>"`, and each fill, tint, `blur()`, `saturate()`, `glass-highlight` and `glass-refraction` is its value times a factor made from it with `calc()`. A fill reads `rgb(from #2a2a2c80 r g b / calc(alpha * var(--k)))`. Math works inside the filter functions too: `blur(calc(24px * var(--k)))`.
 

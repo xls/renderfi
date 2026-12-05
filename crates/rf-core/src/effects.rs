@@ -934,6 +934,8 @@ pub struct GlassStyle {
     /// `glass-glow`: how strong the glow from inside is (a touch), 0 for
     /// none. renderfi puts its center where the press was and lets it grow.
     pub glow: f32,
+    /// `glass-presence`: how much of the glass there is, 0 (none) to 1.
+    pub presence: f32,
     /// `glass-merge` on a container: its children with the material are
     /// drawn as one glass, and shapes closer than this (px) flow
     /// together. `None`: the node is no group.
@@ -978,6 +980,7 @@ impl Default for GlassStyle {
             adapt: 0.5,
             shade: 0.25,
             glow: 0.0,
+            presence: 1.0,
             merge: None,
         }
     }
@@ -1008,6 +1011,7 @@ impl GlassStyle {
             "glass-adapt" => self.adapt = if unset { d.adapt } else { number("a number (0 or more)")?.min(4.0) },
             "glass-shade" => self.shade = if unset { d.shade } else { number("a number from 0 to 1")?.min(1.0) },
             "glass-glow" => self.glow = if unset { d.glow } else { number("a number (0 or more)")?.min(4.0) },
+            "glass-presence" => self.presence = if unset { d.presence } else { number("a number from 0 to 1")?.min(1.0) },
             "glass-edge" => {
                 self.edge = if unset || text.eq_ignore_ascii_case("auto") {
                     None

@@ -14616,8 +14616,9 @@ impl FrameState {
                         if let Some(g) = e.glass_on().filter(|_| !l.style.text.hidden) {
                             // the glass material (glass.rs): its filter is the
                             // `backdrop-filter`. A child of a glass group is
-                            // drawn by the group.
-                            if !self.in_glass_group(ctx, id) {
+                            // drawn by the group. A glass that is not there
+                            // (`glass-presence: 0`) draws nothing.
+                            if !self.in_glass_group(ctx, id) && g.presence > 0.0 {
                                 let shape = crate::glass::shape(r, ps.radii_in(r.width, r.height), 1.0);
                                 let mut glass = crate::glass::glass_of(g, e, l.style.text.color, vec![shape], 0.0, id.0);
                                 self.looked(&mut glass, g, id, r.width.min(r.height));
@@ -14736,7 +14737,7 @@ impl FrameState {
                                 scrolled = Some((scroll.get(&id).copied().unwrap_or((0.0, 0.0)), l.content_size));
                             }
                             // glass: a deeper shadow for a larger glass
-                            let shadow = ps.effects.as_deref().and_then(|e| e.glass_on()).map_or([1.0, 1.0], |g| [crate::glass::depth(g, r.width.min(r.height)), self.glass_shadow(g, id)]);
+                            let shadow = ps.effects.as_deref().and_then(|e| e.glass_on()).map_or([1.0, 1.0], |g| [crate::glass::depth(g, r.width.min(r.height)), self.glass_shadow(g, id) * g.presence]);
                             let args = crate::deco::BoxArgs { rect: r, opacity: op, text_color: l.style.text.color, images, scale: if snapping { self.pixel_scale } else { 0.0 }, content, text_mask, viewport, scrolled, pixel_scale: self.pixel_scale, shadow };
                             if crate::deco::is_styled(d) {
                                 crate::deco::paint(&mut dl, ps, d, &args);

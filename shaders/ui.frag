@@ -1602,7 +1602,8 @@ vec4 glass(vec2 p, uint flags) {
         s = hs.y * thickness / edge;
     }
     float path = hs.x * thickness * numbers.bounds.x;
-    vec4 color = glass_read(p + glass_shift(n, glass_bent(s, 1.5) * path, inv), e);
+    vec2 at = p + glass_shift(n, glass_bent(s, 1.5) * path, inv);
+    vec4 color = glass_read(at, e);
     float spread = numbers.bounds.z;
     if (spread > 0.0 && x < 1.0) {
         vec4 red = glass_read(p + glass_shift(n, glass_bent(s, 1.5 * (1.0 - 0.3 * spread)) * path, inv), e);
@@ -1612,9 +1613,15 @@ vec4 glass(vec2 p, uint flags) {
     if ((flags & FLAG_MATRIX) != 0u) {
         color = color_matrix(color, clips[index + 1u]);
     }
+    // a glass that is partly there: toward the plain backdrop (no blur again)
+    float presence = numbers.rest.y;
+    if (presence < 1.0) {
+        vec4 raw = pool_color(u_mask, at * e.local.xy + e.local.zw, e.transform, true, ivec2(e.cut.zw));
+        color = mix(raw, color, presence);
+    }
     vec3 weights = vec3(0.2126, 0.7152, 0.0722);
     vec4 tint = numbers.round_rect;
-    float amount = clamp(tint.a + numbers.local.x * abs(dot(color.rgb, weights) - dot(tint.rgb, weights) * color.a), 0.0, 1.0);
+    float amount = clamp(tint.a + numbers.local.x * abs(dot(color.rgb, weights) - dot(tint.rgb, weights) * color.a), 0.0, 1.0) * presence;
     // the normal of the surface on screen, and the lights on it
     float nz = 1.0 / sqrt(1.0 + s * s);
     vec3 normal = vec3(s * seen * nz, nz);
