@@ -621,6 +621,32 @@ fn a_sheet_is_drawn_before_the_pass_that_reads_it() {
     assert_eq!(b.stats().layers_in_sheets, 30);
 }
 
+/// A group in a sheet whose first child blends (`isolation: isolate` with
+/// a `mix-blend-mode` child): the copy of what is behind the child reads
+/// the sheet, so a step clears the sheet before it, though the group drew
+/// nothing yet. (Without it the copy read the pixels of the frame before.)
+#[test]
+fn a_blend_that_opens_a_group_in_a_sheet_reads_it_cleared() {
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 300.0, 200.0), 0.0, Fill::Solid(0xFFE0_C080));
+    let group = Rect::new(20.0, 20.0, 130.0, 100.0);
+    in_layer(&mut dl, group, |_| {}, |dl| {
+        in_layer(dl, Rect::new(55.0, 40.0, 60.0, 60.0), |l| l.blend = BlendMode::Multiply, |dl| {
+            dl.rect(Rect::new(55.0, 40.0, 60.0, 60.0), 30.0, Fill::Solid(0xFF40_80C0));
+        });
+    });
+    let mut b = Builder::new(BuilderOptions::default());
+    let f = b.build(&dl, &FontCollection::new(), 300, 200, 1.0);
+    // (`check_steps`: a copy reads only a texture that an earlier step drew)
+    check_steps(&f);
+    let copy = f.steps.iter().position(|s| matches!(s, Step::Copy { .. })).expect("the blend copies what is behind it");
+    let Step::Copy { from, .. } = f.steps[copy] else { unreachable!() };
+    let first_draw = f.steps.iter().position(|s| matches!(s, Step::Draw { target: Some(t), .. } if *t == from)).expect("a step draws into the sheet");
+    assert!(first_draw < copy, "the sheet is drawn (cleared) before the copy");
+    assert!(matches!(f.steps[first_draw], Step::Draw { clear: Clear::Transparent, .. }));
+    assert_eq!(b.stats().layers_in_sheets, 1, "the group is in a sheet");
+}
+
 /// The texture of a sheet keeps its height while the layers need less for
 /// a moment (faces that scroll in and out), so it is not made new for
 /// every such frame.

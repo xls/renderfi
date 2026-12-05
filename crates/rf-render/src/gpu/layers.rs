@@ -1194,10 +1194,19 @@ impl Builder {
         // these pixels as they will be: this copy shares that cut. (Two
         // bars of glass, at the top and at the bottom of a page.)
         let at = self.fx.pass.at;
-        if let Some((depth, _)) = self.fx.pass.sheet {
+        if let Some((depth, index)) = self.fx.pass.sheet {
             // the open pass is a part of a sheet: what it drew so far goes
             // into the sheet now, with everything else that waits there
             self.cut();
+            // The first step into a sheet clears it. When the part drew
+            // nothing yet (an `isolation: isolate` group whose first child
+            // blends), nothing waits and there is no step: the copy would
+            // read what the texture held in the frame before. An empty
+            // batch gives the sheet its step, so the copy reads transparent.
+            let sheet = &mut self.fx.sheets[depth][index];
+            if !sheet.fixed && sheet.pending.is_empty() {
+                sheet.pending.push(Batch::empty(self.instances.len() as u32, false));
+            }
             self.flush_sheets(depth);
         } else if !(self.merge_passes && self.fx.pass.clear == Clear::Load && self.untouched_since_cut(region)) {
             self.cut();
