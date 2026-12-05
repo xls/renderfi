@@ -262,6 +262,24 @@ fn grow_distributes_free_space_by_factor() {
 }
 
 #[test]
+fn a_large_basis_that_shrinks_to_fit_ends_exactly_at_the_room() {
+    // A column 515 high: a bar 79 high (that does not shrink) and a body
+    // that holds a list of 6000.13 px (min-height 0), with flex-grow 1. The
+    // body shrinks to 436, exactly: `basis - share` in f32 left 436.00024
+    // (the showcase's stage), and the boxes below it took that on.
+    for content in [6000.13, 4321.7, 12345.67, 100.0] {
+        let mut t = Tree::default();
+        let bar = t.leaf(Style { flex_shrink: 0.0, ..height(79.0) });
+        let list = t.leaf(height(content));
+        let body = t.node(Style { flex_grow: 1.0, min_size: Size { width: Auto, height: Px(0.0) }, ..col() }, &[list]);
+        let root = t.node(Style { size: Size { width: Px(300.0), height: Px(515.0) }, ..col() }, &[bar, body]);
+        t.run(root, W, W);
+        assert_eq!(t.layout(body).rect.height, 436.0, "content {content}");
+        assert_eq!(t.layout(body).rect.y, 79.0);
+    }
+}
+
+#[test]
 fn grow_with_max_freezes_and_redistributes() {
     // basis 0 each, 200 each; A clamped to max 100 -> frozen; B gets 400-100 = 300.
     let mut t = Tree::default();

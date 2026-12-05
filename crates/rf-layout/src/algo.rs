@@ -1835,6 +1835,19 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                     it.target = it.basis - share;
                 }
             }
+            // All the free space goes to one item whose basis is larger than
+            // the room: it gets what is left, so the sizes add up to the room
+            // exactly. (`basis - share` loses the low bits of a large basis
+            // in f32: a list of many rows that shrinks to fit a window was
+            // 436.00024 high, not 436. CSS adds sizes in 1/64 px, exactly.)
+            let mut flexing = items.iter().enumerate().filter(|(_, it)| !it.frozen && it.factor(growing) > 0.0).map(|(i, _)| i);
+            if sum_f >= 1.0
+                && let (Some(k), None) = (flexing.next(), flexing.next())
+                && items[k].basis > inner_main
+            {
+                let others: f32 = items.iter().enumerate().filter(|(i, _)| *i != k).map(|(_, it)| it.target + it.margin_m()).sum();
+                items[k].target = inner_main - gaps - others - items[k].margin_m();
+            }
             let mut total = 0.0;
             for it in items.iter_mut().filter(|it| !it.frozen) {
                 let c = clamp(it.target, Some(it.min_main), it.max_m).max(it.pb_m).max(0.0);
