@@ -224,6 +224,14 @@ pub const MIN_X: f32 = 1e-3;
 pub const TAPS: usize = 4;
 /// The most samples a pixel of the rim has (see [`TAPS`]).
 pub const MAX_TAPS: usize = 16;
+/// How near the edge the light and the shade of the rim read the surface,
+/// in device pixels. The rim is steepest in its outermost part, and the
+/// Fresnel light there is a line thinner than a pixel: on a screen of
+/// scale 1 a curved line of one pixel shows stairs even with
+/// anti-aliasing. Read a device pixel inside, the line is softer and the
+/// bloom ([`BLOOM_DEVICE`]) carries the bright rim. At 2x and 3x a device
+/// pixel is a small part of the rim, and the look does not change much.
+pub const LIGHT_FOOTPRINT: f32 = 1.0;
 /// How near the edge the surface of a pixel is read, in device pixels.
 /// The squircle is steep in the last part of a pixel next to the edge:
 /// there the shade, the Fresnel rim and the bend change a lot. Read at
@@ -268,6 +276,13 @@ pub const BLOOM_PER_EDGE: f32 = 0.2;
 /// The least and the largest reach of the bloom into the glass, in
 /// logical pixels.
 pub const BLOOM_WIDTH: [f32; 2] = [1.5, 5.0];
+/// The least reach of the bloom into the glass in device pixels (half of
+/// it out of the glass). On a screen of scale 1 the bright line of the rim
+/// is thinner than a pixel: a curved line of one pixel shows stairs even
+/// with anti-aliasing. With a soft bloom of at least this many pixels the
+/// rim reads as a smooth band; at 2x and 3x the bloom is wider anyway, so
+/// the look of those screens does not change.
+pub const BLOOM_DEVICE: f32 = 2.5;
 /// The thickness the blur and the shadow of a glass are written for
 /// (a bar some 48 pixels high): see [`depth`].
 pub const REFERENCE_THICKNESS: f32 = 12.0;
@@ -419,7 +434,10 @@ impl Glass {
             return Rect::new(0.0, 0.0, 0.0, 0.0);
         }
         // (a smooth union reaches out, and so does the bloom of the rim)
-        let grow = if self.shapes.len() > 1 { self.merge.max(0.0) * 0.5 } else { 0.0 } + self.bloom()[1];
+        // (the bloom: at least `BLOOM_DEVICE` device pixels, which at a
+        // scale under 1 is more logical pixels than the bloom has)
+        let out = self.bloom()[1];
+        let grow = if self.shapes.len() > 1 { self.merge.max(0.0) * 0.5 } else { 0.0 } + if out > 0.0 { out.max(BLOOM_DEVICE) } else { 0.0 };
         Rect::new(b[0] - grow, b[1] - grow, b[2] - b[0] + 2.0 * grow, b[3] - b[1] + 2.0 * grow)
     }
 
@@ -536,7 +554,11 @@ impl Glass {
             presence,
             spill: [self.spill_amount() * presence, self.spill_reach() * k],
             reach: self.reach() * k,
-            bloom: [BLOOM_LIGHT * self.highlight.max(0.0) * presence, bloom[0] * k, bloom[1] * k],
+            bloom: if bloom[0] > 0.0 {
+                [BLOOM_LIGHT * self.highlight.max(0.0) * presence, (bloom[0] * k).max(BLOOM_DEVICE), (bloom[1] * k).max(BLOOM_DEVICE * 0.5)]
+            } else {
+                [0.0; 3]
+            },
         }
     }
 
@@ -1036,6 +1058,9 @@ pub fn pixel(n: &Numbers, shapes: &[[f32; 8]], q: [f32; 2], inverse: [f32; 4], m
             let blue = read(shift(o + bent(s, ETA * (1.0 + SPREAD * n.dispersion)) * path));
             c = [red[0], c[1], blue[2], c[3]];
         }
+        // (the light and the shade read the surface at least a device
+        // pixel inside, see `LIGHT_FOOTPRINT`)
+        let (x, s, _) = surface(n, (-f[0] + o).max(LIGHT_FOOTPRINT * len));
         let nz = 1.0 / (1.0 + s * s).sqrt();
         let normal3 = [s * seen[0] * nz, s * seen[1] * nz, nz];
         let facing = seen[0] * n.light[0] + seen[1] * n.light[1];

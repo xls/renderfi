@@ -1666,7 +1666,7 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
             o = ((f32(i) + 0.5) / f32(taps) - 0.5) * g_len;
         }
         let d: f32 = max(-dist + o, 0.5 * g_len);
-        let t: vec3f = glass_surface(d, numbers.bounds, kind);
+        var t: vec3f = glass_surface(d, numbers.bounds, kind);
         var c: vec4f = glass_read(p + glass_shift(n, o + glass_bent(t.y, 1.5) * t.z, inv), e);
         if (spread > 0.0 && t.x < 1.0) {
             let red: vec4f = glass_read(p + glass_shift(n, o + glass_bent(t.y, 1.5 * (1.0 - 0.3 * spread)) * t.z, inv), e);
@@ -1674,7 +1674,9 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
             c = vec4f(red.r, c.g, blue.b, c.a);
         }
         color += c / f32(taps);
-        // the normal of the surface on screen, and the lights on it
+        // the normal of the surface on screen, and the lights on it (at
+        // least a device pixel inside, rf-render/src/glass.rs, `LIGHT_FOOTPRINT`)
+        t = glass_surface(max(-dist + o, g_len), numbers.bounds, kind);
         let tz: f32 = 1.0 / sqrt(1.0 + t.y * t.y);
         let normal: vec3f = vec3f(t.y * seen * tz, tz);
         shade += (1.0 - numbers.local.z * abs(t.y) * tz * (0.6 - 0.4 * facing)) / f32(taps);
@@ -1719,7 +1721,7 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
     let touch: vec4f = numbers.round_rest;
     var inner: f32 = 0.0;
     if (touch.w > 0.0 && touch.z > 0.0) {
-        let t: f32 = min(length(q - touch.xy) / touch.z, 1.0);
+        var t: f32 = min(length(q - touch.xy) / touch.z, 1.0);
         let u: f32 = 1.0 - t * t;
         inner = 0.3 * touch.w * u * u * color.a;
     }
@@ -1734,7 +1736,7 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
             outside = color_matrix(outside, clips[index + 1u]);
         }
         spilled = min(outside.rgb / max(outside.a, 1e-4), vec3f(1.0));
-        let t: f32 = clamp(1.0 + dist / reach, 0.0, 1.0);
+        var t: f32 = clamp(1.0 + dist / reach, 0.0, 1.0);
         let chroma: f32 = max(max(spilled.r, spilled.g), spilled.b) - min(min(spilled.r, spilled.g), spilled.b);
         spill = numbers.rest.z * t * t * chroma;
     }

@@ -2,7 +2,7 @@
 //! renderer that uses it.
 
 use crate::effect::{ColorMatrix, FilterOp, filter};
-use crate::glass::{BAND, CAPSULE_BAND, BLOOM_WIDTH, DEPTH_RANGE, ETA, LENS_PER_EDGE, bloom, edge, FOOTPRINT, GLOW_LIGHT, Glass, GlassGlow, GlassShape, MAX_SHAPES, MIN_X, Numbers, Profile, SPREAD, bent, box_field, depth, field, fold_free, glow, half_plane_coverage, lights, pixel, profile, specular, smooth_union, surface, thickness};
+use crate::glass::{BAND, BLOOM_DEVICE, CAPSULE_BAND, BLOOM_WIDTH, DEPTH_RANGE, ETA, LENS_PER_EDGE, bloom, edge, FOOTPRINT, GLOW_LIGHT, Glass, GlassGlow, GlassShape, MAX_SHAPES, MIN_X, Numbers, Profile, SPREAD, bent, box_field, depth, field, fold_free, glow, half_plane_coverage, lights, pixel, profile, specular, smooth_union, surface, thickness};
 use crate::{DamageTracker, DisplayList, Fill, Rect};
 
 fn near(a: f32, b: f32) -> bool {
@@ -325,8 +325,8 @@ fn the_numbers_of_a_glass() {
     assert_eq!(two.bounds(), Rect::new(-4.0, -4.0, 48.0, 23.0));
     // shapes join when the gap is less than `merge`: twice that for the union
     assert_eq!(two.numbers((0.0, 0.0), 1.5, true).merge, 24.0);
-    // and the bloom of the rim
-    let out = numbers(&one_box()).bloom[2];
+    // and the bloom of the rim (at least `BLOOM_DEVICE`: at any scale)
+    let out = numbers(&one_box()).bloom[2].max(BLOOM_DEVICE);
     assert_eq!(one_box().bounds(), Rect::new(-out, -out, 100.0 + 2.0 * out, 60.0 + 2.0 * out));
     assert_eq!(Glass { highlight: 0.0, ..one_box() }.bounds(), Rect::new(0.0, 0.0, 100.0, 60.0));
     assert!(Glass::default().bounds().is_empty());
@@ -773,9 +773,12 @@ fn the_rim_blooms_into_the_glass_and_a_little_out() {
     let glass = Glass { shapes: vec![GlassShape { rect: Rect::new(10.0, 10.0, 200.0, 56.0), radii: [28.0; 4] }], highlight: 1.0, ..Glass::default() };
     let n = numbers(&glass);
     assert!(n.bloom[0] > 0.0 && n.bloom[1] >= BLOOM_WIDTH[0] && n.bloom[1] <= BLOOM_WIDTH[1] && near(n.bloom[2], n.bloom[1] * 0.5), "{:?}", n.bloom);
-    // the glass draws its bloom around its shapes
+    // at least `BLOOM_DEVICE` device pixels into the glass, half of it out
+    assert!(n.bloom[1] >= BLOOM_DEVICE && n.bloom[2] >= BLOOM_DEVICE * 0.5, "{:?}", n.bloom);
+    // the glass draws its bloom around its shapes (room for it at any scale)
     let b = glass.bounds();
-    assert!(near(b.x, 10.0 - n.bloom[2]) && near(b.width, 200.0 + 2.0 * n.bloom[2]), "{b:?}");
+    let out = n.bloom[2].max(BLOOM_DEVICE);
+    assert!(near(b.x, 10.0 - out) && near(b.width, 200.0 + 2.0 * out), "{b:?}");
     // the white falls off from the edge, inside and out, and ends at the reach
     assert!(near(bloom(n.bloom, 0.0), n.bloom[0]));
     assert!(bloom(n.bloom, 1.0) < bloom(n.bloom, 0.5) && bloom(n.bloom, -1.0) < bloom(n.bloom, -0.5));

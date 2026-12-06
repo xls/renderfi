@@ -1655,11 +1655,13 @@ fn the_colour_next_to_a_glass_spills_as_on_the_cpu() {
 /// the GPU. Stairs on a curved edge (a rim line that a pixel gets or not
 /// by where its center falls, a hard edge of the backdrop read at one
 /// point) differ from the smooth picture by much; a smooth edge differs
-/// by little. (Measured on the CPU and on Vulkan: the worst pixel differs
-/// by 40 of 255, where the lens presses the hard orange edge into the rim,
-/// the 99th percentile by 10. With one sample per pixel the CPU differed
-/// by 65, the 99th percentile by 21.) `RF_GPU_KEEP=1` keeps the pictures
-/// in out/gpu.
+/// by little. At 1x the bright rim is on purpose a little wider than in
+/// the large picture (`BLOOM_DEVICE`, `LIGHT_FOOTPRINT`: a soft band, not
+/// a line of one pixel), which the limits leave room for. (Measured on the
+/// CPU and on Vulkan: the worst pixel differs by 46 of 255, where the lens
+/// presses the hard orange edge into the rim, the 99th percentile by 12.
+/// With one sample per pixel and the thin rim the CPU differed by 65, the
+/// 99th percentile by 21.) `RF_GPU_KEEP=1` keeps the pictures in out/gpu.
 #[test]
 fn glass_edges_at_1x_are_as_smooth_as_a_supersampled_picture() {
     use rf_render::{FatmapRenderer, Glass, GlassProfile, Surface};
@@ -1732,5 +1734,5 @@ fn glass_edges_at_1x_are_as_smooth_as_a_supersampled_picture() {
 }
 
 /// The limits of `glass_edges_at_1x_are_as_smooth_as_a_supersampled_picture`.
-const WORST_1X: f32 = 48.0;
-const P99_1X: f32 = 13.0;
+const WORST_1X: f32 = 52.0;
+const P99_1X: f32 = 15.0;

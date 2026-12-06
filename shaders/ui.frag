@@ -1687,7 +1687,9 @@ vec4 glass(vec2 p, uint flags) {
             c = vec4(red.r, c.g, blue.b, c.a);
         }
         color += c / float(taps);
-        // the normal of the surface on screen, and the lights on it
+        // the normal of the surface on screen, and the lights on it (at
+        // least a device pixel inside, rf-render/src/glass.rs, `LIGHT_FOOTPRINT`)
+        t = glass_surface(max(-dist + o, g_len), numbers.bounds, kind);
         float tz = 1.0 / sqrt(1.0 + t.y * t.y);
         vec3 normal = vec3(t.y * seen * tz, tz);
         shade += (1.0 - numbers.local.z * abs(t.y) * tz * (0.6 - 0.4 * facing)) / float(taps);
