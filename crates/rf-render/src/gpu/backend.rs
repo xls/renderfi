@@ -1209,8 +1209,10 @@ struct FrameZones {
     submit_ns: u64,
     /// The CPU frame that recorded it (`rf_trace::frame_number`).
     frame: u64,
-    /// When the CPU saw the frame done, if it waited for it (CPU ns).
+    /// When the CPU saw the frame done, if a wait for it blocked (CPU ns).
     seen_done: Option<u64>,
+    /// When the CPU saw the frame done, blocked or not (CPU ns).
+    done_by: Option<u64>,
     /// The same moment on both clocks, read when the frame was recorded:
     /// (GPU ticks, CPU ns).
     sync: Option<(u64, u64)>,
@@ -1337,11 +1339,17 @@ impl GpuZones {
         frame.submit_ns = submit_ns;
     }
 
-    /// The CPU waited for the frame in `slot` and saw it done at `ns`: the
-    /// wait blocked, so the frame ended just before. Narrows down where
-    /// frames without a clock pair are placed.
-    pub fn seen_done(&mut self, slot: usize, ns: u64) {
-        self.frames[slot].seen_done = Some(ns);
+    /// The CPU waited for the frame in `slot` and saw it done at `ns`.
+    /// `blocked`: the wait blocked, so the frame ended just before; that
+    /// narrows down where frames without a clock pair are placed. A wait
+    /// that did not block says only that the frame ended before `ns`
+    /// (maybe long before): such a frame is never placed to end later.
+    pub fn seen_done(&mut self, slot: usize, ns: u64, blocked: bool) {
+        let frame = &mut self.frames[slot];
+        frame.done_by = Some(ns);
+        if blocked {
+            frame.seen_done = Some(ns);
+        }
     }
 
     /// How many results of the frame in `slot` wait to be read (`None`:
@@ -1373,10 +1381,13 @@ impl GpuZones {
             Some(sync) => sync,
             None => {
                 // the end of the whole frame's zone is its last timestamp
-                if let (Some(seen), Some(last)) = (frame.seen_done, frame.zones.first().and_then(|z| z.end)) {
-                    self.submit_clock.finished(ticks(last), seen, period, mask);
+                let last = frame.zones.first().and_then(|z| z.end).map(ticks);
+                if let (Some(seen), Some(last)) = (frame.seen_done, last) {
+                    self.submit_clock.finished(last, seen, period, mask);
                 }
-                self.submit_clock.place(ticks(0), frame.submit_ns, period, mask)
+                // (the latest start that still ends before the CPU saw it done)
+                let latest = frame.done_by.zip(last).map(|(done, last)| done as f64 - ticks_between(ticks(0), last, mask) as f64 * period);
+                self.submit_clock.place(ticks(0), frame.submit_ns, latest, period, mask)
             }
         };
         let to_cpu = |t: u64| (cpu0 as f64 + ticks_between(gpu0, t, mask) as f64 * period).max(0.0) as u64;
@@ -1421,6 +1432,8 @@ const HIGH_AGE: f64 = 1e9;
 ///   was at the latest when the wait returned: an upper bound. While a
 ///   recent one is known, a frame is put in the middle between the bounds
 ///   (the submit call can take long, under a validation layer 70 us).
+///   A wait that did not block is not a bound for other frames (the frame
+///   may have ended long before), but its own frame never ends after it.
 /// - The GPU's tick rate is not exact: an old bound is widened by
 ///   [`DRIFT`] of the time since it was found.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -1449,7 +1462,9 @@ impl SubmitClock {
 
     /// The CPU time of `first` (the GPU ticks of a frame's first
     /// timestamp) for a frame submitted at `submit_ns`: (`first`, CPU ns).
-    fn place(&mut self, first: u64, submit_ns: u64, period: f64, mask: u64) -> (u64, u64) {
+    /// `latest`: the frame must start by then (CPU ns) to end before the
+    /// CPU saw it done.
+    fn place(&mut self, first: u64, submit_ns: u64, latest: Option<f64>, period: f64, mask: u64) -> (u64, u64) {
         let submit = submit_ns as f64;
         let low = match self.low.map(|l| SubmitClock::by(l, first, period, mask, -1.0)) {
             // the frame waited on the GPU: it starts later than its submit
@@ -1463,10 +1478,16 @@ impl SubmitClock {
         if self.high.is_some_and(|h| submit - h.1 > HIGH_AGE) {
             self.high = None;
         }
-        let at = match self.high.map(|h| SubmitClock::by(h, first, period, mask, 1.0)) {
+        let mut at = match self.high.map(|h| SubmitClock::by(h, first, period, mask, 1.0)) {
             Some(high) if high >= low => (low + high) / 2.0,
             _ => low,
         };
+        // An upper bound found by an earlier frame holds for this one too,
+        // but it is as late as the CPU was then: when this frame's own wait
+        // saw it done sooner, the frame ended before that.
+        if let Some(latest) = latest {
+            at = at.min(latest.max(low));
+        }
         (first, at.max(0.0) as u64)
     }
 }
@@ -1573,17 +1594,19 @@ mod tests {
 
     /// GPU frames at a known truth (GPU clock = CPU clock + 5 s), placed
     /// by the submit clock. Returns the worst error and the frames as placed.
-    fn run_clock(frames: u64, mut frame: impl FnMut(u64) -> (u64, u64, u64, Option<u64>)) -> (i64, Vec<(u64, u64)>) {
+    fn run_clock(frames: u64, mut frame: impl FnMut(u64) -> (u64, u64, u64, Option<(u64, bool)>)) -> (i64, Vec<(u64, u64)>) {
         let offset = 5_000_000_000u64;
         let mut clock = SubmitClock::default();
         let (mut worst, mut placed) = (0i64, Vec::new());
         for i in 0..frames {
-            // (submit, GPU start, GPU end, when the CPU saw it done)
+            // (submit, GPU start, GPU end, when the CPU saw it done and
+            // whether its wait blocked)
             let (submit, start, end, seen) = frame(i);
-            if let Some(seen) = seen {
+            if let Some((seen, true)) = seen {
                 clock.finished(end + offset, seen, 1.0, u64::MAX);
             }
-            let (gpu, cpu) = clock.place(start + offset, submit, 1.0, u64::MAX);
+            let latest = seen.map(|(seen, _)| seen as f64 - (end - start) as f64);
+            let (gpu, cpu) = clock.place(start + offset, submit, latest, 1.0, u64::MAX);
             let at = cpu as i64 + (start + offset) as i64 - gpu as i64;
             worst = worst.max((at - start as i64).abs());
             placed.push((at as u64, at as u64 + (end - start)));
@@ -1618,12 +1641,30 @@ mod tests {
         let (worst, _) = run_clock(50, |i| {
             let submit = i * 1_000_000;
             let start = submit + 70_000 + i % 3 * 1_000;
-            (submit, start, start + 25_000, Some(start + 25_000 + 15_000))
+            (submit, start, start + 25_000, Some((start + 25_000 + 15_000, true)))
         });
         assert!(worst <= 30_000, "{worst} ns off");
         // without the waits the submit is all there is
         let (worst, _) = run_clock(50, |i| (i * 1_000_000, i * 1_000_000 + 70_000, i * 1_000_000 + 95_000, None));
         assert_eq!(worst, 70_000);
+    }
+
+    /// The first wait came 400 us late (the CPU was busy elsewhere), so
+    /// the upper bound it gives is loose. Later frames are done before
+    /// the CPU waits for them (the waits do not block): such a frame is
+    /// never placed to end after its own wait saw it done.
+    #[test]
+    fn a_frame_never_ends_after_the_cpu_saw_it_done() {
+        let (_, placed) = run_clock(20, |i| {
+            let submit = i * 1_000_000;
+            let start = submit + 20_000 + i % 4 * 5_000;
+            let end = start + 60_000;
+            if i == 0 { (submit, start, end, Some((end + 400_000, true))) } else { (submit, start, end, Some((end + 3_000, false))) }
+        });
+        for (i, &(_, end)) in placed.iter().enumerate() {
+            let seen = i as u64 * 1_000_000 + 20_000 + i as u64 % 4 * 5_000 + 60_000 + 3_000;
+            assert!(i == 0 || end <= seen, "frame {i} is placed to end {} ns after the CPU saw it done", end - seen);
+        }
     }
 
     #[test]
@@ -1632,9 +1673,9 @@ mod tests {
         assert_eq!(ticks_between(mask - 5, 4, mask), 10);
         assert_eq!(ticks_between(4, mask - 5, mask), -10);
         let mut clock = SubmitClock::default();
-        assert_eq!(clock.place(mask - 100, 1000, 1.0, mask), (mask - 100, 1000));
+        assert_eq!(clock.place(mask - 100, 1000, None, 1.0, mask), (mask - 100, 1000));
         // across the wrap: 1000 ticks later, submitted 500 ns later, so it waited
-        let (gpu, cpu) = clock.place(899, 1500, 1.0, mask);
+        let (gpu, cpu) = clock.place(899, 1500, None, 1.0, mask);
         assert_eq!(gpu, 899);
         assert!((1999..=2000).contains(&cpu), "{cpu}");
     }

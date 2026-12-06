@@ -164,10 +164,11 @@ impl Timing {
         self.0.as_ref().is_some_and(|t| t.zones.pending(slot).is_some())
     }
 
-    /// The CPU waited for the frame in `slot` and saw it done at `ns`.
-    pub fn seen_done(&mut self, slot: usize, ns: u64) {
+    /// The CPU waited for the frame in `slot` and saw it done at `ns`
+    /// (`blocked`: the frame was still running when the wait began).
+    pub fn seen_done(&mut self, slot: usize, ns: u64, blocked: bool) {
         if let Some(t) = &mut self.0 {
-            t.zones.seen_done(slot, ns);
+            t.zones.seen_done(slot, ns, blocked);
         }
     }
 
