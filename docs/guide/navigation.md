@@ -126,6 +126,7 @@ The UI never calls the app, and neither does the router. Give it the actions and
 | `router.poll(&mut ui)` | once per turn of the loop while `router.needs_poll()`: content from a URL that came later, scroll places that need a layout, a browser's moves |
 | `router.take_navigations()` | the pages shown since the last call (`from`, `to`, `kind`, `pattern`, `params`, `found`): load their data here |
 | `router.navigate(&mut ui, href)`, `replace`, `back`, `forward`, `go(n)` | moves from code (`useNavigate`) |
+| `router.close(&mut ui)` | when the screen with the router goes away but the `Ui` stays: destroys the page and the `<route>` nodes it took out of the tree (else they stay in the `Ui`) |
 
 ## Back and forward
 

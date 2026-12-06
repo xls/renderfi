@@ -129,21 +129,34 @@ fn work(files: &Mem, n: usize, shape: Shape, frames: usize) -> Work {
         let commands = ui.display_list().total_len();
         (stats, ui.stats(), commands)
     };
-    for _ in 0..4 {
-        frame(&mut ui);
-    }
-    // the pictures: decoded before the frames that count
-    let end = rf_util::time::Instant::now() + std::time::Duration::from_secs(20);
-    while (ui.images_loading() > 0 || ui.assets_pending() > 0) && rf_util::time::Instant::now() < end {
-        std::thread::sleep(std::time::Duration::from_millis(1));
-        frame(&mut ui);
-    }
+    // The pictures are decoded on worker threads, and every picture must
+    // be decoded before the frames that count: one that comes during them
+    // is laid out and placed in the frame it comes in, at a time that
+    // depends on the load of the machine. `images_loading` counts every
+    // decode that will end, also one of a card that left the view while
+    // it ran. The waits do not move the UI's clock: the frames that count
+    // start at the same time on any machine.
+    let settle = |ui: &mut Ui, frame: &mut dyn FnMut(&mut Ui) -> (renderfi::FrameStats, renderfi::FrameStats, usize)| {
+        for _ in 0..4 {
+            frame(ui);
+        }
+        let busy = |ui: &Ui| ui.images_loading() > 0 || ui.assets_pending() > 0;
+        let end = rf_util::time::Instant::now() + std::time::Duration::from_secs(20);
+        while busy(ui) && rf_util::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            ui.update(W, H);
+        }
+        assert!(!busy(ui), "{shape:?}: the pictures did not load in 20 s: {:?}", ui.image_stats());
+        // (the frames after the last picture came: its node is laid out)
+        for _ in 0..4 {
+            frame(ui);
+        }
+    };
+    settle(&mut ui, &mut frame);
     let feed = scroller(&ui, shape);
     let mut y = 3000.0;
     ui.set_scroll_offset(feed, 0.0, y);
-    for _ in 0..4 {
-        frame(&mut ui);
-    }
+    settle(&mut ui, &mut frame);
     let placed0 = ui.image_stats().placed;
     let mut w = Work::default();
     for _ in 0..frames {

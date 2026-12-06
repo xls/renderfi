@@ -35,11 +35,19 @@ fn gpu_work_shows_on_its_own_lane_on_the_cpu_clock() {
     draw_frames(&mut gpu, "timing-test");
 }
 
+/// Where one GPU frame was placed on the CPU clock, and the start of its
+/// submit call (ns).
+#[derive(Clone, Copy, Debug)]
+#[allow(dead_code)] // (the Vulkan test reads the fields; the other backends do not)
+pub struct Placed {
+    pub start: u64,
+    pub submit: u64,
+}
+
 /// Draw some frames with tracing on (take [`TURN`] first) and check the
 /// GPU lane: its zones are on the CPU clock, inside the CPU work around
-/// them, and tied to the CPU frame that drew them. Returns, per frame, the
-/// GPU start minus the start of the CPU's submit call (ns).
-pub fn draw_frames(gpu: &mut Gpu, thread: &str) -> Vec<i64> {
+/// them, and tied to the CPU frame that drew them. Returns each frame.
+pub fn draw_frames(gpu: &mut Gpu, thread: &str) -> Vec<Placed> {
     // a frame that shows a 3D render target and some boxes
     let mut scene = Scene3d::new(0xFF20_2428, look_at([3.0, 3.0, 5.0], [0.0; 3], [0.0, 1.0, 0.0]), perspective(0.8, 1.0, 0.1, 100.0));
     scene.lit(&Arc::new(Mesh::cube(1.0)), IDENTITY4, 0xFFB0_B6C0);
@@ -106,17 +114,17 @@ pub fn draw_frames(gpu: &mut Gpu, thread: &str) -> Vec<i64> {
     assert_eq!(submits.len(), FRAMES);
     assert!(!named("gpu.build").is_empty(), "no CPU zone gpu.build");
     let tolerance = 50_000;
-    let mut after_submit = Vec::new();
+    let mut placed = Vec::new();
     for (i, (submit, frame)) in submits.iter().zip(&frames).enumerate() {
         let wait = waits.iter().find(|w| w.start >= submit.end).expect("the wait after a submit");
         assert!(frame.start + tolerance >= submit.start, "GPU frame {i} starts {} ns before its submit", submit.start - frame.start);
         assert!(frame.end <= wait.end + tolerance, "GPU frame {i} ends {} ns after the CPU saw it done", frame.end - wait.end);
-        after_submit.push(frame.start as i64 - submit.start as i64);
-        println!("GPU frame {i}: starts {:+.1} us after the submit call began, takes {:.1} us", after_submit[i] as f64 / 1e3, frame.duration() as f64 / 1e3);
+        placed.push(Placed { start: frame.start, submit: submit.start });
+        println!("GPU frame {i}: starts {:+.1} us after the submit call began, takes {:.1} us", (frame.start as i64 - submit.start as i64) as f64 / 1e3, frame.duration() as f64 / 1e3);
     }
     let draws = c.counters.iter().find(|t| c.name(t.name) == "draw calls").expect("the draw calls counter");
     assert_eq!(draws.samples.len(), FRAMES);
     let fills = c.counters.iter().find(|t| c.name(t.name) == "target fills").unwrap();
     assert!(fills.samples.iter().all(|s| s.1 == 1.0));
-    after_submit
+    placed
 }

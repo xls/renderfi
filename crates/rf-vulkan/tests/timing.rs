@@ -12,7 +12,7 @@ mod vulkan {
     use rf_trace::LaneKind;
     use rf_vulkan::{VulkanOptions, VulkanRenderer};
 
-    use crate::suite::{TURN, draw_frames, zones};
+    use crate::suite::{Placed, TURN, draw_frames, zones};
 
     /// The path of GPUs without `VK_EXT_calibrated_timestamps`, forced on this
     /// one: the submit times place the frames. Where the GPU has the extension,
@@ -36,18 +36,26 @@ mod vulkan {
             eprintln!("this GPU has no VK_EXT_calibrated_timestamps: nothing to compare with");
             return;
         }
+        // The GPU ran each frame between the start of its submit call and
+        // the end of the CPU's wait for it; `draw_frames` checks that both
+        // ways put each frame in that window. The submit times are a lower
+        // bound: a frame is never placed before its submit call began, not
+        // even by a nanosecond. Where in the window the GPU really started
+        // depends on the load of the machine (other programs share the CPUs
+        // and the GPU), so the two runs are not compared with each other in
+        // microseconds: the rules of the placement are tested without a GPU
+        // (`SubmitClock` in rf-render).
+        for (i, p) in placed.iter().enumerate() {
+            assert!(p.start >= p.submit, "GPU frame {i} is placed {} ns before its submit call began", p.submit - p.start);
+        }
         let truth = draw_frames(&mut calibrated, "calibrated-test");
-        // the GPU starts a frame some microseconds after the submit call began;
-        // both ways must see about the same
-        let median = |v: &[i64]| {
-            let mut v = v[1..].to_vec();
+        let median = |v: &[Placed]| {
+            let mut v: Vec<i64> = v[1..].iter().map(|p| p.start as i64 - p.submit as i64).collect();
             v.sort();
             v[v.len() / 2]
         };
         let (a, b) = (median(&placed), median(&truth));
         println!("the GPU starts {:.1} us after the submit began (submit times), {:.1} us (calibrated)", a as f64 / 1e3, b as f64 / 1e3);
-        // (generous: other programs share the GPU and the CPUs, and the first frames warm up)
-        assert!((a - b).abs() < 100_000, "the two ways differ by {} us", (a - b).abs() / 1000);
     }
 
     /// A tool's picture on top of the frame (the profiler's overlay): its CPU

@@ -907,6 +907,10 @@ struct Shared {
     haptics_due: Vec<(rf_util::time::Instant, Haptic)>,
     /// The windows that want the device's tilt ([`Platform::want_device_tilt`]).
     tilt_wanted: Vec<WindowId>,
+    /// What [`Platform::inject_locales`] pretends the system has, and how
+    /// often it changed (headless only).
+    locales: Option<SystemLocales>,
+    locales_changes: u64,
 }
 
 /// A window. Dropping it closes the window.
@@ -1057,7 +1061,7 @@ impl Platform {
         Platform::from_backend(Box::new(backend::headless::HeadlessBackend::new()))
     }
     fn from_backend(backend: Box<dyn BackendImpl>) -> Platform {
-        Platform { shared: Rc::new(RefCell::new(Shared { backend, next_id: 1, loop_log: Default::default(), haptics_due: Vec::new(), tilt_wanted: Vec::new() })) }
+        Platform { shared: Rc::new(RefCell::new(Shared { backend, next_id: 1, loop_log: Default::default(), haptics_due: Vec::new(), tilt_wanted: Vec::new(), locales: None, locales_changes: 0 })) }
     }
     /// The backend, for one call. A call from inside `wait_events` (an
     /// app handler) cannot have it: that is a bug of the caller.
@@ -1120,13 +1124,28 @@ impl Platform {
     pub fn inject(&mut self, event: Event) {
         self.imp().inject(event);
     }
+    /// The user's languages and regional format now: [`system_locales`],
+    /// or on the headless backend what [`Platform::inject_locales`] gave.
+    pub fn system_locales(&self) -> SystemLocales {
+        self.shared.borrow().locales.clone().unwrap_or_else(system_locales)
+    }
+    /// A number that changes when [`Platform::system_locales`] change.
+    pub fn locales_serial(&self) -> u64 {
+        locales_serial().wrapping_add(self.shared.borrow().locales_changes)
+    }
     /// Headless only: the user changed the languages or the regional
-    /// format of the system ([`system_locales`] gives them from now on;
-    /// `None`: the real ones again). Every window gets a `RedrawRequested`,
-    /// and [`locales_serial`] changes. Real backends ignore the call.
+    /// format of the system ([`Platform::system_locales`] gives them from
+    /// now on; `None`: the real ones again). Every window gets a
+    /// `RedrawRequested`, and [`Platform::locales_serial`] changes. Only
+    /// this platform pretends: other platforms of the process (tests that
+    /// run at the same time) keep theirs. Real backends ignore the call.
     pub fn inject_locales(&mut self, locales: Option<SystemLocales>) {
         if self.backend() == Backend::Headless {
-            locale::inject(locales);
+            {
+                let mut shared = self.shared.borrow_mut();
+                shared.locales = locales;
+                shared.locales_changes += 1;
+            }
             let appearance = self.imp().appearance();
             // (the same redraw as for a change of the look)
             self.imp().inject_appearance(appearance);
