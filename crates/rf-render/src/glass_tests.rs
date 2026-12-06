@@ -540,6 +540,16 @@ fn a_glass_is_a_record_that_reads_what_is_behind_it() {
     // something under it changes
     assert_eq!(update(&scene(0xFF00_FF00, 30.0, 10.0)), (true, Some(true)));
     assert_eq!(update(&scene(0xFF00_FF00, 30.0, 10.0)), (false, Some(false)));
+    // what is drawn right before it goes (a page that fades out under a
+    // bar), and comes back: a change behind it
+    let without = |x: f32| {
+        let mut dl = scene(0xFF00_FF00, 30.0, x);
+        dl.cmds.remove(1);
+        dl
+    };
+    assert_eq!(update(&without(10.0)), (true, Some(true)));
+    assert_eq!(update(&without(10.0)), (false, Some(false)));
+    assert_eq!(update(&scene(0xFF00_FF00, 30.0, 10.0)), (true, Some(true)));
     // it moves: its own change is not a change behind it (who keeps the
     // backdrop compares the box)
     assert_eq!(update(&scene(0xFF00_FF00, 30.0, 60.0)), (true, Some(false)));
