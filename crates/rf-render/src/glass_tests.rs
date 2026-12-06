@@ -229,17 +229,6 @@ fn stripes_behind_a_pill_are_bent_inward_at_the_rim() {
         assert_eq!(seen(x)[0], stripe(x), "{x}");
     }
     // the rim shows what is further inside, never what is outside
-    let changes = |from: f32, to: f32| {
-        let (mut count, mut last) = (0, seen(from)[0]);
-        let mut x = from;
-        while x < to {
-            x += 0.01;
-            let now = seen(x)[0];
-            count += (now != last) as u32;
-            last = now;
-        }
-        count
-    };
     for i in 1..120 {
         let x = i as f32 * 0.1;
         assert!(seen(x)[1] * 200.0 >= x - 1e-3, "{x}");
@@ -249,12 +238,13 @@ fn stripes_behind_a_pill_are_bent_inward_at_the_rim() {
     // itself at the end of the rim, so the rim spreads out what lies just
     // inside it (fewer stripes than are under it). Nearer the edge than
     // half a pixel the surface is the one half a pixel inside
-    // (`FOOTPRINT`): the read is the same way further in, so the steep
-    // squircle does not put a random part of the backdrop into a pixel on
-    // the edge.
+    // (`FOOTPRINT`): the read is nearly the same way further in (the
+    // samples across the pixel, `TAPS`, move a little with it), so the
+    // steep squircle does not put a random part of the backdrop into a
+    // pixel on the edge.
     let bend = |x: f32| seen(x)[1] * 200.0 - x;
     for x in [0.0, 0.1, 0.3, FOOTPRINT] {
-        assert!(near(bend(x), bend(FOOTPRINT)), "{x}: {} {}", bend(x), bend(FOOTPRINT));
+        assert!((bend(x) - bend(FOOTPRINT)).abs() < 0.1, "{x}: {} {}", bend(x), bend(FOOTPRINT));
     }
     assert!(bend(FOOTPRINT) > 2.0, "{}", bend(FOOTPRINT));
     for i in 1..(n.edge * 4.0) as usize {
@@ -262,7 +252,9 @@ fn stripes_behind_a_pill_are_bent_inward_at_the_rim() {
         assert!(x + bend(x) >= x - 0.25 + bend(x - 0.25) - 1e-4, "{x}: {} {}", bend(x), bend(x - 0.25));
     }
     assert!(bend(n.edge - 0.5) < 0.5, "{}", bend(n.edge - 0.5));
-    assert!((changes(1.0, n.edge) as f32) < n.edge - 2.0, "{}", changes(1.0, n.edge));
+    // (fewer stripes than are under it: the read moves less than the pixel)
+    let read = |x: f32| seen(x)[1] * 200.0;
+    assert!(read(n.edge) - read(1.0) < n.edge - 3.0, "{} {}", read(1.0), read(n.edge));
     // the same on the right side, mirrored
     assert!(seen(200.0 - 1.0)[1] * 200.0 < 199.0);
 }
@@ -401,25 +393,22 @@ fn a_pixel_on_the_edge_reads_the_surface_half_a_pixel_inside() {
     let lit = Glass { highlight: 1.0, shade: 0.5, ..one_box() };
     let n = numbers(&lit);
     let grey = |_: [f32; 2]| [0.5, 0.5, 0.5, 1.0];
-    // pixels on the left edge, their centers from outside to half a pixel
-    // inside: the same colour, only the coverage differs (so an edge has
-    // no stairs)
-    let (first, _, _) = pixel(&n, &boxes, [-0.3, 30.5], PLAIN, None, grey, grey);
+    // pixels on the left edge, their centers from outside to a pixel
+    // inside: the colour moves only a little from one to the next (each
+    // is the mean of samples across it, `TAPS`), the coverage grows (so
+    // an edge has no stairs)
+    let (mut prev, _, _) = pixel(&n, &boxes, [-0.3, 30.5], PLAIN, None, grey, grey);
     let mut last = 0.0;
-    for x in [-0.3, -0.1, 0.0, 0.2, 0.4, 0.5] {
+    for x in [-0.3, -0.2, -0.1, 0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7] {
         let (c, cover, _) = pixel(&n, &boxes, [x, 30.5], PLAIN, None, grey, grey);
-        assert!((0..3).all(|i| near(c[i], first[i])) && cover > last, "{x}: {c:?} {first:?} {cover}");
-        last = cover;
+        assert!((0..3).all(|i| (c[i] - prev[i]).abs() < 0.04) && cover >= last, "{x}: {c:?} {prev:?} {cover}");
+        (prev, last) = (c, cover);
     }
-    // further inside the surface goes on from there
-    let (c, _, _) = pixel(&n, &boxes, [0.7, 30.5], PLAIN, None, grey, grey);
-    assert!((0..3).all(|i| (c[i] - first[i]).abs() < 0.12), "{c:?} {first:?}");
-    // a shape twice as large on screen: half a device pixel is a quarter
-    // of a pixel of the shape
+    // a shape twice as large on screen: the same steps of a device pixel
     let half = [0.5, 0.0, 0.0, 0.5];
     let (a, _, _) = pixel(&n, &boxes, [0.1, 30.5], half, None, grey, grey);
-    let (b, _, _) = pixel(&n, &boxes, [0.25, 30.5], half, None, grey, grey);
-    assert!((0..3).all(|i| near(a[i], b[i])), "{a:?} {b:?}");
+    let (b, _, _) = pixel(&n, &boxes, [0.15, 30.5], half, None, grey, grey);
+    assert!((0..3).all(|i| (a[i] - b[i]).abs() < 0.03), "{a:?} {b:?}");
 }
 
 #[test]
@@ -551,6 +540,16 @@ fn a_glass_is_a_record_that_reads_what_is_behind_it() {
     // something under it changes
     assert_eq!(update(&scene(0xFF00_FF00, 30.0, 10.0)), (true, Some(true)));
     assert_eq!(update(&scene(0xFF00_FF00, 30.0, 10.0)), (false, Some(false)));
+    // what is drawn right before it goes (a page that fades out under a
+    // bar), and comes back: a change behind it
+    let without = |x: f32| {
+        let mut dl = scene(0xFF00_FF00, 30.0, x);
+        dl.cmds.remove(1);
+        dl
+    };
+    assert_eq!(update(&without(10.0)), (true, Some(true)));
+    assert_eq!(update(&without(10.0)), (false, Some(false)));
+    assert_eq!(update(&scene(0xFF00_FF00, 30.0, 10.0)), (true, Some(true)));
     // it moves: its own change is not a change behind it (who keeps the
     // backdrop compares the box)
     assert_eq!(update(&scene(0xFF00_FF00, 30.0, 60.0)), (true, Some(false)));

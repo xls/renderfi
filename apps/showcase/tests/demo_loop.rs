@@ -718,9 +718,9 @@ fn glass_cmds(list: &rf_render::DisplayList) -> Vec<rf_render::Glass> {
 }
 
 /// Liquid Glass: the card with renderfi's glass material, in every skin.
-/// It has nine glasses (the large panel, the capsule of three buttons,
-/// the group of two drops, the four lenses of the profiles, the lens
-/// whose size the slider sets, the tab bar); the drops of the group flow
+/// It has ten glasses (the large panel and its button, the capsule of
+/// three buttons, the group of two drops, the four lenses of the
+/// profiles, the lens whose size the slider sets, the tab bar); the drops of the group flow
 /// together and part while their animation runs, and rest apart; Vulkan (when the machine has a device) and the
 /// CPU draw the same picture: at most 1% of the pixels differ by more
 /// than 6 of 255 (edges of text and of the pictures behind the bent rim).
@@ -745,7 +745,7 @@ fn the_liquid_glass_card_in_every_skin() {
             let (list, _) = t.ui().prepare_frame(w as f32, h as f32);
             let found = glass_cmds(list);
             // (the bars of the Liquid Glass skin are glass too)
-            assert!(if skin == "liquid-glass" { found.len() > 9 } else { found.len() == 9 }, "{name}: the panel, the buttons, the group, four profiles, the sized lens and the tab bar: {}", found.len());
+            assert!(if skin == "liquid-glass" { found.len() > 10 } else { found.len() == 10 }, "{name}: the panel and its button, the buttons, the group, four profiles, the sized lens and the tab bar: {}", found.len());
             let group = found.iter().find(|g| g.shapes.len() == 2).unwrap_or_else(|| panic!("{name}: the group of two drops"));
             assert_eq!(group.merge, 18.0);
             let gap = group.shapes[1].rect.x - (group.shapes[0].rect.x + group.shapes[0].rect.width);
@@ -786,7 +786,7 @@ fn the_liquid_glass_demo_shows_its_controls() {
     let glass = |t: &mut T| glass_cmds(t.ui().prepare_frame(w, h).0);
     let before = glass(&mut t);
     let boxes: Vec<_> = before.iter().map(|g| g.shapes.iter().map(|s| s.rect).collect::<Vec<_>>()).collect();
-    assert_eq!(before.len(), 9, "the glass of the demo: {boxes:?}");
+    assert_eq!(before.len(), 10, "the glass of the demo: {boxes:?}");
     let panel = before.iter().find(|g| g.shapes[0].rect.width == 150.0).expect("the panel").clone();
     assert!(panel.spill_amount() > 0.0 && before.iter().filter(|g| g.shapes[0].rect.width == 58.0).all(|g| g.spill_amount() == 0.0), "the panel spills, the lenses not");
     // Clear, then Regular (the segmented control writes the signal lg.variant)
@@ -923,25 +923,26 @@ fn the_glass_reference_scene() {
 /// Pictures of the glass of the Liquid Glass skin to look at, dark and
 /// light, at twice the size: the Liquid Glass demo, and the two dialogs
 /// of the dialog demo (a window with a title bar and a modal alert:
-/// glass with rounded corners, no crease). out/glass-<what>-<scheme>.png,
-/// drawn by Vulkan (by the CPU when the machine has no device).
+/// glass with rounded corners, no crease), at 1x, 1.5x and 2x:
+/// out/glass-<what>-<scheme>-<scale>x-<vulkan|cpu>.png.
 #[test]
 fn pictures_of_the_glass_of_liquid_glass() {
     let mut gpu = rf_vulkan::VulkanRenderer::new(&rf_vulkan::VulkanOptions::default()).ok();
-    let (w, h, scale) = (1280u32, 1100u32, 2.0);
-    let (pw, ph) = ((w as f32 * scale) as u32, (h as f32 * scale) as u32);
+    let (w, h) = (1280u32, 1100u32);
     std::fs::create_dir_all("../../out").ok();
+    // (at the scales of desktops and phones; the CPU too)
     let mut shot = |t: &mut T, name: &str| {
         let (list, fonts) = t.ui().prepare_frame(w as f32, h as f32);
-        let picture = match &mut gpu {
-            Some(g) => g.render_to_surface(list, fonts, pw, ph, scale, 0xFF00_0000).expect("Vulkan renders"),
-            None => {
-                let mut cpu = renderfi::Surface::new(pw, ph);
-                rf_render::FatmapRenderer::new(0).render(list, fonts, &mut cpu, scale, 0xFF00_0000);
-                cpu
+        for scale in [1.0f32, 1.5, 2.0] {
+            let (pw, ph) = ((w as f32 * scale) as u32, (h as f32 * scale) as u32);
+            if let Some(g) = &mut gpu {
+                let v = g.render_to_surface(list, fonts, pw, ph, scale, 0xFF00_0000).expect("Vulkan renders");
+                let _ = v.save(std::path::Path::new(&format!("../../out/glass-{name}-{scale}x-vulkan.png")));
             }
-        };
-        let _ = picture.save(std::path::Path::new(&format!("../../out/glass-{name}.png")));
+            let mut cpu = renderfi::Surface::new(pw, ph);
+            rf_render::FatmapRenderer::new(0).render(list, fonts, &mut cpu, scale, 0xFF00_0000);
+            let _ = cpu.save(std::path::Path::new(&format!("../../out/glass-{name}-{scale}x-cpu.png")));
+        }
     };
     for scheme in [Scheme::Dark, Scheme::Light] {
         let side = if scheme == Scheme::Light { "light" } else { "dark" };

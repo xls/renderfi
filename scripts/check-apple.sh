@@ -33,7 +33,9 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
 done
 # iOS: the device and the simulator (the UIKit backend, Metal, audio, the apps of rf_app::run)
 for target in aarch64-apple-ios aarch64-apple-ios-sim; do
-    if ! rustup target list --installed 2>/dev/null | grep -qx "$target"; then
+    # the target is installed when the toolchain's sysroot has its std
+    # (works without rustup on PATH)
+    if [ ! -d "$("${RUSTC:-rustc}" --print sysroot)/lib/rustlib/$target" ]; then
         echo "== skip $target (rustup target add $target)"
         continue
     fi

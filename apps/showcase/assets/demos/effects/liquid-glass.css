@@ -27,7 +27,7 @@
 
 /* the glass all parts share: the light comes from the controls, and on a
    phone it follows the tilt of the device a little */
-.e-liquid .panel, .e-liquid .popover-glass, .e-liquid .buttons, .e-liquid .drop, .e-liquid .lens, .e-liquid .sized, .e-liquid .tabbar {
+.e-liquid .panel, .e-liquid .open, .e-liquid .popover-glass, .e-liquid .buttons, .e-liquid .drop, .e-liquid .lens, .e-liquid .sized, .e-liquid .tabbar {
   material: liquid-glass; glass-highlight: 0.6; glass-shade: 0.2; glass-dispersion: 0.12;
   glass-light-angle: calc(var(--lg-angle, -45deg) + clamp(-20deg, env(device-tilt-y, 0deg) * 0.5, 20deg));
   glass-light-elevation: calc(var(--lg-elevation, 45deg) - clamp(-15deg, env(device-tilt-x, 0deg) * 0.4, 15deg));
@@ -56,7 +56,13 @@
 .e-liquid .panel { width: 150; height: 220; padding: 14; gap: 8; flex-direction: column; border-radius: 24; box-shadow: 0 10px 28px #00000059 }
 .e-liquid .title { font-size: 15; font-weight: bold; color: inherit }
 .e-liquid .row { font-size: 12; color: inherit }
-.e-liquid .open { margin-top: auto }
+/* the panel's button is a capsule of glass on the glass of the panel, as
+   the buttons of iOS 26 are: no solid fill of the skin's push button */
+.e-liquid .open, .e-liquid .open:hover, .e-liquid .open:active { margin-top: auto; height: 32; border-radius: 16; padding: 0 14;
+  background-color: #ffffff14; background-gradient-to: none; box-shadow: none; color: inherit;
+  material: liquid-glass; glass-profile: circle; glass-tint: #ffffff1a; glass-adapt: 0.2; glass-highlight: 0.7; glass-shade: 0.2; glass-dispersion: 0.1;
+  backdrop-filter: blur(1px) saturate(1.8) }
+.e-liquid .open:active { background-color: #ffffff2b; glass-glow: 0.3 }
 
 /* a popover: it materializes as it comes and goes (glass-presence) */
 .e-liquid .popover-glass { position: absolute; left: 70; top: 120; width: 190; padding: 14; gap: 6; border-radius: 22;

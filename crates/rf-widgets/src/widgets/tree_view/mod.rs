@@ -1691,13 +1691,19 @@ fn new_slot(ui: &mut Ui, body: NodeId, kind: usize, toggles: usize) -> Result<Sl
     Ok(slot)
 }
 
+/// The data scope of the template rows of `tree`: each slot has a scope
+/// below it.
+fn scope_of(tree: NodeId) -> String {
+    format!("rf-tree.t{}-{}", tree.index().unwrap_or(0), tree.generation())
+}
+
 /// A new pooled row built from the template node `template`. Slot `k` of
 /// the view has its own data scope: `{item.x}` in the row reads the path
 /// `<scope>.x`, and showing an item is setting those few values.
 fn template_slot(ui: &mut Ui, tn: &TreeNames, tree: NodeId, body: NodeId, template: NodeId, kind: usize, k: usize) -> Result<Slot, Error> {
     let row = parts::add(ui, body, usize::MAX, "tree-row", "")?;
     ui.set(row, atoms::DISPLAY, atoms::NONE)?;
-    let scope = format!("rf-tree.t{}-{}.s{k}", tree.index().unwrap_or(0), tree.generation());
+    let scope = format!("{}.s{k}", scope_of(tree));
     for n in ui.instantiate_template(template, &scope) {
         ui.append_child(row, n)?;
     }
@@ -2164,7 +2170,14 @@ impl Widgets {
     pub(crate) fn trees_frame(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
         let now = ui.now();
-        self.trees.retain(|t| ui.context().node(t.node).is_some());
+        self.trees.retain(|t| {
+            let alive = ui.context().node(t.node).is_some();
+            if !alive {
+                // (the values of its template rows go with it)
+                ui.forget_data(&scope_of(t.node));
+            }
+            alive
+        });
         for i in 0..self.trees.len() {
             changed |= self.drag_frame(ui, i, now);
             // nothing the view follows changed since its last frame

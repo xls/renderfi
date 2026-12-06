@@ -997,3 +997,28 @@ fn names_with_the_same_hash_are_told_apart() {
     check(&ui, &|_| true);
     assert_eq!(ui.signal_stats().signals, ui.data_paths().len());
 }
+
+/// `forget_data` takes away a scope and every path below it. The signals
+/// that nothing reads are freed at the next flush; the ones a node still
+/// reads stay (with no value), and computed signals stay.
+#[test]
+fn forget_data_frees_a_scope() {
+    let mut ui = Ui::with_threads(1);
+    load(&mut ui, r#"<box><text id="a" text={w.s1.label}/></box>"#);
+    for (p, v) in [("w.s0.size", "1"), ("w.s0.name", "x"), ("w.s1.label", "Ada"), ("w", "top"), ("wide.k", "other")] {
+        ui.set_data(p, v);
+    }
+    ui.set_computed("w.total", "1 + 1").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(text(&ui, "a"), "Ada");
+    ui.forget_data("w");
+    ui.update(400.0, 300.0);
+    let paths = ui.data_paths();
+    assert!(!paths.iter().any(|p| p.starts_with("w.s0") || p == "w"), "{paths:?}");
+    assert_eq!(ui.data("wide.k"), Some(&Value::from("other")), "a path that only starts with the same letters stays");
+    assert_eq!(ui.data("w.s1.label"), None);
+    assert!(paths.iter().any(|p| p == "w.s1.label"), "a node still reads it");
+    assert!(paths.iter().any(|p| p == "w.total"), "computed signals stay");
+    assert_eq!(text(&ui, "a"), "");
+    assert_eq!(ui.signal_stats().signals, paths.len());
+}

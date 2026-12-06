@@ -588,7 +588,8 @@ pub struct DamageTracker {
     /// The records of this frame that read what is behind them, in order.
     readers: Vec<Reader>,
     /// Scratch of the diff: the box of each record that came, went or
-    /// changed, with the place in the new frame it is drawn before or at.
+    /// changed, with its place in the new frame (see [`at_item`] and
+    /// [`before_item`]).
     changes: Vec<(u32, PixelRect)>,
     /// See [`DamageTracker::set_targets_change`].
     targets_change: bool,
@@ -943,10 +944,10 @@ impl DamageTracker {
             let item = self.readers[i].item;
             let region = self.items[item as usize].bounds;
             let own = !self.readers[i].reads_only;
-            let changed = self.changes.iter().any(|(at, r)| (*at < item || (own && *at == item)) && r.intersects(&region));
+            let changed = self.changes.iter().any(|(at, r)| (*at < at_item(item) || (own && *at == at_item(item))) && r.intersects(&region));
             self.readers[i].changed = changed;
-            if changed && !self.changes.contains(&(item, region)) {
-                self.changes.push((item, region));
+            if changed && !self.changes.contains(&(at_item(item), region)) {
+                self.changes.push((at_item(item), region));
             }
         }
     }
@@ -1026,7 +1027,7 @@ impl DamageTracker {
                     add_rect(&mut rects, a.bounds);
                     add_rect(&mut rects, b.bounds);
                     if track {
-                        changes.extend([(head + i, a.bounds), (head + i, b.bounds)].map(|(at, r)| (at as u32, r)));
+                        changes.extend([(head + i, a.bounds), (head + i, b.bounds)].map(|(at, r)| (at_item(at as u32), r)));
                     }
                 }
             }
@@ -1074,7 +1075,7 @@ impl DamageTracker {
                 if !found {
                     add_rect(&mut rects, item.bounds);
                     if track {
-                        changes.push(((head + i) as u32, item.bounds));
+                        changes.push((at_item((head + i) as u32), item.bounds));
                     }
                 }
             }
@@ -1088,7 +1089,7 @@ impl DamageTracker {
                 let mut next = (head + new.len()) as u32;
                 for (item, matched) in old.iter().zip(&self.matched).rev() {
                     match *matched {
-                        NONE => changes.push((next, item.bounds)),
+                        NONE => changes.push((before_item(next), item.bounds)),
                         place => next = head as u32 + place,
                     }
                 }
@@ -1098,6 +1099,20 @@ impl DamageTracker {
         self.rects = rects;
         self.changes = changes;
     }
+}
+
+/// The place of a change in the record `item` of the new frame, in the
+/// order of [`DamageTracker::changes`]: after what went before it.
+fn at_item(item: u32) -> u32 {
+    item * 2 + 1
+}
+
+/// The place of a record that went and was drawn before the record `item`
+/// of the new frame. A glass reads what went right before it (a page that
+/// fades out under a bar): it is before the glass, not at it, so a glass
+/// that only reads (`Reader::reads_only`) sees it.
+fn before_item(item: u32) -> u32 {
+    item * 2
 }
 
 /// The pixels a merge of `a` and `b` adds that are in neither.
