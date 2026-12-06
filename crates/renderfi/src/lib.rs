@@ -1703,6 +1703,9 @@ impl Ui {
     pub fn update(&mut self, width: f32, height: f32) -> FrameStats {
         rf_trace::zone!("ui.update");
         let _start = rf_trace::startup::span("ui update");
+        // (the shared style tables keep the values this update makes until
+        // the frame pinned the ones its boxes hold)
+        let _work = rf_core::intern::Work::begin();
         if self.memory_log.is_some() {
             self.memory_log_tick();
         }

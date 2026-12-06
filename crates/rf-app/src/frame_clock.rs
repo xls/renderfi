@@ -179,6 +179,8 @@ pub struct FrameClock {
     max_fps: Option<u32>,
     /// With a cap: an animation gets no frame before this time.
     not_before: Option<Instant>,
+    /// The time the clock reads instead of the system's ([`FrameClock::set_time`]).
+    time: Option<Instant>,
 }
 
 /// `RF_MAX_FPS=n`: the cap of every clock that is not given one.
@@ -239,6 +241,18 @@ impl FrameClock {
         self.max_fps
     }
 
+    /// Tests: the clock reads `at` as the time now, instead of the
+    /// system's clock (the cap, the timers, the frame times it notes);
+    /// `None`: the system's clock again. A test that moves it on runs the
+    /// same on a fast machine and on a slow one.
+    pub fn set_time(&mut self, at: Option<Instant>) {
+        self.time = at;
+    }
+
+    fn now(&self) -> Instant {
+        self.time.unwrap_or_else(Instant::now)
+    }
+
     /// A clock that never asks the display: every [`FrameClock::begin`]
     /// says "draw now", and a timer of 8 ms stands in while the UI
     /// animates. The numbers ([`FrameStats`]) are still kept, so the two
@@ -254,7 +268,8 @@ impl FrameClock {
     /// the latency numbers.
     pub fn event(&mut self, window: pf::WindowId, event: &pf::Event) -> bool {
         if crate::add_in::claim(Some(window), event) {
-            self.input_at.get_or_insert_with(Instant::now);
+            let now = self.now();
+            self.input_at.get_or_insert(now);
             return true;
         }
         if event.window() != window {
@@ -289,7 +304,8 @@ impl FrameClock {
             | pf::Event::Autofill { .. }
             | pf::Event::ImePreedit { .. }
             | pf::Event::ImeFinish { .. } => {
-                self.input_at.get_or_insert_with(Instant::now);
+                let now = self.now();
+                self.input_at.get_or_insert(now);
                 false
             }
             _ => false,
@@ -313,7 +329,7 @@ impl FrameClock {
         if renderer.busy() {
             return false; // (the render thread wakes the loop when it is free)
         }
-        let now = Instant::now();
+        let now = self.now();
         if self.tick.is_none() {
             if self.waiting {
                 return false;
@@ -355,7 +371,7 @@ impl FrameClock {
     /// sleeps until an event or [`FrameClock::timeout`].
     pub fn end(&mut self, window: &mut pf::Window, renderer: &mut Renderer, ui: &Ui, drew: bool) {
         let Some(time) = self.tick.take() else { return };
-        let now = Instant::now();
+        let now = self.now();
         let paced = !matches!(time.source, pf::FrameSource::Unpaced);
         if drew {
             self.note_drawn(time, now, paced, window.frame_count());
@@ -406,7 +422,8 @@ impl FrameClock {
     /// [`FrameClock::end`]) or the UI's add-ins want a turn. Add it to the
     /// loop's other timeouts.
     pub fn timeout(&self) -> Option<Duration> {
-        [self.retry_at, self.add_ins_wake].into_iter().flatten().min().map(|at| at.saturating_duration_since(Instant::now()))
+        let now = self.now();
+        [self.retry_at, self.add_ins_wake].into_iter().flatten().min().map(|at| at.saturating_duration_since(now))
     }
 
     /// A timeout of the UI (`Ui::next_frame_in`, in seconds) as a timeout

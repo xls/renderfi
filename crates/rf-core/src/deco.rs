@@ -175,10 +175,6 @@ pub(crate) fn more_shadows_len() -> usize {
     MORE_SHADOWS.len()
 }
 
-pub(crate) fn advance_shadows_clock(seconds: f64) {
-    MORE_SHADOWS.advance_clock(seconds);
-}
-
 impl TextShadows {
     pub const NONE: TextShadows = TextShadows { first: [TextShadow { dx: 0.0, dy: 0.0, blur: 0.0, color: 0 }; 2], more: 0 };
 

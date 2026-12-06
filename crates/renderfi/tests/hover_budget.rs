@@ -2,13 +2,15 @@
 //! cost, from the input to the frame the GPU gets. The test fails when a
 //! change makes a hover frame cost more.
 //!
-//! Most limits are counts, so they hold on any machine: nodes styled,
+//! The limits are counts, so they hold on any machine: nodes styled,
 //! instances made again by the GPU builder, bytes of instance data that
-//! change, pixels of the window that are drawn again. The time limit is
-//! wide (other work runs on the test machines) and is checked on the
-//! median of many frames, in release builds only.
+//! change, pixels of the window that are drawn again. The time of a frame
+//! is printed; its limit is checked by an ignored test, on a quiet
+//! machine (other work on a test machine makes any time limit fail now
+//! and then):
 //!
 //!   cargo test --release -p renderfi --test hover_budget -- --nocapture
+//!   cargo test --release -p renderfi --test hover_budget -- --ignored --nocapture
 //!
 //! No window and no GPU: the frame is built by `rf_render::gpu::Builder`,
 //! the part of the GPU renderers that is the same for every GPU API.
@@ -33,7 +35,8 @@ const CHANGED_BYTES: usize = 6 * 1024;
 /// The share of the window's pixels that are drawn again: two rows.
 const DAMAGE: f64 = 0.03;
 /// Microseconds for input, update, display list and GPU builder together
-/// (median, release build). A hover frame takes about 25 here.
+/// (median, release build; the ignored test). A hover frame takes about
+/// 25 here.
 const MICROS: f64 = 400.0;
 
 const STYLE: &str = r#"
@@ -61,6 +64,22 @@ fn markup() -> String {
 
 #[test]
 fn a_hover_frame_stays_inside_its_budget() {
+    hover_frames();
+}
+
+/// The time budget, on a quiet machine.
+#[test]
+#[ignore = "a time limit: run it on a quiet machine with --ignored"]
+fn a_hover_frame_is_fast() {
+    let median = hover_frames();
+    if !cfg!(debug_assertions) {
+        assert!(median <= MICROS, "a hover frame takes {median:.1} us (median of 300), the budget is {MICROS} us");
+    }
+}
+
+/// 300 hover frames, each checked against the count budgets. Returns the
+/// median time of a frame in microseconds.
+fn hover_frames() -> f64 {
     let mut ui = Ui::with_threads(0);
     ui.set_time(0.0);
     ui.set_stylesheet("app", STYLE).unwrap();
@@ -119,7 +138,5 @@ fn a_hover_frame_stays_inside_its_budget() {
         DAMAGE * 100.0
     );
     assert!(worst.0 > 0 && worst.2 > 0 && worst.3 > 0.0, "the hover changed nothing: the test tests nothing");
-    if !cfg!(debug_assertions) {
-        assert!(median <= MICROS, "a hover frame takes {median:.1} us (median of 300), the budget is {MICROS} us");
-    }
+    median
 }
