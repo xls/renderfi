@@ -1207,6 +1207,8 @@ struct FrameZones {
     pending: bool,
     /// The CPU clock just before the frame was submitted.
     submit_ns: u64,
+    /// The number of the submit (`GpuZones::submits`): the order of the frames.
+    submit: u64,
     /// The CPU frame that recorded it (`rf_trace::frame_number`).
     frame: u64,
     /// When the CPU saw the frame done, if a wait for it blocked (CPU ns).
@@ -1230,6 +1232,8 @@ pub struct GpuZones {
     frames: Vec<FrameZones>,
     /// Places frames that have no clock pair.
     submit_clock: SubmitClock,
+    /// Frames submitted so far.
+    submits: u64,
     /// All of this renderer's work is a tool's (see [`GpuZones::set_tool`]).
     tool: bool,
 }
@@ -1245,6 +1249,7 @@ impl GpuZones {
             tool_lane: Lane::new("GPU tools", LaneKind::GpuTool),
             frames: (0..frames).map(|_| FrameZones::default()).collect(),
             submit_clock: SubmitClock::default(),
+            submits: 0,
             tool: false,
         }
     }
@@ -1333,10 +1338,12 @@ impl GpuZones {
     /// The frame in `slot` was given to the GPU. `submit_ns`: the CPU clock
     /// just before the submit call (the GPU cannot start before it).
     pub fn submitted_at(&mut self, slot: usize, submit_ns: u64) {
+        self.submits += 1;
         let frame = &mut self.frames[slot];
         frame.pending = frame.active && frame.used > 0;
         frame.active = false;
         frame.submit_ns = submit_ns;
+        frame.submit = self.submits;
     }
 
     /// The CPU waited for the frame in `slot` and saw it done at `ns`.
@@ -1359,9 +1366,13 @@ impl GpuZones {
         frame.pending.then_some(frame.used)
     }
 
-    /// Slots, to loop over in a `collect`.
-    pub fn slots(&self) -> usize {
-        self.frames.len()
+    /// The slot of the oldest frame with results to read that was submitted
+    /// after the frame `after` (0: any), and its number. A `collect` reads
+    /// the frames in this order: frames are placed one after the other, so
+    /// a frame is never read before an older one (the order of the slots
+    /// is not the order of the frames).
+    pub fn oldest_pending(&self, after: u64) -> Option<(usize, u64)> {
+        self.frames.iter().enumerate().filter(|(_, f)| f.pending && f.submit > after).min_by_key(|(_, f)| f.submit).map(|(slot, f)| (slot, f.submit))
     }
 
     /// The results of the frame in `slot` are lost: do not wait for them.

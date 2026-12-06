@@ -176,7 +176,11 @@ impl Timing {
     /// GPU lane. Never waits: a frame that is not ready is tried again later.
     pub fn collect(&mut self, gpu: &Gpu) {
         let Some(t) = &mut self.0 else { return };
-        for slot in 0..t.zones.slots() {
+        // oldest first; a frame that is not ready stops the read (the
+        // frames after it wait their turn)
+        let mut after = 0;
+        while let Some((slot, submit)) = t.zones.oldest_pending(after) {
+            after = submit;
             let Some(used) = t.zones.pending(slot) else { continue };
             t.results.resize(used as usize, 0);
             let size = used as usize * 8;
@@ -185,7 +189,7 @@ impl Timing {
                 (gpu.fns.vkGetQueryPoolResults)(gpu.device, t.pool, slot as u32 * QUERIES, used, size, t.results.as_mut_ptr().cast(), 8, VK_QUERY_RESULT_64_BIT)
             };
             match result {
-                VK_NOT_READY => {}
+                VK_NOT_READY => break,
                 VK_SUCCESS => t.zones.emit(slot, &t.results),
                 _ => t.zones.discard(slot),
             }

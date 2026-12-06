@@ -133,10 +133,14 @@ impl Timing {
     /// GPU lane. Never waits: a frame that is not ready is tried again later.
     pub fn collect(&mut self, gpu: &Gpu) {
         let Some(t) = &mut self.0 else { return };
-        for slot in 0..t.zones.slots() {
+        // oldest first; a frame that is not done stops the read (the
+        // frames after it wait their turn)
+        let mut after = 0;
+        while let Some((slot, submit)) = t.zones.oldest_pending(after) {
+            after = submit;
             let Some(used) = t.zones.pending(slot) else { continue };
             if !gpu.reached(t.done[slot]) {
-                continue;
+                break;
             }
             let start = slot * QUERIES as usize * 8;
             let bytes = &t.results.bytes()[start..start + used as usize * 8];
