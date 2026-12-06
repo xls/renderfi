@@ -1343,12 +1343,11 @@ fn glass_matches() {
 /// the same shape, on the CPU and on the GPU, at the scales of desktops.
 /// A white glass (a full white tint, no lights, no shade) covers each
 /// pixel as much as the box does. A lit glass over a plain grey has no
-/// stairs on its edge: the colour of an edge pixel, without the grey that
-/// shows through it, is near the colour of the edge pixels next to it.
-/// (The steep rim of the squircle in the outermost pixel once made it
-/// bright or dark by where the pixel's center fell: steps of 130 of 255.
-/// Measured now on the CPU and on Vulkan, with the bloom of the rim: 10
-/// at most.)
+/// stairs on its edge: an edge pixel is near the edge pixels next to it
+/// that the shape covers as much (within a tenth). (The steep rim of the
+/// squircle in the outermost pixel once made it bright or dark by where
+/// the pixel's center fell: steps of 130 of 255. See also
+/// `glass_edges_at_1x_are_as_smooth_as_a_supersampled_picture`.)
 #[test]
 fn glass_edges_are_as_smooth_as_a_rounded_box() {
     use rf_render::{FatmapRenderer, Glass, Surface};
@@ -1404,24 +1403,27 @@ fn glass_edges_are_as_smooth_as_a_rounded_box() {
             // two differ by up to a tenth of a pixel)
             eprintln!("{what}: the white glass and the box differ by {} at most", worst.0);
             assert!(worst.0 <= 32.0, "{what}: the white glass covers ({}, {}) {} of 255 more or less than the box", worst.1, worst.2, worst.0);
-            // the lit glass: the colour of each edge pixel without the grey
-            // behind it (per channel), next to its neighbours on the edge
-            // (the coverage is the white glass's: the lit one has the same).
-            // The pixels whose center is inside: on the others the bloom of
-            // the rim lightens the grey too.
+            // the lit glass: each edge pixel next to its neighbours on the
+            // edge that the shape covers as much (the coverage is the white
+            // glass's: the lit one has the same; the bloom of the rim out of
+            // the shape lightens the grey of both alike)
             let edge = |x: u32, y: u32| {
                 let c = channel(&white, x, y, 1) / 255.0;
-                (0.55..0.97).contains(&c).then(|| [0, 1, 2].map(|i| GREY as f32 + (channel(&lit, x, y, i) - GREY as f32) / c))
+                (0.05..0.97).contains(&c).then(|| ([0, 1, 2].map(|i| channel(&lit, x, y, i)), c))
             };
             let mut worst = (0.0f32, 0, 0);
             let mut pixels = 0;
             for y in 1..size.1 - 1 {
                 for x in 1..size.0 - 1 {
-                    let Some(v) = edge(x, y) else { continue };
+                    let Some((v, c)) = edge(x, y) else { continue };
                     pixels += 1;
                     for (dx, dy) in [(1i32, 0i32), (0, 1), (1, 1), (1, -1)] {
-                        let Some(u) = edge((x as i32 + dx) as u32, (y as i32 + dy) as u32) else { continue };
-                        let d = (0..3).map(|i| (v[i] - u[i]).abs()).fold(0.0, f32::max);
+                        let Some((u, cu)) = edge((x as i32 + dx) as u32, (y as i32 + dy) as u32) else { continue };
+                        if (c - cu).abs() > 0.1 {
+                            continue;
+                        }
+                        // (less what the coverage that differs explains)
+                        let d = (0..3).map(|i| (v[i] - u[i]).abs()).fold(0.0, f32::max) - 255.0 * (c - cu).abs();
                         if d > worst.0 {
                             worst = (d, x, y);
                         }
