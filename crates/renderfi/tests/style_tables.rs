@@ -2,12 +2,12 @@
 //! small under an animation that makes a new value in every frame, and
 //! every frame shows the right value.
 //!
-//! The test moves the clock of the tables on with the UI's clock, so an
-//! hour of animation runs in seconds. It is alone in its test binary: the
-//! tables belong to the process.
+//! The tables count sweeps, not time, so an hour of animation runs in
+//! seconds. It is alone in its test binary: the tables belong to the
+//! process.
 
 use renderfi::Ui;
-use renderfi::style::{advance_shared_tables_clock, shared_table_sizes};
+use renderfi::style::shared_table_sizes;
 
 #[test]
 fn an_animated_font_axis_keeps_the_style_tables_small_for_an_hour() {
@@ -36,7 +36,6 @@ fn an_animated_font_axis_keeps_the_style_tables_small_for_an_hour() {
     for f in 1..=frames {
         let t = f as f64 / 60.0;
         ui.set_time(t);
-        advance_shared_tables_clock(1.0 / 60.0);
         ui.update(300.0, 100.0);
         let sizes = shared_table_sizes();
         for (m, s) in most.iter_mut().zip(sizes) {
