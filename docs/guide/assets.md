@@ -374,7 +374,7 @@ decoded: `ui.image_state(src)` gives `Decoded`, `Dropped` (only the
 preview and the file are left), `Loading`, `Failed` or `Missing`. It is
 cheap. C: `rfGetImageState`.
 
-`ui.assets_pending()` and `ui.images_loading()` do not count the held pictures far from the screen, so "wait until everything is loaded" ends when the screen is complete.
+`ui.assets_pending()` and `ui.images_loading()` do not count the pictures far from the screen that the cache holds back (while it is half full), so "wait until everything is loaded" ends when the screen is complete. A decode of a picture far from the screen that runs, or will run because the cache has room, counts: it ends later and changes the picture of its node, so a wait that left it out would end too soon.
 
 On the web there are no threads: the decodes run in `update`, the best first, for a few milliseconds per frame (`next_frame_in` asks for the next frame while decodes wait), so scrolling stays smooth while pictures come in.
 

@@ -110,6 +110,24 @@ fn visible_pictures_decode_first_then_near_then_the_rest() {
     assert_eq!((s.images, s.decodes, s.queued, s.held), (12, 12, 0, 0));
 }
 
+/// A wait for `images_loading() == 0` ends when every decode that will
+/// run has run: also those of pictures far from the view while the cache
+/// has room (they decode, and change their nodes, after the near ones).
+#[test]
+fn far_pictures_that_will_decode_count_as_loading() {
+    let (mut ui, _, _) = column(12, 20, 20, 0);
+    // (one decode per update: the slice is spent after the first)
+    ui.set_image_time_slice(std::time::Duration::ZERO);
+    ui.update(200.0, 100.0);
+    let mut updates = 0;
+    while ui.images_loading() > 0 && updates < 100 {
+        ui.update(200.0, 100.0);
+        updates += 1;
+    }
+    let s = ui.image_stats();
+    assert_eq!((s.decoded, s.queued, s.held), (12, 0, 0), "after {updates} updates: {s:?}");
+}
+
 #[test]
 fn the_rest_waits_while_the_cache_is_half_full() {
     let (mut ui, log, _) = column(12, 20, 20, 0);

@@ -4,7 +4,7 @@
 //! dropped before they start (image decodes). The threads start with the
 //! first job and end when the pool or queue is dropped.
 
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 pub use rf_util::pool::Pool;
@@ -17,11 +17,13 @@ type Task = Box<dyn FnOnce() + Send>;
 pub struct Ticket {
     priority: AtomicU32,
     cancel: rf_image::CancelToken,
+    /// A worker took the job: it finishes whatever its priority is now.
+    started: AtomicBool,
 }
 
 impl Ticket {
     pub fn new(priority: u32) -> Arc<Ticket> {
-        Arc::new(Ticket { priority: AtomicU32::new(priority), cancel: rf_image::CancelToken::new() })
+        Arc::new(Ticket { priority: AtomicU32::new(priority), cancel: rf_image::CancelToken::new(), started: AtomicBool::new(false) })
     }
 
     pub fn priority(&self) -> u32 {
@@ -41,6 +43,11 @@ impl Ticket {
 
     pub fn is_cancelled(&self) -> bool {
         self.cancel.is_cancelled()
+    }
+
+    /// A worker took the job (it runs, or ran).
+    pub fn started(&self) -> bool {
+        self.started.load(Ordering::Relaxed)
     }
 
     /// The flag decoders look at.
@@ -83,7 +90,9 @@ impl Jobs {
             .filter(|(_, j)| !hold || j.ticket.priority() < HELD)
             .min_by_key(|(_, j)| (j.ticket.priority(), j.seq))
             .map(|(i, _)| i)?;
-        Some(self.waiting.swap_remove(best))
+        let job = self.waiting.swap_remove(best);
+        job.ticket.started.store(true, Ordering::Relaxed);
+        Some(job)
     }
 }
 
@@ -162,6 +171,11 @@ impl Queue {
     /// Tell sleeping workers to look again (priorities changed).
     pub fn poke(&self) {
         self.shared.wake.notify_all();
+    }
+
+    /// Jobs at [`HELD`] priority or above wait now (see [`Queue::set_fill`]).
+    pub fn holds(&self) -> bool {
+        self.shared.held()
     }
 
     /// Jobs that run now.

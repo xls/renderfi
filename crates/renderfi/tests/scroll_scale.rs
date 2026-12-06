@@ -132,23 +132,15 @@ fn work(files: &Mem, n: usize, shape: Shape, frames: usize) -> Work {
     // The pictures are decoded on worker threads, and every picture must
     // be decoded before the frames that count: one that comes during them
     // is laid out and placed in the frame it comes in, at a time that
-    // depends on the load of the machine. A decode that started while its
-    // card was near the view goes on after the card left it (it is held,
-    // and `images_loading` does not count it), so all 8 files are warmed
-    // and the waits end only when all 8 are decoded and no decode runs.
-    // The waits do not move the UI's clock: the frames that count start
-    // at the same time on any machine.
-    for k in 0..8 {
-        ui.warm_image(&format!("p/{k}.jpg"), None).unwrap();
-    }
+    // depends on the load of the machine. `images_loading` counts every
+    // decode that will end, also one of a card that left the view while
+    // it ran. The waits do not move the UI's clock: the frames that count
+    // start at the same time on any machine.
     let settle = |ui: &mut Ui, frame: &mut dyn FnMut(&mut Ui) -> (renderfi::FrameStats, renderfi::FrameStats, usize)| {
         for _ in 0..4 {
             frame(ui);
         }
-        let busy = |ui: &Ui| {
-            let s = ui.image_stats();
-            ui.images_loading() > 0 || ui.assets_pending() > 0 || s.running > 0 || s.decoded < 8
-        };
+        let busy = |ui: &Ui| ui.images_loading() > 0 || ui.assets_pending() > 0;
         let end = rf_util::time::Instant::now() + std::time::Duration::from_secs(20);
         while busy(ui) && rf_util::time::Instant::now() < end {
             std::thread::sleep(std::time::Duration::from_millis(1));
