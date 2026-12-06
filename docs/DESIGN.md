@@ -3510,7 +3510,7 @@ frame made in full. Code: `rf-render/src/gpu/keep.rs` (the builder) and
   the same pixels (19,200 frames over 8 seeds in the long run).
   `renderfi/tests/hover_budget.rs` fails when a hover frame costs more
   than its budget: nodes styled, instances made again, bytes changed,
-  pixels drawn again, and the time.
+  pixels drawn again (the time: an ignored test, `--ignored`).
 
 Numbers are in `docs/perf-log.md`, section 6.
 
