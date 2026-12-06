@@ -1643,3 +1643,92 @@ fn the_colour_next_to_a_glass_spills_as_on_the_cpu() {
     let _ = gpu.render_to_surface(&scene(0xFF20_FF20), &none, 400, 260, 1.0, CLEAR).expect("the GPU renders");
     assert!(gpu.stats().build.steps > 1);
 }
+
+/// The glass of a dark skin over dark pages at the scale of a desktop
+/// (1, 1.25, 1.5) is as smooth as the same picture drawn 4 times as large
+/// and made small again (the mean of each 4 x 4 block: a picture with no
+/// aliasing). A round button, a tab bar and a segmented control, with a
+/// light rim and its bloom, over black, over near black and over a hard
+/// edge of colour (pressed into the rim by the lens), on the CPU and on
+/// the GPU. Stairs on a curved edge (a rim line that a pixel gets or not
+/// by where its center falls, a hard edge of the backdrop read at one
+/// point) differ from the smooth picture by much; a smooth edge differs
+/// by little. (Measured on the CPU and on Vulkan: the worst pixel differs
+/// by 40 of 255, where the lens presses the hard orange edge into the rim,
+/// the 99th percentile by 10. With one sample per pixel the CPU differed
+/// by 65, the 99th percentile by 21.) `RF_GPU_KEEP=1` keeps the pictures
+/// in out/gpu.
+#[test]
+fn glass_edges_at_1x_are_as_smooth_as_a_supersampled_picture() {
+    use rf_render::{FatmapRenderer, Glass, GlassProfile, Surface};
+    let mut gpu = renderer();
+    let (w, h) = (300.0f32, 120.0f32);
+    let scene = || {
+        let mut dl = DisplayList::new();
+        // black, near black, and a hard orange block
+        dl.rect(Rect::new(0.0, 0.0, 150.0, h), 0.0, Fill::Solid(0xFF00_0000));
+        dl.rect(Rect::new(150.0, 0.0, 150.0, h), 0.0, Fill::Solid(0xFF10_1012));
+        dl.rect(Rect::new(40.0, 0.0, 70.0, 40.3), 14.0, Fill::Solid(0xFFE8_7A2C));
+        let dark = |shapes, profile| Glass { shapes, profile, tint: 0x401C_1C1E, adapt: 0.5, highlight: 0.7, shade: 0.25, dispersion: 0.12, refraction: 0.85, filter: filter([FilterOp::Blur(0.6), FilterOp::Color(ColorMatrix::saturate(1.9))]), ..Glass::default() };
+        // a round button and a tab bar, off the pixel grid
+        dl.glass(dark(vec![shape(10.3, 30.6, 44.0, 44.0, 22.0)], GlassProfile::Circle));
+        dl.glass(dark(vec![shape(64.7, 28.2, 220.0, 56.0, 28.0)], GlassProfile::Circle));
+        // a segmented control: the squircle
+        dl.glass(dark(vec![shape(160.4, 92.3, 120.0, 24.0, 12.0)], GlassProfile::Squircle));
+        dl
+    };
+    let none = FontCollection::new();
+    let dl = scene();
+    let mut worst_all = 0.0f32;
+    for scale in [1.0f32, 1.25, 1.5] {
+        let size = ((w * scale).round() as u32, (h * scale).round() as u32);
+        let big = (size.0 * 4, size.1 * 4);
+        for on_gpu in [false, true] {
+            let what = format!("{} at {scale}", if on_gpu { "the GPU" } else { "the CPU" });
+            let mut draw = |s: f32, (pw, ph): (u32, u32)| -> Option<Surface> {
+                if on_gpu {
+                    Some(gpu.as_mut()?.render_to_surface(&dl, &none, pw, ph, s, CLEAR).expect("the GPU renders"))
+                } else {
+                    let mut out = Surface::new(pw, ph);
+                    FatmapRenderer::new(0).render(&dl, &none, &mut out, s, CLEAR);
+                    Some(out)
+                }
+            };
+            let (Some(small), Some(large)) = (draw(scale, size), draw(scale * 4.0, big)) else { continue };
+            let channel = |p: u32, c: u32| ((p >> (c * 8)) & 0xFF) as f32;
+            let mut diffs = Vec::new();
+            for y in 0..size.1 {
+                for x in 0..size.0 {
+                    let mut mean = [0.0f32; 4];
+                    for j in 0..4 {
+                        for i in 0..4 {
+                            let p = large.pixel(x * 4 + i, y * 4 + j);
+                            for (c, m) in mean.iter_mut().enumerate() {
+                                *m += channel(p, c as u32) / 16.0;
+                            }
+                        }
+                    }
+                    let p = small.pixel(x, y);
+                    diffs.push(((0..4).map(|c| (channel(p, c) - mean[c as usize]).abs()).fold(0.0, f32::max), x, y));
+                }
+            }
+            if rf_util::env::on("RF_GPU_KEEP") {
+                let dir = common::out_dir();
+                std::fs::create_dir_all(&dir).unwrap();
+                let tag = format!("edge-1x-{}-{scale}", if on_gpu { "gpu" } else { "fatmap" });
+                small.save(&dir.join(format!("{tag}.png"))).unwrap();
+                large.save(&dir.join(format!("{tag}-4x.png"))).unwrap();
+            }
+            diffs.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let (worst, p99) = (diffs[0], diffs[diffs.len() / 100].0);
+            eprintln!("{what}: the worst pixel differs by {} at ({}, {}), the 99th percentile by {p99}", worst.0, worst.1, worst.2);
+            worst_all = worst_all.max(worst.0);
+            assert!(worst.0 <= WORST_1X && p99 <= P99_1X, "{what}: the glass differs from the supersampled picture by {} at ({}, {}), 99th percentile {p99}", worst.0, worst.1, worst.2);
+        }
+    }
+    eprintln!("worst of all: {worst_all}");
+}
+
+/// The limits of `glass_edges_at_1x_are_as_smooth_as_a_supersampled_picture`.
+const WORST_1X: f32 = 48.0;
+const P99_1X: f32 = 13.0;
