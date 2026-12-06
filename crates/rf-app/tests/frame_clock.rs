@@ -404,8 +404,11 @@ fn the_profiler_gets_the_frames_and_their_numbers() {
 /// frame after input does not.
 #[test]
 fn a_frame_rate_cap_holds_the_frames_of_an_animation_but_not_input() {
-    // (no virtual clock: the cap is in real time. 5 frames a second.)
+    // (no virtual clock: the cap is in the clock's time, which the test
+    // holds and moves on. 5 frames a second.)
     let mut app = App::open(AppOptions { max_animation_fps: Some(5), ..options(false) }, false);
+    let start = renderfi::time::Instant::now();
+    app.win.clock.set_time(Some(start));
     assert_eq!(app.win.clock.max_fps(), Some(5));
     app.set_wide(true);
     assert_eq!(app.turn(), (0, true), "the first frame of the animation is drawn at once");
@@ -419,8 +422,11 @@ fn a_frame_rate_cap_holds_the_frames_of_an_animation_but_not_input() {
     app.win.event(&pf::Event::PointerMoved { window, x: 20.0, y: 20.0 });
     assert_eq!(app.turn(), (0, true), "a frame after input starts at once");
     assert_eq!(app.turn(), (0, false), "and the animation waits again");
+    // not before its time, however long the turns take
+    app.win.clock.set_time(Some(start + Duration::from_millis(150)));
+    assert_eq!(app.turn(), (0, false));
     // when the time has come the animation goes on
-    std::thread::sleep(Duration::from_millis(210));
+    app.win.clock.set_time(Some(start + Duration::from_millis(210)));
     assert_eq!(app.turn(), (0, true));
     assert_eq!(app.win.clock.stats().missed, 0, "frames left out by the cap are not missed frames");
     // without a cap every turn draws again
