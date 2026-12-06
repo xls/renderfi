@@ -176,6 +176,9 @@ pub struct Router {
     current: Option<Match>,
     /// The `route.params.*` and `route.query.*` paths set last time.
     data_paths: Vec<String>,
+    /// The `<route>` nodes read from the markup (out of the tree): their
+    /// templates are the content of the routes.
+    owned: Vec<NodeId>,
     restore: Option<Restore>,
     /// Levels that wait for their outlet (content from a URL).
     pending: Option<Match>,
@@ -210,6 +213,7 @@ impl Router {
             mounted: Vec::new(),
             current: None,
             data_paths: Vec::new(),
+            owned: Vec::new(),
             restore: None,
             pending: None,
             navigations: Vec::new(),
@@ -292,11 +296,32 @@ impl Router {
         for k in kids {
             if ui.context().node(k).is_some_and(|n| n.ty == route_ty) {
                 let _ = ui.context_mut().detach(k);
-                list.push(read_route(ui, k, route_ty));
+                list.push(read_route(ui, k, route_ty, &mut self.owned));
             }
         }
         self.table = RouteTable::from_routes(list);
         self.table.len()
+    }
+
+    /// The router is done (its page goes away): the content it built and
+    /// the `<route>` nodes it took out of the tree are destroyed, and the
+    /// tokens of the routes end. Without this the route nodes stay in the
+    /// `Ui` after the router is dropped.
+    pub fn close(&mut self, ui: &mut Ui) {
+        self.unmount_from(ui, 0);
+        let owned = std::mem::take(&mut self.owned);
+        if !owned.is_empty() {
+            // (a table from the markup: start reads it again; a table made
+            // in code stays)
+            self.table = RouteTable::new();
+        }
+        for n in owned {
+            if ui.context().node(n).is_some() {
+                let _ = ui.destroy(n);
+            }
+        }
+        self.current = None;
+        self.started = false;
     }
 
     // ---- moving ----------------------------------------------------------
@@ -891,7 +916,10 @@ impl Router {
 }
 
 /// Read one `<route>` element (and its nested ones) into a [`Route`].
-fn read_route(ui: &mut Ui, node: NodeId, route_ty: renderfi::TypeId) -> Route {
+/// The route nodes go into `owned`: they are out of the tree and the
+/// router destroys them at [`Router::close`].
+fn read_route(ui: &mut Ui, node: NodeId, route_ty: renderfi::TypeId, owned: &mut Vec<NodeId>) -> Route {
+    owned.push(node);
     let text = |ui: &Ui, p: &str| ui.get(node, p).ok().and_then(|v| v.as_str().map(str::to_string)).filter(|s| !s.is_empty());
     let mut r = Route {
         path: text(ui, "path"),
@@ -913,7 +941,7 @@ fn read_route(ui: &mut Ui, node: NodeId, route_ty: renderfi::TypeId) -> Route {
         let mut has_content = false;
         for n in ui.instantiate_template(node, "route") {
             if ui.context().node(n).is_some_and(|x| x.ty == route_ty) {
-                r.children.push(read_route(ui, n, route_ty));
+                r.children.push(read_route(ui, n, route_ty, owned));
             } else {
                 has_content = true;
             }

@@ -1701,7 +1701,7 @@ impl Widgets {
     /// widgets with lists of their own (tree-views, rulers, dialogs...)
     /// which of them are in the tree.
     fn sync_these(&mut self, ui: &mut Ui, widgets: &[(NodeId, WidgetKind)], carousels: &[NodeId]) {
-        self.find_data_grids(self.known.data_grids.clone());
+        self.find_data_grids(ui, self.known.data_grids.clone());
         let all = &self.known.widgets;
         // a carousel's arrows and dots, and the dot of its current slide;
         // a sortable's items as drag sources

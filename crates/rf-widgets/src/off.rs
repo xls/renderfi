@@ -39,7 +39,7 @@ pub(crate) mod datagrid {
         #[inline]
         pub(crate) fn data_grid_tab_landed(&mut self, _ui: &mut Ui, _before: Option<NodeId>, _forward: bool) {}
         #[inline]
-        pub(crate) fn find_data_grids(&mut self, _grids: Vec<NodeId>) {}
+        pub(crate) fn find_data_grids(&mut self, _ui: &mut Ui, _grids: Vec<NodeId>) {}
         #[inline]
         pub(crate) fn grid_action(&mut self, _ui: &mut Ui, _a: &Action) -> Result<(), Error> {
             Ok(())

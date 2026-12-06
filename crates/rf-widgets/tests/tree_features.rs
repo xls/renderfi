@@ -357,3 +357,31 @@ fn a_field_a_widget_cannot_take_does_not_keep_the_last_rows_value() {
         }
     }
 }
+
+/// A tree-view with a template keeps the fields of its rows in data paths
+/// of its own (`rf-tree.*`). When the tree goes away they go too: a screen
+/// with a tree that is built again and again leaves no signals behind.
+#[test]
+fn a_tree_that_goes_away_takes_its_row_data_with_it() {
+    let markup = r#"
+<box id="root" style="padding: 10">
+  <tree-view id="tree" style="width: 300; height: 200">
+    <tree-template><tree-label/><text text={item.size}/></tree-template>
+  </tree-view>
+</box>"#;
+    let mut t = Test::open(markup);
+    let tree_paths = |t: &Test| t.ui.data_paths().into_iter().filter(|p| p.starts_with("rf-tree.")).count();
+    let tree = t.by_id("tree");
+    let mut m = TreeModel::new();
+    for i in 0..5 {
+        let item = m.add(None, format!("item {i}"));
+        m.set_field(item, "size", format!("{i} kB"));
+    }
+    t.app.set_tree_model(&mut t.ui, tree, m).unwrap();
+    t.update();
+    assert!(tree_paths(&t) > 0, "the rows show their fields through data paths");
+    t.ui.destroy(tree).unwrap();
+    t.update();
+    t.update();
+    assert_eq!(tree_paths(&t), 0, "{:?}", t.ui.data_paths());
+}
