@@ -725,6 +725,89 @@ fn segmented_control_and_its_thumb() {
     assert_eq!(radio::items(&t.ui, seg).len(), 3);
 }
 
+/// The lens of a segmented control (as the selection of an iOS 26 tab
+/// bar): a press lifts the thumb and moves it to the pressed segment; a
+/// drag along the control holds it under the pointer, with the segment
+/// under it marked; the release chooses the segment under it and the thumb
+/// settles there. A move to the right gives the class `forward`, one to
+/// the left `backward`. With a finger the same.
+#[test]
+fn a_press_lifts_the_thumb_and_a_drag_moves_it() {
+    let mut t = Test::open(CHOICE);
+    let seg = t.by_id("seg");
+    let thumb = children(&t.ui, seg)[0];
+    let (list, grid, cols) = (t.by_id("list"), t.by_id("grid"), t.by_id("cols"));
+    settle(&mut t);
+    // a press on List: the thumb lifts and goes there; nothing is chosen yet
+    assert!(t.mouse_down(t.at("list")).iter().all(|a| a.event != "change"));
+    settle(&mut t);
+    assert!(t.ui.has_class(thumb, "lifted") && !t.ui.has_class(thumb, "dragging"));
+    assert!(t.ui.has_class(thumb, "backward"), "it went left");
+    assert!(t.ui.has_class(list, "lensed"));
+    assert_eq!(span(&t, thumb), span(&t, list));
+    assert_eq!(radio::value(&t.ui, seg), "grid");
+    // a drag to the right: the thumb follows the pointer, wider between
+    // List and Columns, and the segment under its middle is marked
+    let (lx, y) = t.at("list");
+    let (cx, _) = t.at("cols");
+    let mid = (lx + cx) / 2.0;
+    t.send(renderfi::Input::PointerMove { x: lx + 8.0, y });
+    t.send(renderfi::Input::PointerMove { x: mid, y });
+    t.update();
+    assert!(t.ui.has_class(thumb, "dragging") && t.ui.has_class(thumb, "lifted"));
+    assert!(t.ui.has_class(thumb, "forward"), "it went right");
+    let now = t.ui.now();
+    t.ui.set_time(now + 0.5);
+    t.update();
+    let (x, w) = span(&t, thumb);
+    assert!((x + w / 2.0 - mid).abs() < 1.0, "its middle is under the pointer: {x} + {w}/2, {mid}");
+    assert!(t.ui.has_class(grid, "lensed") && !t.ui.has_class(list, "lensed"));
+    // on to Columns and let go: Columns is chosen, the thumb settles on it
+    t.send(renderfi::Input::PointerMove { x: cx, y });
+    let acts = t.mouse_up((cx, y));
+    assert_eq!(Test::names(&acts).iter().filter(|n| n.as_str() == "view/change").count(), 1, "{:?}", Test::names(&acts));
+    assert_eq!(radio::value(&t.ui, seg), "columns");
+    settle(&mut t);
+    assert!(!t.ui.has_class(thumb, "lifted") && !t.ui.has_class(thumb, "dragging"));
+    assert!(!t.ui.has_class(cols, "lensed"));
+    assert_eq!(span(&t, thumb), span(&t, cols));
+    // a finger drags it back to List
+    let acts = t.touch_drag_steps(t.at("cols"), t.at("list"), 6);
+    assert!(Test::names(&acts).contains(&"view/change".to_string()), "{:?}", Test::names(&acts));
+    assert_eq!(radio::value(&t.ui, seg), "list");
+    settle(&mut t);
+    assert_eq!(span(&t, thumb), span(&t, list));
+}
+
+/// The indicator of tabs moves with its `left` and `right`: the edge in
+/// front leads, so with a shorter transition on it the indicator gets
+/// longer as it moves, then settles over the new tab.
+#[test]
+fn the_tab_indicator_stretches_toward_where_it_goes() {
+    let css = "tab-indicator { transition: left 400ms linear, right 400ms linear }
+               tab-indicator.forward { transition: left 400ms linear, right 100ms linear }";
+    let mut t = Test::open(&TABS.replace("<tabs", &format!("<style>{css}</style><tabs")));
+    let tabs_node = t.by_id("tabs");
+    settle(&mut t);
+    let list = children(&t.ui, children(&t.ui, tabs_node)[0])[1];
+    let kids = children(&t.ui, list).to_vec();
+    let (ind, buttons) = kids.split_last().unwrap();
+    let rest = span(&t, *ind);
+    assert_eq!(rest, span(&t, buttons[0]));
+    t.click(t.center_of(buttons[2]));
+    t.update();
+    let now = t.ui.now();
+    t.ui.set_time(now + 0.15);
+    t.update();
+    assert!(t.ui.has_class(*ind, "forward"));
+    let (x, w) = span(&t, *ind);
+    let (bx, bw) = span(&t, buttons[2]);
+    assert!(w > rest.1 + 10.0, "longer while it moves: {w}");
+    assert!((x + w - (bx + bw)).abs() < 0.5, "the front edge is there first");
+    settle(&mut t);
+    assert_eq!(span(&t, *ind), (bx, bw));
+}
+
 /// (x, width) of a node.
 fn span(t: &Test, node: NodeId) -> (f32, f32) {
     let r = t.rect_of(node);

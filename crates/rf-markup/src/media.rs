@@ -29,6 +29,61 @@ pub enum Media {
     /// `(--name)`: an `@custom-media` query, looked up when the sheets
     /// are indexed ([`Media::resolve_custom`]). Never holds before.
     Custom(String),
+    /// `scroll-state(scrolled: bottom)` of `@container`: what the nearest
+    /// `container-type: scroll-state` container did. Never holds in `@media`.
+    ScrollState(ScrollQuery),
+}
+
+/// The features of `scroll-state()`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrollFeature {
+    /// `scrolled`: the direction of the last scroll.
+    Scrolled,
+    /// `scrollable`: the directions the container can still scroll to.
+    Scrollable,
+}
+
+/// One `scroll-state(feature: value)` query.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScrollQuery {
+    pub feature: ScrollFeature,
+    /// The directions asked for ([`ScrollState::TOP`] and the others);
+    /// `None`: the value `none`. `scroll-state(scrolled)` asks for any.
+    pub dirs: Option<u8>,
+    /// The value as written (for messages and `Display`).
+    pub value: String,
+}
+
+/// The scroll state of a `container-type: scroll-state` container, as
+/// bits of directions ([`ScrollState::TOP`], `RIGHT`, `BOTTOM`, `LEFT`).
+/// The logical directions are the physical ones of a left-to-right,
+/// top-to-bottom page: `block-end` is `bottom`, `inline-start` is `left`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ScrollState {
+    /// The directions of the last scroll that moved the content: toward
+    /// the bottom when the user scrolled down. 0: it never scrolled.
+    pub scrolled: u8,
+    /// The directions it can scroll to from where it is.
+    pub scrollable: u8,
+}
+
+impl ScrollState {
+    pub const TOP: u8 = 1;
+    pub const RIGHT: u8 = 2;
+    pub const BOTTOM: u8 = 4;
+    pub const LEFT: u8 = 8;
+
+    /// Does `query` hold for this state?
+    pub fn fits(&self, query: &ScrollQuery) -> bool {
+        let have = match query.feature {
+            ScrollFeature::Scrolled => self.scrolled,
+            ScrollFeature::Scrollable => self.scrollable,
+        };
+        match query.dirs {
+            None => have == 0,
+            Some(dirs) => have & dirs != 0,
+        }
+    }
 }
 
 /// `prefers-color-scheme`.
@@ -129,7 +184,7 @@ impl Media {
             Media::Not(m) => !m.matches_env(env, viewport),
             Media::And(list) => list.iter().all(|m| m.matches_env(env, viewport)),
             Media::Or(list) => list.iter().any(|m| m.matches_env(env, viewport)),
-            Media::Style(..) | Media::Custom(_) => false,
+            Media::Style(..) | Media::Custom(_) | Media::ScrollState(_) => false,
         }
     }
 
@@ -141,22 +196,35 @@ impl Media {
             Media::Not(m) => !m.matches(viewport),
             Media::And(list) => list.iter().all(|m| m.matches(viewport)),
             Media::Or(list) => list.iter().any(|m| m.matches(viewport)),
-            Media::Style(..) | Media::Custom(_) => false,
+            Media::Style(..) | Media::Custom(_) | Media::ScrollState(_) => false,
         }
     }
 
     /// Does the condition of `@container` hold for a container of `size`
     /// (`None`: no size container; the size features do not hold) whose
     /// custom properties `style` reads: `style(name, value)` says whether
-    /// the property `name` has `value` (`None`: any value)?
-    pub fn matches_container(&self, size: Option<(f32, f32)>, style: &dyn Fn(&str, Option<&str>) -> bool) -> bool {
+    /// the property `name` has `value` (`None`: any value)? `scroll` is
+    /// the state of the nearest scroll-state container (`None`: there is
+    /// none; no `scroll-state()` query holds).
+    pub fn matches_container(&self, size: Option<(f32, f32)>, style: &dyn Fn(&str, Option<&str>) -> bool, scroll: Option<ScrollState>) -> bool {
         match self {
             Media::Query(q) => size.is_some_and(|s| q.matches(s)),
-            Media::Not(m) => !m.matches_container(size, style),
-            Media::And(list) => list.iter().all(|m| m.matches_container(size, style)),
-            Media::Or(list) => list.iter().any(|m| m.matches_container(size, style)),
+            Media::Not(m) => !m.matches_container(size, style, scroll),
+            Media::And(list) => list.iter().all(|m| m.matches_container(size, style, scroll)),
+            Media::Or(list) => list.iter().any(|m| m.matches_container(size, style, scroll)),
             Media::Style(name, value) => style(name, value.as_deref()),
+            Media::ScrollState(q) => scroll.is_some_and(|s| s.fits(q)),
             Media::Custom(_) => false,
+        }
+    }
+
+    /// Does the condition have a `scroll-state()` query?
+    pub fn reads_scroll(&self) -> bool {
+        match self {
+            Media::ScrollState(_) => true,
+            Media::Query(_) | Media::Custom(_) | Media::Style(..) => false,
+            Media::Not(m) => m.reads_scroll(),
+            Media::And(l) | Media::Or(l) => l.iter().any(Media::reads_scroll),
         }
     }
 
@@ -169,7 +237,7 @@ impl Media {
     pub fn reads_style(&self) -> bool {
         match self {
             Media::Style(..) => true,
-            Media::Query(_) | Media::Custom(_) => false,
+            Media::Query(_) | Media::Custom(_) | Media::ScrollState(_) => false,
             Media::Not(m) => m.reads_style(),
             Media::And(l) | Media::Or(l) => l.iter().any(Media::reads_style),
         }
@@ -213,7 +281,7 @@ impl Media {
                 }
                 if out.len() <= 1 { out.pop().ok_or(false) } else { Ok(Media::Or(out)) }
             }
-            Media::Style(..) => Ok(self.clone()),
+            Media::Style(..) | Media::ScrollState(_) => Ok(self.clone()),
             // (a name no `@custom-media` gives)
             Media::Custom(_) => Err(false),
         }
@@ -225,7 +293,7 @@ impl Media {
             Media::Custom(_) => true,
             Media::Not(m) => m.has_custom(),
             Media::And(l) | Media::Or(l) => l.iter().any(Media::has_custom),
-            Media::Query(_) | Media::Style(..) => false,
+            Media::Query(_) | Media::Style(..) | Media::ScrollState(_) => false,
         }
     }
 
@@ -241,7 +309,7 @@ impl Media {
             Media::Not(m) => Media::Not(Box::new(m.resolve_custom(custom, depth))),
             Media::And(l) => Media::And(l.iter().map(|m| m.resolve_custom(custom, depth)).collect()),
             Media::Or(l) => Media::Or(l.iter().map(|m| m.resolve_custom(custom, depth)).collect()),
-            Media::Query(_) | Media::Style(..) => self.clone(),
+            Media::Query(_) | Media::Style(..) | Media::ScrollState(_) => self.clone(),
         }
     }
 
@@ -253,7 +321,7 @@ impl Media {
                 Media::Query(q) => out.push(q),
                 Media::Not(m) => walk(m, out),
                 Media::And(l) | Media::Or(l) => l.iter().for_each(|m| walk(m, out)),
-                Media::Style(..) | Media::Custom(_) => {}
+                Media::Style(..) | Media::Custom(_) | Media::ScrollState(_) => {}
             }
         }
         walk(self, &mut out);
@@ -312,7 +380,7 @@ impl fmt::Display for Media {
                     let text = q.to_string();
                     if text.contains(" and ") { write!(f, "({text})") } else { f.write_str(&text) }
                 }
-                Media::Style(..) | Media::Custom(_) => write!(f, "{m}"),
+                Media::Style(..) | Media::Custom(_) | Media::ScrollState(_) => write!(f, "{m}"),
                 _ => write!(f, "({m})"),
             }
         }
@@ -321,6 +389,13 @@ impl fmt::Display for Media {
             Media::Style(name, Some(value)) => write!(f, "style({name}: {value})"),
             Media::Style(name, None) => write!(f, "style({name})"),
             Media::Custom(name) => write!(f, "({name})"),
+            Media::ScrollState(q) => {
+                let feature = match q.feature {
+                    ScrollFeature::Scrolled => "scrolled",
+                    ScrollFeature::Scrollable => "scrollable",
+                };
+                if q.value.is_empty() { write!(f, "scroll-state({feature})") } else { write!(f, "scroll-state({feature}: {})", q.value) }
+            }
             Media::Not(m) => {
                 f.write_str("not ")?;
                 inner(m, f)
@@ -374,6 +449,9 @@ pub(crate) fn parse_media_list(src: &str, base: Pos) -> Result<Media, Diagnostic
     let m = if list.len() == 1 { list.pop().unwrap_or(Media::ALWAYS) } else { Media::Or(list) };
     if m.reads_style() {
         return Err(diag(base, "style() goes in @container, not in @media"));
+    }
+    if m.reads_scroll() {
+        return Err(diag(base, "scroll-state() goes in @container, not in @media"));
     }
     Ok(m)
 }
@@ -500,6 +578,9 @@ fn in_parens(c: &mut Cursor) -> Result<Media, Diagnostic> {
     if peek_word(c) == "style" && c.rest()[5..].starts_with('(') {
         return style_query(c);
     }
+    if is_scroll_state(c) {
+        return scroll_state_query(c);
+    }
     if c.peek() != Some('(') {
         let found = c.peek().map_or("the end".to_string(), |ch| format!("'{ch}'"));
         return Err(diag(pos, format!("expected '(' in @media, found {found}; {SUPPORTED}")));
@@ -507,7 +588,7 @@ fn in_parens(c: &mut Cursor) -> Result<Media, Diagnostic> {
     c.bump();
     c.skip_ws();
     // (a condition inside: `((a) and (b))`, `(not (a))`, `(style(--x))`)
-    let is_style = |c: &Cursor| peek_word(c) == "style" && c.rest()[5..].starts_with('(');
+    let is_style = |c: &Cursor| peek_word(c) == "style" && c.rest()[5..].starts_with('(') || is_scroll_state(c);
     let inner = c.peek() == Some('(') || is_style(c) || peek_word(c) == "not" && {
         let mut t = c.clone();
         take_word(&mut t);
@@ -538,6 +619,54 @@ fn in_parens(c: &mut Cursor) -> Result<Media, Diagnostic> {
     }
     c.bump();
     Ok(m)
+}
+
+/// At `scroll-state(`?
+fn is_scroll_state(c: &Cursor) -> bool {
+    peek_word(c) == "scroll-state" && c.rest()[12..].starts_with('(')
+}
+
+/// `scroll-state(scrolled: bottom)`, `scroll-state(scrollable: y)` or
+/// `scroll-state(scrolled)`, at `scroll-state`.
+fn scroll_state_query(c: &mut Cursor) -> Result<Media, Diagnostic> {
+    let pos = c.pos();
+    take_word(c);
+    c.bump(); // (
+    let start = c.i;
+    while let Some(ch) = c.peek() {
+        if ch == ')' {
+            break;
+        }
+        c.bump();
+    }
+    if c.peek() != Some(')') {
+        return Err(diag(pos, "unclosed 'scroll-state(' in @container; add ')'"));
+    }
+    let text = c.src[start..c.i].trim().to_ascii_lowercase();
+    c.bump();
+    let (name, value) = match text.split_once(':') {
+        Some((n, v)) => (n.trim(), v.trim()),
+        None => (text.as_str(), ""),
+    };
+    let feature = match name {
+        "scrolled" => ScrollFeature::Scrolled,
+        "scrollable" => ScrollFeature::Scrollable,
+        "stuck" | "snapped" => return Err(diag(pos, format!("scroll-state({name}) is not supported yet; scrolled and scrollable are"))),
+        _ => return Err(diag(pos, format!("'scroll-state({text})' is not a scroll state query; write scroll-state(scrolled: bottom) or scroll-state(scrollable: top)"))),
+    };
+    let (t, r, b, l) = (ScrollState::TOP, ScrollState::RIGHT, ScrollState::BOTTOM, ScrollState::LEFT);
+    let dirs = match value {
+        "" => Some(t | r | b | l),
+        "none" => None,
+        "top" | "block-start" => Some(t),
+        "bottom" | "block-end" => Some(b),
+        "left" | "inline-start" => Some(l),
+        "right" | "inline-end" => Some(r),
+        "y" | "block" => Some(t | b),
+        "x" | "inline" => Some(l | r),
+        _ => return Err(diag(pos, format!("'{value}' is not a direction of scroll-state({name}); use none, top, right, bottom, left, x, y, block, inline, block-start, block-end, inline-start or inline-end"))),
+    };
+    Ok(Media::ScrollState(ScrollQuery { feature, dirs, value: value.to_string() }))
 }
 
 /// `style(--name: value)` or `style(--name)`, at `style`.

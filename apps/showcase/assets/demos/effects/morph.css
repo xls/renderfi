@@ -81,7 +81,7 @@
 .e-morph .mtabs { height: 34; padding: 0; gap: 4; border-width: 0; border-radius: 0; background-color: transparent }
 .e-morph .mtabs segment { padding: 0 12; border-radius: 0 }
 .e-morph .mtabs segmented-thumb { top: 31; bottom: 0; border-radius: 2; background-color: var(--rf-accent);
-                                  transition: left 280ms cubic-bezier(0.3, 1.2, 0.4, 1), width 280ms cubic-bezier(0.3, 1.2, 0.4, 1) }
+                                  transition: left 280ms cubic-bezier(0.3, 1.2, 0.4, 1), right 280ms cubic-bezier(0.3, 1.2, 0.4, 1) }
 .e-morph .mtabs segment:checked { color: var(--rf-fg) }
 
 /* 6. a menu that opens from its button: closed, the menu is as small

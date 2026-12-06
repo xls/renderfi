@@ -360,7 +360,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `list-style-type`, `list-style-position`, `list-style-image`, `list-style` | the marker of a list item (see [Display and lists](#display-and-lists)); inherited | `disc`, `outside`, `none` |
 | `position` | `relative`, `absolute`, `fixed`, `sticky`, `static` (see [Position and stacking](#position-and-stacking)) | `relative` |
 | `left`, `top`, `right`, `bottom` | length, also with `anchor()` and `anchor-size()` (see [Anchor positioning](#anchor-positioning)) | `auto` |
-| `container-type` | `normal`, `inline-size`, `size`: a container for [`@container`](#container) rules | `normal` |
+| `container-type` | `normal`, `inline-size`, `size`: a container for [`@container`](#container) rules; `scroll-state`: a scroll container for `scroll-state()` queries | `normal` |
 | `container-name` | names for `@container name (...)`, space separated | empty |
 | `contain` | `none`, or some of `size`, `inline-size`, `layout`, `paint`, `style`, or `strict`, `content` (see [Containment](#containment)) | `none` |
 | `content-visibility` | `visible`, `auto`, `hidden`: what is inside a node out of view is not laid out or drawn (see [Containment](#containment)) | `visible` |
@@ -1167,6 +1167,26 @@ A `@container` block inside another one holds when both hold, each for its own c
 ```
 
 The units `cqw`, `cqh`, `cqi`, `cqb`, `cqmin` and `cqmax` are 1% of the nearest container's content box (of the window when there is none).
+
+**Scroll-state queries** ask what a scroll container did. `container-type: scroll-state` makes the scroll container a container for them; it adds no size containment, so the box keeps its size. `@container scroll-state(...)` then holds for the nodes inside it:
+
+| query | holds when |
+|---|---|
+| `scroll-state(scrolled: bottom)` | the last scroll moved toward the bottom: the user scrolled down. `top`, `left`, `right` the same; `y` (or `block`) and `x` (or `inline`) either way; `block-start`, `block-end`, `inline-start`, `inline-end` are `top`, `bottom`, `left`, `right` |
+| `scroll-state(scrolled: none)` | it has not scrolled yet |
+| `scroll-state(scrolled)` | it has scrolled |
+| `scroll-state(scrollable: bottom)` | it can scroll further toward the bottom (there is more below); the same directions, and `none` |
+
+A tab bar that gets small while the user scrolls the page down, and comes back when they scroll up (as in iOS 26):
+
+```css
+.page { container-type: scroll-state; overflow: auto }
+.bar { transition: scale 300ms ease-out }
+@container scroll-state(scrolled: bottom) { .bar { scale: 0.85 } }
+@container not scroll-state(scrollable: bottom) { .more-below { opacity: 0 } }
+```
+
+They join with the other queries by `and`, `or` and `not`, and a name picks a named scroll-state container. A scroll that keeps its direction styles nothing again: only a scroll that turns, or one that reaches an end, styles the nodes inside the container again. `container-type: scroll-state` cannot be joined with a size in one value (`size scroll-state`): put the size container on another box. `scroll-state(stuck: top)` and `scroll-state(snapped: x)` are not there yet.
 
 ### Containment
 

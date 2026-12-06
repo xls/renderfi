@@ -18,7 +18,9 @@
 //! the app removes the page with `ui.destroy` (or keeps it).
 //!
 //! An indicator line slides to the active tab: give `tab-indicator` a
-//! `transition` on `left` and `width` (the default look does).
+//! `transition` on `left` and `right` (the default look does). A press
+//! lifts it and a drag along the strip moves it (the lens: see `lens.rs`).
+//! A page with an `icon` shows it before its title (`tab-icon`).
 //!
 //! Parts: `tab-strip` with `tab-scroll` (classes `left`, `right`),
 //! `tab-list` (role tablist) with one `tab-button` (role tab; class
@@ -26,7 +28,7 @@
 //! `tab-indicator`. The pages are the `tab` nodes (role tabpanel).
 
 use super::pack::action;
-use super::shared::{arrow_step, class_if, cover, rove, rove_to, show_if, shown, step_to};
+use super::shared::{arrow_step, class_if, rove, rove_to, show_if, shown, step_to};
 use super::{Names, Widgets, action as core_action, parts};
 use crate::tree::{add_type, children, copy_props, flag, number, parent, prop};
 use renderfi::{Context, Error, Key, Kind, NodeId, Ui, atoms};
@@ -45,20 +47,29 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
             s("on-close", "Action name sent when the user closes a tab (target: the tab page)."),
         ])?;
     add_type(ctx, "tab", "box", "A page of tabs. Its title is shown in the tab strip.", &[("role", "tabpanel"), ("display", "none"), ("flex-direction", "column"), ("flex-grow", "1"), ("min-height", "0")],
-        vec![s("title", "Text of the tab."), s("title-key", "Language key of the title."), closable("This tab has a close button.")])?;
+        vec![
+            s("title", "Text of the tab."),
+            s("title-key", "Language key of the title."),
+            s("icon", "An icon before the title: the name of an svg of the app or an svg file, as the src of an svg node."),
+            closable("This tab has a close button."),
+        ])?;
     add_type(ctx, "tab-strip", "box", "The row above the pages: scroll arrows and the tab list. Made by the widget.", &[("flex-direction", "row"), ("flex-shrink", "0")], vec![])?;
+    // (presses and sideways drags lift and move the indicator: lens.rs)
     add_type(ctx, "tab-list", "box", "The tabs. It scrolls when they do not fit. Made by the widget.",
-        &[("role", "tablist"), ("flex-direction", "row"), ("overflow", "scroll"), ("flex-grow", "1"), ("min-width", "0")], vec![])?;
+        &[("role", "tablist"), ("flex-direction", "row"), ("overflow", "scroll"), ("flex-grow", "1"), ("min-width", "0"),
+          ("on-press", action::LENS), ("on-release", action::LENS), ("on-pan", action::LENS), ("gesture-axis", "x")], vec![])?;
     add_type(ctx, "tab-button", "box", "One tab. Made by the widget.",
         &[("role", "tab"), ("on-click", action::TAB), ("on-key", core_action::KEY), ("cursor", "pointer"), ("flex-direction", "row"), ("align-items", "center"), ("flex-shrink", "0")], vec![])?;
     add_type(ctx, "tab-title", "text", "The text of a tab. Made by the widget.", &[("pointer-events", "none"), ("white-space", "nowrap")], vec![])?;
+    add_type(ctx, "tab-icon", "svg", "The icon of a tab (its page's icon), before the title. Made by the widget.",
+        &[("pointer-events", "none"), ("flex-shrink", "0"), ("order", "-1"), ("display", "none")], vec![])?;
     add_type(ctx, "tab-close", "svg", "The close button of a tab. Made by the widget.",
         &[("on-click", action::TAB_CLOSE), ("role", "button"), ("label", "Close"), ("label-key", "rf.close"), ("focusable", "false"), ("cursor", "pointer"), ("flex-shrink", "0")], vec![])?;
     add_type(ctx, "tab-scroll", "box", "An arrow that scrolls the tabs (classes left, right). Made by the widget.",
         &[("on-click", action::TAB_SCROLL), ("role", "none"), ("focusable", "false"), ("cursor", "pointer"), ("display", "none"), ("flex-shrink", "0"),
           ("justify-content", "center"), ("align-items", "center")], vec![])?;
-    add_type(ctx, "tab-indicator", "box", "The line under the active tab. Made by the widget.",
-        &[("position", "absolute"), ("bottom", "0"), ("left", "0"), ("width", "0"), ("pointer-events", "none"), ("role", "none")], vec![])?;
+    add_type(ctx, "tab-indicator", "box", "The line under the active tab. Made by the widget: its left and right follow the tab.",
+        &[("position", "absolute"), ("bottom", "0"), ("left", "0"), ("pointer-events", "none"), ("role", "none")], vec![])?;
     Ok(())
 }
 
@@ -108,6 +119,7 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, tabs: NodeId) -> Result<(), Error> {
         parts::add(ui, b, 0, "tab-title", "")?;
         let close = parts::add(ui, b, 1, "tab-close", "")?;
         ui.set(close, atoms::SRC, "rf-close")?;
+        parts::add(ui, b, 2, "tab-icon", "")?;
         buttons.push(b);
     }
     for b in buttons.drain(pages.len()..) {
@@ -119,6 +131,12 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, tabs: NodeId) -> Result<(), Error> {
         let on = i == active;
         copy_props(ui, page, parts::part(ui, b, 0)?, &[(n.title, atoms::TEXT), (n.title_key, atoms::TEXT_KEY)])?;
         show_if(ui, parts::part(ui, b, 1)?, all_close || flag(ui, page, n.pack.closable))?;
+        let icon = parts::part(ui, b, 2)?;
+        let src = crate::tree::string(ui, page, n.pack.icon);
+        if crate::tree::string(ui, icon, atoms::SRC) != src {
+            ui.set(icon, atoms::SRC, src.as_str())?;
+        }
+        show_if(ui, icon, !src.is_empty())?;
         class_if(ui, b, "active", on)?;
         if flag(ui, b, atoms::SELECTED) != on {
             ui.set(b, atoms::SELECTED, on)?;
@@ -139,7 +157,7 @@ impl Widgets {
     }
 
     /// Show page `i` because the user asked: sync, send `on-change`.
-    fn show_tab(&mut self, ui: &mut Ui, tabs: NodeId, i: usize) -> Result<(), Error> {
+    pub(crate) fn show_tab(&mut self, ui: &mut Ui, tabs: NodeId, i: usize) -> Result<(), Error> {
         if active(ui, tabs) == i {
             return Ok(());
         }
@@ -203,10 +221,13 @@ impl Widgets {
     /// After a layout: move the indicator, show the scroll arrows when the
     /// tabs do not fit, and scroll a newly active tab into view.
     pub(crate) fn tabs_frame(&mut self, ui: &mut Ui, tabs: NodeId) -> Result<bool, Error> {
-        let Ok((strip, list, buttons, ind)) = strip_parts(ui, tabs) else { return Ok(false) };
+        let Ok((strip, list, buttons, _)) = strip_parts(ui, tabs) else { return Ok(false) };
         let i = active(ui, tabs).min(buttons.len().saturating_sub(1));
         let Some(&button) = buttons.get(i) else { return Ok(false) };
-        let mut changed = cover(ui, &mut self.pack.placed, tabs, ind, list, Some(button), false)?;
+        let mut changed = match super::lens::lens_parts(ui, &self.n, list) {
+            Some(p) => super::lens::place(ui, &mut self.pack.placed, &p, self.pack.lens.get(&tabs))?,
+            None => false,
+        };
         let (Some(l), Some(b)) = (ui.layout(list), ui.layout(button)) else { return Ok(changed) };
         let (width, content) = (l.rect.width, l.content_size.0);
         let (bx, bw) = (b.rect.x - l.rect.x, b.rect.width);
@@ -221,6 +242,11 @@ impl Widgets {
             }
         }
         let over = content > room + 0.5;
+        // a list that scrolls takes its sideways drags as scrolls: no lens drag
+        let pans = crate::tree::string(ui, list, ui.context().intern("on-pan")) == action::LENS;
+        if pans == over {
+            ui.set(list, "on-pan", if over { "" } else { action::LENS })?;
+        }
         let (sx, sy) = ui.scroll_offset(list);
         let max = (content - width).max(0.0);
         for (k, off) in [(0, sx <= 0.5), (2, sx >= max - 0.5)] {

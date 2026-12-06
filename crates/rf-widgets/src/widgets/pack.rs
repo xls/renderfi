@@ -25,6 +25,9 @@ pub(crate) mod action {
     pub const ACCORDION: &str = "widget:accordion";
     /// A click on a radio or a segment.
     pub const CHOICE: &str = "widget:choice";
+    /// Presses, drags and releases on a segmented control or a tab list:
+    /// the lens (see `lens`).
+    pub const LENS: &str = "widget:lens";
     pub const CRUMB_MORE: &str = "widget:crumb-more";
     /// A click on a search or password field outside its input.
     pub const FIELD: &str = "widget:field";
@@ -36,7 +39,7 @@ pub(crate) mod action {
     pub const PASSWORD_TOGGLE: &str = "widget:password-toggle";
     /// Every name above.
     pub const ALL: &[&str] = &[
-        TOOLBAR, TOOLBAR_MORE, TAB, TAB_CLOSE, TAB_SCROLL, ACCORDION, CHOICE, CRUMB_MORE, FIELD, SEARCH_INPUT, SEARCH_SUBMIT, SEARCH_CLEAR, PASSWORD_INPUT,
+        TOOLBAR, TOOLBAR_MORE, TAB, TAB_CLOSE, TAB_SCROLL, ACCORDION, CHOICE, LENS, CRUMB_MORE, FIELD, SEARCH_INPUT, SEARCH_SUBMIT, SEARCH_CLEAR, PASSWORD_INPUT,
         PASSWORD_SUBMIT, PASSWORD_TOGGLE,
     ];
 }
@@ -107,6 +110,7 @@ pub(crate) struct PackNames {
     pub group: Atom,
     pub active: Atom,
     pub closable: Atom,
+    pub icon: Atom,
     pub on_close: Atom,
     pub multiple: Atom,
     pub open: Atom,
@@ -157,6 +161,7 @@ impl PackNames {
             group: a("group"),
             active: a("active"),
             closable: a("closable"),
+            icon: a("icon"),
             on_close: a("on-close"),
             multiple: a("multiple"),
             open: a("open"),
@@ -221,6 +226,8 @@ pub(crate) struct State {
     /// The tabs and segmented controls whose indicator has a place (see
     /// `shared::cover`).
     pub placed: Placed,
+    /// Per segmented control and tabs: what the pointer does to its lens.
+    pub lens: HashMap<NodeId, super::lens::Lens>,
     /// The focused node at the last frame.
     focus: Option<NodeId>,
     /// `Ui::paint_state` after the widgets of `laid_out` were last placed:
@@ -244,6 +251,7 @@ impl State {
         self.tabs_seen.retain(|n, _| live.contains(n));
         self.seg_seen.retain(|n, _| live.contains(n));
         self.placed.retain(|n| live.contains(&n));
+        self.lens.retain(|n, _| live.contains(n));
     }
 
     /// When a debounced change is due.
@@ -265,6 +273,7 @@ impl Widgets {
             (TAB_SCROLL, "click") => self.tab_scroll(ui, a.node),
             (ACCORDION, "click") => self.accordion_toggle(ui, a.node),
             (CHOICE, "click") => self.choose_item(ui, a.node),
+            (LENS, _) => self.lens_action(ui, a),
             (CRUMB_MORE, "click") => self.crumbs_more(ui, a.node),
             (FIELD, "click") => self.field_focus(ui, a.node),
             (SEARCH_INPUT, "change") => self.search_typed(ui, a.node),
@@ -343,7 +352,7 @@ impl Widgets {
                 Kind::Toolbar => self.toolbar_frame(ui, node),
                 Kind::Tabs => self.tabs_frame(ui, node),
                 Kind::Crumbs => self.crumbs_frame(ui, node),
-                Kind::Choice => radio::segmented_frame(ui, &self.n, &mut self.pack.placed, &mut self.pack.seg_seen, node),
+                Kind::Choice => radio::segmented_frame(ui, &self.n, &mut self.pack.placed, &mut self.pack.seg_seen, &self.pack.lens, node),
                 _ => Ok(false),
             };
             debug_assert!(r.is_ok(), "{kind:?} frame: {r:?}");

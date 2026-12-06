@@ -2763,7 +2763,9 @@ const CONTAINS_ORDER: u8 = L::Style::CONTAIN_LAYOUT | style::CONTAIN_PAINT;
 /// `will-change` of one of these). It holds the absolute nodes too.
 fn holds_fixed(cs: &ComputedStyle) -> bool {
     cs.paint.transform.is_some()
-        || cs.layout.contain & (CONTAINS_ORDER | style::CONTAIN_QUERY) != 0
+        || cs.layout.contain & CONTAINS_ORDER != 0
+        // (a size container; `container-type: scroll-state` has no size bits and holds nothing)
+        || (cs.layout.contain & style::CONTAIN_QUERY != 0 && cs.layout.contain & 0x03 != 0)
         || cs.paint.effects.as_ref().is_some_and(|e| !e.filter.is_none() || !e.backdrop.is_none() || e.will_change_block)
 }
 
@@ -5304,6 +5306,14 @@ pub(crate) struct Container {
     size: (f32, f32),
     /// Which queries fit `size` (`StyleIndex::container_state`).
     state: u64,
+    /// `container-type: scroll-state`: a container for `scroll-state()`
+    /// queries, with no size (`FrameState::settle_scroll_states`).
+    scroll: bool,
+    /// Its scroll offset when it was last looked at.
+    scroll_at: (f32, f32),
+    /// What `scroll-state()` reads: the direction of the last scroll and
+    /// the directions it can scroll to.
+    scroll_state: rf_markup::ScrollState,
 }
 
 pub(crate) type Containers = FastMap<NodeId, Container>;
@@ -5754,10 +5764,25 @@ impl Element for El<'_> {
         }
         let mut cur = self.node().parent;
         while let Some(p) = cur {
-            if let Some(c) = self.env.containers.get(&p)
+            if let Some(c) = self.env.containers.get(&p).filter(|c| !c.scroll)
                 && name.is_none_or(|n| c.names.split_ascii_whitespace().any(|x| x == n))
             {
                 return Some(c.size);
+            }
+            cur = self.ctx.node(p)?.parent;
+        }
+        None
+    }
+    fn container_scroll(&self, name: Option<&str>) -> Option<rf_markup::ScrollState> {
+        if self.env.containers.is_empty() {
+            return None;
+        }
+        let mut cur = self.node().parent;
+        while let Some(p) = cur {
+            if let Some(c) = self.env.containers.get(&p).filter(|c| c.scroll)
+                && name.is_none_or(|n| c.names.split_ascii_whitespace().any(|x| x == n))
+            {
+                return Some(c.scroll_state);
             }
             cur = self.ctx.node(p)?.parent;
         }
@@ -9827,7 +9852,7 @@ impl FrameState {
     fn container_of(&self, ctx: &Context, id: NodeId) -> Option<(f32, f32)> {
         let mut cur = ctx.node(id)?.parent;
         while let Some(p) = cur {
-            if let Some(c) = self.containers.get(&p) {
+            if let Some(c) = self.containers.get(&p).filter(|c| !c.scroll) {
                 return Some(c.size);
             }
             cur = ctx.node(p)?.parent;
@@ -9912,6 +9937,43 @@ impl FrameState {
             let state = index.container_state(&c.names, size);
             if state != c.state {
                 c.state = state;
+                self.style_dirty.insert(id);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// The `container-type: scroll-state` containers: the direction of
+    /// their last scroll (`scroll-state(scrolled: ...)`) and the
+    /// directions they can scroll to (`scrollable`), from the scroll
+    /// offsets of now and the last layout. A container whose state changed
+    /// has the nodes inside styled again; true when one did. A scroll that
+    /// keeps its direction changes nothing: a scroll styles nothing again
+    /// until it turns.
+    fn settle_scroll_states(&mut self, scroll: &HashMap<NodeId, (f32, f32)>) -> bool {
+        use rf_markup::ScrollState as S;
+        if !self.containers.values().any(|c| c.scroll) {
+            return false;
+        }
+        let mut changed = false;
+        let ids: Vec<NodeId> = self.containers.iter().filter(|(_, c)| c.scroll).map(|(&id, _)| id).collect();
+        for id in ids {
+            let at = scroll.get(&id).copied().unwrap_or((0.0, 0.0));
+            let (mx, my) = self.max_scroll(id);
+            let Some(c) = self.containers.get_mut(&id) else { continue };
+            let mut state = c.scroll_state;
+            let (dx, dy) = (at.0 - c.scroll_at.0, at.1 - c.scroll_at.1);
+            if dx != 0.0 || dy != 0.0 {
+                let pick = |d: f32, less: u8, more: u8| if d > 0.0 { more } else if d < 0.0 { less } else { 0 };
+                state.scrolled = pick(dx, S::LEFT, S::RIGHT) | pick(dy, S::TOP, S::BOTTOM);
+                c.scroll_at = at;
+            }
+            // (half a pixel of slack: the scroll range is in whole pixels)
+            let can = |on: bool, bit: u8| if on { bit } else { 0 };
+            state.scrollable = can(at.1 > 0.5, S::TOP) | can(at.1 < my - 0.5, S::BOTTOM) | can(at.0 > 0.5, S::LEFT) | can(at.0 < mx - 0.5, S::RIGHT);
+            if state != c.scroll_state {
+                c.scroll_state = state;
                 self.style_dirty.insert(id);
                 changed = true;
             }
@@ -10312,10 +10374,12 @@ impl FrameState {
                 _ => Arc::from(""),
             };
             let inline_only = cs.layout.contain & 0x02 == 0;
+            // (no size bits: `container-type: scroll-state`)
+            let scroll = cs.layout.contain & 0x03 == 0;
             match self.containers.get_mut(&id) {
-                Some(c) if c.names == names && c.inline_only == inline_only => {}
+                Some(c) if c.names == names && c.inline_only == inline_only && c.scroll == scroll => {}
                 // (the next look at the sizes styles the nodes inside again)
-                Some(c) => (c.names, c.inline_only, c.state) = (names, inline_only, u64::MAX),
+                Some(c) => (c.names, c.inline_only, c.scroll, c.state) = (names, inline_only, scroll, u64::MAX),
                 None => {
                     let unknown = (f32::NAN, f32::NAN);
                     // A node styled before that becomes a container: the
@@ -10329,7 +10393,9 @@ impl FrameState {
                         Some(index) => index.container_state(&names, unknown),
                         None => 0,
                     };
-                    self.containers.insert(id, Container { names, inline_only, size: unknown, state });
+                    // (a scroll-state container starts where it is: no scroll yet)
+                    let scroll_at = pass.inputs.scroll.get(&id).copied().unwrap_or((0.0, 0.0));
+                    self.containers.insert(id, Container { names, inline_only, size: unknown, state, scroll, scroll_at, scroll_state: rf_markup::ScrollState::default() });
                 }
             }
         } else if !self.containers.is_empty() && self.containers.remove(&id).is_some() && pass.inputs.index.is_some_and(|i| i.has_container_queries()) {
@@ -11030,6 +11096,8 @@ impl FrameState {
         if queries.is_some() || !self.style_dirty.is_empty() || !self.own_dirty.is_empty() {
             for _ in 0..CONTAINER_PASSES {
                 let changed = queries.is_some_and(|index| !self.containers.is_empty() && self.settle_containers(index));
+                // (`scroll-state()`: a scroll that turned, or an end reached)
+                let changed = changed | (queries.is_some() && !self.containers.is_empty() && self.settle_scroll_states(inputs.scroll));
                 // (a node that stopped being a container also asks for it)
                 if !changed && self.style_dirty.is_empty() && self.own_dirty.is_empty() {
                     break;

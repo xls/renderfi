@@ -3642,6 +3642,8 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
                 | match atom(v()) {
                     a::INLINE_SIZE => 0x01 | CONTAIN_QUERY,
                     a::SIZE => 0x03 | CONTAIN_QUERY,
+                    // (a query container with no size bits: scroll-state)
+                    a::SCROLL_STATE => CONTAIN_QUERY,
                     _ => 0,
                 }
         }

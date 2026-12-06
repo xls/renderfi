@@ -122,6 +122,9 @@ pub(crate) struct Placed {
     /// rest: the layout may still move what they cover (scroll arrows
     /// that show, a row that wraps), and that is no move of the indicator.
     fresh: Vec<NodeId>,
+    /// The width of each owner's container at its indicator's last place:
+    /// a new width (a resize) is no move either.
+    widths: HashMap<NodeId, f32>,
 }
 
 impl Placed {
@@ -129,6 +132,7 @@ impl Placed {
     pub(crate) fn retain(&mut self, live: impl Fn(NodeId) -> bool) {
         self.owners.retain(|n| live(*n));
         self.fresh.retain(|n| live(*n));
+        self.widths.retain(|n, _| live(*n));
     }
 
     /// The widgets came to rest (a frame changed nothing): from now on a
@@ -140,18 +144,31 @@ impl Placed {
     }
 }
 
-/// Put `ind` (absolutely placed in `container`) over `target` along the
-/// axis: the same left and width, or top and height when `vertical`. With
-/// a `transition` on those it slides. Returns true if it moved.
+/// Where `item` is in `container`, along x: its left edge from inside the
+/// container's border (the padding box; as the layout places it, not
+/// scrolled) and its width. None when either has no box or the container
+/// is not shown (the nodes inside a `display: none` node keep their old
+/// layout).
+pub(crate) fn span_in(ui: &Ui, container: NodeId, item: NodeId) -> Option<(f32, f32)> {
+    let c = ui.layout(container).filter(|_| ui.is_displayed(container))?;
+    let t = ui.layout(item)?;
+    Some((t.rect.x - c.rect.x - c.style.layout.border.left, t.rect.width))
+}
+
+/// Put `ind` (absolutely placed in `container`) at `span` along x: its
+/// left edge and its width, set as `left` and `right` (so each edge moves
+/// on its own). With a `transition` on those it slides. It gets the class
+/// `forward` after a move to the right and `backward` after one to the
+/// left, so a skin can give the two edges other times (the front edge
+/// leads). Returns true if it moved.
 ///
 /// `placed` holds the owners whose indicator has a place. The first place
 /// of an indicator is no move: it shows there at once, with no slide from
 /// where the layout put it before. The same after it was hidden (no
-/// `target`, or the owner has no place on the page: it or a node above
-/// it is `display: none`). Later changes slide.
-pub(crate) fn cover(ui: &mut Ui, placed: &mut Placed, owner: NodeId, ind: NodeId, container: NodeId, target: Option<NodeId>, vertical: bool) -> Result<bool, Error> {
-    // (the nodes inside a `display: none` node keep their old layout)
-    let (Some(c), Some(t)) = (ui.layout(container).filter(|_| ui.is_displayed(container)), target.and_then(|t| ui.layout(t))) else {
+/// `span`, or the owner has no place on the page: it or a node above it
+/// is `display: none`). Later changes slide.
+pub(crate) fn cover(ui: &mut Ui, placed: &mut Placed, owner: NodeId, ind: NodeId, container: NodeId, span: Option<(f32, f32)>) -> Result<bool, Error> {
+    let (Some(c), Some((pos, size))) = (ui.layout(container).filter(|_| ui.is_displayed(container)), span) else {
         if !placed.owners.is_empty() {
             placed.owners.remove(&owner);
         }
@@ -159,16 +176,25 @@ pub(crate) fn cover(ui: &mut Ui, placed: &mut Placed, owner: NodeId, ind: NodeId
     };
     // insets count from inside the border (the padding box)
     let b = &c.style.layout.border;
-    let (pos, size) = if vertical { (t.rect.y - c.rect.y - b.top, t.rect.height) } else { (t.rect.x - c.rect.x - b.left, t.rect.width) };
-    let (p, s) = if vertical { (atoms::TOP, atoms::HEIGHT) } else { (atoms::LEFT, atoms::WIDTH) };
+    let end = c.rect.width - b.left - b.right - pos - size;
+    let (p, e) = (atoms::LEFT, atoms::RIGHT);
     if placed.owners.insert(owner) {
         placed.fresh.push(owner);
     }
-    // (while its owner is fresh, a new place is still no move)
-    if !placed.fresh.is_empty() && placed.fresh.contains(&owner) && !(has_px(ui, ind, p, pos) && has_px(ui, ind, s, size)) {
+    let same = has_px(ui, ind, p, pos) && has_px(ui, ind, e, end);
+    let resized = placed.widths.insert(owner, c.rect.width).is_some_and(|w| (w - c.rect.width).abs() > 0.25);
+    // (while its owner is fresh, or after a resize, a new place is still no move)
+    if (resized || (!placed.fresh.is_empty() && placed.fresh.contains(&owner))) && !same {
         ui.finish_transitions(ind);
+    } else if !same && let (Some(old), Some(old_end)) = (px_of(ui, ind, p), px_of(ui, ind, e)) {
+        // the way its middle goes (the edge in front leads)
+        let moved = (pos - old) + (old_end - end);
+        if moved.abs() > 0.25 {
+            class_if(ui, ind, "forward", moved > 0.0)?;
+            class_if(ui, ind, "backward", moved < 0.0)?;
+        }
     }
-    Ok(set_px(ui, ind, p, pos)? | set_px(ui, ind, s, size)?)
+    Ok(set_px(ui, ind, p, pos)? | set_px(ui, ind, e, end)?)
 }
 
 /// True if the node's `display` (set on it or by its type) is not `none`.

@@ -8,7 +8,7 @@
    The controls below the scene are state of the component: the variant
    (Regular or Clear), where the light comes from and how high it is, and
    the size of one glass. The scene reads them as custom properties. */
-.e-liquid .scene { position: relative; width: 100%; max-width: 640; min-height: 340; padding: 14 14 84 34; gap: 12; flex-direction: row; flex-wrap: wrap;
+.e-liquid .scene { position: relative; width: 100%; max-width: 640; min-height: 340; padding: 14 14 14 34; gap: 12; flex-direction: row; flex-wrap: wrap;
   align-items: flex-start; border-radius: 18; overflow: hidden; background-color: #0b1020 }
 .e-liquid .feed { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden }
 /* (the feed is positioned, so it paints over the boxes in the flow: the
@@ -27,26 +27,26 @@
 
 /* the glass all parts share: the light comes from the controls, and on a
    phone it follows the tilt of the device a little */
-.e-liquid .panel, .e-liquid .popover-glass, .e-liquid .buttons, .e-liquid .drop, .e-liquid .lens, .e-liquid .sized, .e-liquid .tabbar {
+.e-liquid .panel, .e-liquid .popover-glass, .e-liquid .buttons, .e-liquid .drop, .e-liquid .lens, .e-liquid .sized, .e-liquid .phone tab-strip {
   material: liquid-glass; glass-highlight: 0.6; glass-shade: 0.2; glass-dispersion: 0.12;
   glass-light-angle: calc(var(--lg-angle, -45deg) + clamp(-20deg, env(device-tilt-y, 0deg) * 0.5, 20deg));
   glass-light-elevation: calc(var(--lg-elevation, 45deg) - clamp(-15deg, env(device-tilt-x, 0deg) * 0.4, 15deg));
   transition: glass-glow 300ms ease-out, scale 160ms ease-out }
 /* a press lights the glass a little from under the finger (Apple's
    response to a touch is subtle: a faint glow) */
-.e-liquid .panel:active, .e-liquid .buttons:active, .e-liquid .sized:active, .e-liquid .tabbar:active { glass-glow: 0.3 }
+.e-liquid .panel:active, .e-liquid .buttons:active, .e-liquid .sized:active, .e-liquid .phone tab-strip:active { glass-glow: 0.3 }
 .e-liquid .buttons:active { scale: 0.97 }
 
 /* Regular glass adapts: a tint that follows the backdrop, a shadow that
    follows it too; small parts turn light or dark with it */
-.e-liquid .panel, .e-liquid .popover-glass, .e-liquid .tabbar { backdrop-filter: blur(14px) saturate(1.7); glass-tint: #10121a59; glass-adapt: 0.6; color: #ffffff }
+.e-liquid .panel, .e-liquid .popover-glass, .e-liquid .phone tab-strip { backdrop-filter: blur(14px) saturate(1.7); glass-tint: #10121a59; glass-adapt: 0.6; color: #ffffff }
 .e-liquid .buttons, .e-liquid .drop, .e-liquid .sized { backdrop-filter: blur(4px) saturate(1.8); glass-tint: auto; color: #1d1d1f }
 .e-liquid .buttons:glass-dark, .e-liquid .drop:glass-dark, .e-liquid .sized:glass-dark { color: #f5f5f7 }
 /* capsules and circles: the lens is a rod across the short side */
-.e-liquid .buttons, .e-liquid .drop, .e-liquid .sized, .e-liquid .tabbar { glass-profile: circle }
+.e-liquid .buttons, .e-liquid .drop, .e-liquid .sized, .e-liquid .phone tab-strip { glass-profile: circle }
 /* Clear glass does not adapt: thin tint, a shadow as written, and a
    dimming layer under white content. Never mixed with Regular. */
-.e-liquid .scene.clear :is(.panel, .popover-glass, .tabbar, .buttons, .drop, .sized) {
+.e-liquid :is(.scene.clear :is(.panel, .popover-glass, .buttons, .drop, .sized), .phone.clear tab-strip) {
   backdrop-filter: blur(4px) saturate(1.8); glass-tint: #1c1c1e26; glass-adapt: 0; glass-shadow: none; background-color: #0000007a; color: #ffffff }
 
 /* a bright block next to a large panel: its color spills onto the rim
@@ -99,14 +99,60 @@
    softly and casts a deeper shadow */
 .e-liquid .sized { width: 72; height: 72; border-radius: 50%; box-shadow: 0 6px 16px #00000059 }
 
-/* a tab bar: one pill of glass over the feed */
-.e-liquid .tabbar { position: absolute; left: 14; right: 14; bottom: 14; max-width: 420; height: 56; padding: 6; gap: 4; flex-direction: row; border-radius: 28;
+/* a phone: the real widgets over pages that scroll. The screen is a
+   scroll container with container-type: scroll-state, so the tab bar
+   (tabs with the class minimize) gets small while the page scrolls down
+   (the Liquid Glass skin has the rule). The tab strip comes after the
+   page (order: 1) and sticks to the bottom of the screen, over the page;
+   the tool bar floats over its top. The skin makes the tool bar, the search field and the
+   lens; here the strip is glass in every skin, laid out as a tab bar. */
+/* (next to the scene where there is room, else below it) */
+.e-liquid { container-type: inline-size; min-height: 600 }
+.e-liquid .phone { position: relative; width: 340; height: 560; flex-shrink: 0; margin: 14 0; border-radius: 36; overflow: hidden;
+  background-color: #0b1020; box-shadow: 0 0 0 6px #1c1f27, 0 18px 40px #00000066 }
+@container (min-width: 1000px) {
+  .e-liquid .phone { position: absolute; left: 670; top: 0 }
+}
+.e-liquid .screen { position: absolute; left: 0; top: 0; right: 0; bottom: 0; overflow: auto; scrollbar-width: none; container-type: scroll-state; flex-direction: column }
+/* (the bar sticks inside the tabs: they are as tall as the page, not the screen) */
+.e-liquid .nav { min-height: 100%; flex-shrink: 0 }
+.e-liquid .nav > tab { flex-shrink: 0 }
+.e-liquid .nav > tab { padding: 64 12 96 12 }
+/* a new page comes up from under the bar (the bar bends it as it moves) */
+.e-liquid .nav > tab { transition: translate 450ms var(--rf-spring-trail, ease-out), opacity 220ms ease-out }
+@starting-style { .e-liquid .nav > tab { translate: 0 40px; opacity: 0 } }
+.e-liquid .nav > tab-strip { order: 1; position: sticky; bottom: 16; align-self: center; margin-top: -78; height: 62; padding: 4; border-radius: 31;
   box-shadow: 0 12px 30px #00000066 }
-.e-liquid .tab { flex-grow: 1; flex-direction: column; align-items: center; justify-content: center; gap: 2; border-radius: 22; color: #ffffffd9 }
-.e-liquid .tab svg { width: 18; height: 18 }
-.e-liquid .tab text { font-size: 10; color: #ffffffd9 }
-.e-liquid .tab.on { background-color: #ffffff33; color: #ffffff }
-.e-liquid .tab.on text { color: #ffffff }
+.e-liquid .nav tab-button { flex-direction: column; justify-content: center; gap: 2; width: 66; padding: 0 6; border-radius: 27; color: #ffffffcc }
+.e-liquid .nav tab-button.active { color: #ffffff; background-color: transparent; box-shadow: none }
+.e-liquid .nav tab-icon { width: 22; height: 22 }
+.e-liquid .nav tab-title { font-size: 10 }
+.e-liquid .nav tab-indicator { top: 4; bottom: 4; height: auto; border-radius: 27; background-color: #ffffff2e }
+.e-liquid .phone .top { position: absolute; left: 12; right: 12; top: 12; padding: 4; gap: 6; align-items: center }
+.e-liquid .phone .find { flex-grow: 1 }
+.e-liquid .phone .add svg { width: 16; height: 16 }
+/* the pages */
+.e-liquid .grid { flex-direction: row; flex-wrap: wrap; gap: 8 }
+.e-liquid .grid .photo { width: 154; height: 150 }
+.e-liquid .grid .photo image { width: 154; height: 150 }
+.e-liquid .cards { flex-direction: column; gap: 10 }
+.e-liquid .card { height: 96; padding: 14; gap: 10; flex-direction: row; align-items: flex-end; border-radius: 18; color: #ffffff; font-size: 16; font-weight: bold }
+.e-liquid .card svg { width: 22; height: 22 }
+.e-liquid .c1 { background-image: linear-gradient(135deg, #0ea5e9, #22d3ee) }
+.e-liquid .c2 { background-image: linear-gradient(135deg, #f43f5e, #fb923c) }
+.e-liquid .c3 { background-image: linear-gradient(135deg, #7c3aed, #ec4899) }
+.e-liquid .c4 { background-image: linear-gradient(135deg, #059669, #a3e635) }
+.e-liquid .c5 { background-image: linear-gradient(135deg, #b45309, #fde68a) }
+.e-liquid .c6 { background-image: linear-gradient(135deg, #1d4ed8, #93c5fd) }
+.e-liquid .news { flex-direction: column; gap: 10; padding: 4; color: #e8ebf2 }
+.e-liquid .headline { font-size: 20; font-weight: bold; color: #ffffff }
+.e-liquid .story { font-size: 14; line-height: 1.45; color: #c9cfdb }
+.e-liquid .banner { height: 120; border-radius: 16; background-image: repeating-linear-gradient(45deg, #1d4ed8 0 18px, #22d3ee 18px 36px) }
+.e-liquid .banner.b2 { background-image: linear-gradient(#0f172a, #7c3aed 60%, #f97316) }
+.e-liquid .chat { flex-direction: column; gap: 10 }
+.e-liquid .bubble { max-width: 230; padding: 10 14; border-radius: 18; font-size: 15; color: #ffffff }
+.e-liquid .them { align-self: flex-start; background-color: #3a3d46 }
+.e-liquid .me { align-self: flex-end; background-image: linear-gradient(#3b82f6, #2563eb) }
 
 /* the controls: they wrap on a phone */
 .e-liquid .controls { width: 100%; max-width: 640; margin-top: 10; gap: 10 16; flex-direction: row; flex-wrap: wrap; align-items: center }

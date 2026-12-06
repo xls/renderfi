@@ -36,6 +36,35 @@ The skins are drawn with CSS and their own SVG icons. They use no images or othe
 
 The skin reads the variant on the root only (`--rf-glass-is-clear` inherits from there), so a node below that sets `--rf-glass-variant` changes nothing: the two cannot mix.
 
+### Liquid Glass in motion
+
+Apple says that "both the visuals and motion of Liquid Glass were designed as one". This is what iOS 26 does when the glass is used, from Apple's own words and from people who measured or rebuilt it, and how the Liquid Glass skin does it.
+
+**What Apple's glass does.**
+
+| when | what iOS 26 does | source |
+|---|---|---|
+| a touch on glass | the glass "illuminates from within ... starting right under your fingertips, the glow spreads throughout the element and onto any Liquid Glass elements nearby"; it responds "by instantly flexing and energizing with light". Interactive glass "reacts to user interaction by scaling, bouncing, and shimmering" | WWDC25 "Meet Liquid Glass" (219); "Build a SwiftUI app with the new design" (323) |
+| a tab is chosen | the chosen tab has a colored symbol and a capsule of glass under it; the capsule moves to the new tab. Rebuilds of the bar move it on a spring (damping about 0.77) and stretch it in the direction it goes, a "squash and stretch" with the speed, then let it settle | MacStories iOS 26 review; Apple forums (the "selected capsule" of `UITabBar`); the Flutter packages `liquid_glass_floating_tab_bar`, `liquid_glass_bottom_navbar_plus` |
+| a press held on the tab bar | the capsule turns into a "selection bubble": a lens of glass with the "familiar lensing and chromatic aberration effects"; the finger slides it along the bar and one sees what is "inside" the bubble. Rebuilds: it follows the finger, is about 1.18 times wider while held, sticks out a little above and below the bar, the symbol under it grows about 1.12 times, and on release it springs to the nearest tab | MacStories iOS 26 review; `liquid_glass_floating_tab_bar` |
+| the page scrolls down | "the tab bar on iPhone floats above the content, and can be configured to minimize on scroll" (`tabBarMinimizeBehavior(.onScrollDown)`): only the chosen tab stays, as a small round button; "the tab bar re-expands when scrolling in the opposite direction", or at the top of the page, or with a tap on the chosen tab | WWDC25 session 323; Apple newsroom; MacStories |
+| glass comes and goes | "Instead of fading, Liquid Glass objects materialize in and out by gradually modulating the light bending and lensing" | WWDC25 session 219 |
+| between states | "Liquid Glass dynamically morphs between the controls in each context"; a menu "simply pops open"; the glass has "an inherent gel-like flexibility" and moves "like a lightweight liquid" | WWDC25 session 219 |
+| content under the bar | the bar adapts to what is behind it, and content moves under it, so the bend at its rim changes as the page moves | WWDC25 session 219 |
+
+Apple gives no times or spring numbers; "instantly" is the only word about time. The numbers below are renderfi's, tuned to look like the screen recordings and to the rebuilds' springs.
+
+**What the skin does** (rf-widgets gives the classes, the skin's CSS gives the motion; another skin can do the same with its own numbers):
+
+- **The lens.** The capsule of the chosen segment (`segmented-thumb`) and tab (`tab-indicator`) is placed by its `left` and `right`, so each edge moves on its own. After a move the widget gives it the class `forward` (it went right) or `backward` (left). The skin moves the edge in front on a faster spring (0.3 s, damping 0.72) than the edge behind (0.45 s, 0.8): the capsule stretches toward the new tab, a little past it, and settles like a drop. The springs are `linear()` curves: `--rf-spring-lead`, `--rf-spring-trail`.
+- **A press lifts it.** A press on the control gives the capsule the class `lifted` and moves it to the pressed item. The skin makes it grow (`--rf-lens-lift`, 1.12 wide and 1.3 high, on a bouncy spring), puts it in front of the tabs (`z-index`) and turns it into clear glass by `glass-presence` (0 at rest): it bends and magnifies what is under it, with a color fringe at the rim. The item under it has the class `lensed` and grows by `--rf-lens-magnify` (1.12).
+- **A drag moves it.** A drag along the control (a pan along x, with a mouse or a finger) keeps the capsule under the pointer (class `dragging`): its middle follows the pointer, a little past the first and last item, and its width blends between the items' widths. The release chooses the item under it (the control sends `on-change`) and the capsule springs there. A control whose items do not fit scrolls instead.
+- **Buttons of glass** grow on a press (a tool bar's buttons by 1.12, the buttons of alerts by 1.04) on the bouncy spring and glow from under the finger, as before.
+- **The bar gets small.** `tabs` with the class `minimize` inside a scroll container with `container-type: scroll-state` fold their other tabs away and shrink while the page scrolls down, and come back when it scrolls up: a [scroll-state container query](css.md#container), `@container scroll-state(scrolled: bottom)`.
+- **Reduced motion.** No stretch, no lift, no bounce: short eases.
+
+The showcase demo "Liquid Glass" (`effects/liquid-glass`) has a phone made of the real widgets (`tabs` with icons, a `toolbar` with a `search-field`) to try all of it.
+
 Tooltips stay solid in every skin. With `@media (prefers-reduced-transparency: reduce)` (the system's Reduce Transparency, see [@media](css.md#media)) the glass parts of the built-in skins are opaque, whatever the clarity, except in Liquid Glass: there the glass is frostier, as in iOS 26 (as tinted as at clarity 0, a deeper blur, no refraction and no color fringe), in Regular and in Clear. With `@media (prefers-contrast: more)` they are opaque too, except in Liquid Glass: there the glass stays, at a third of the clarity the app set. In a window that does not have the focus (`@media (window-focus: inactive)`) the glass of Liquid Glass recedes, as in macOS 26: its light is half as bright and its fills are thicker, in 250ms.
 
 **The system's accent color.** `ui.set_system_accent(Some(0xFFFF2D55))` sets three variables on the root (a stylesheet called `system-accent`): `--rf-system-accent`, `--rf-system-accent-on-dark` (a lighter shade for dark backgrounds) and `--rf-system-accent-on-light` (a darker shade). rf-app's `AppWindow` does it with the accent of `Platform::appearance` when the window opens. `Harbor` takes its `--rf-accent` from `--rf-system-accent`; `Slate` takes the two shades, as Windows shows its accent. Without them both use the blue of their system. The other skins keep their own accent.

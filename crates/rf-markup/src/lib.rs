@@ -41,7 +41,7 @@ pub use content::{Content, ContentEnv, ContentItem, ContentPart, CounterValues, 
 pub use counter_style::{CounterStyle, CounterStyles, CounterSystem};
 pub use counters::{CounterOp, counter_text, marker_text, parse_counter_ops};
 
-pub use media::{ColorScheme, Contrast, Media, Pointer, PointerDevices};
+pub use media::{ColorScheme, Contrast, Media, Pointer, PointerDevices, ScrollFeature, ScrollQuery, ScrollState};
 
 pub use invalidation::{AncestorFilter, Change, HasRule, Invalidation, Place, PlaceRule, SiblingRule, Targets};
 
@@ -1882,6 +1882,13 @@ pub trait Element: Copy {
     /// `name` when one is given. Default: false.
     fn container_style(&self, _name: Option<&str>, _var: &str, _value: Option<&str>) -> bool {
         false
+    }
+    /// For `@container scroll-state(...)`: the state of the nearest
+    /// `container-type: scroll-state` container above this element (the
+    /// nearest with `name`, when one is given). `None`: there is none.
+    /// Default: `None`.
+    fn container_scroll(&self, _name: Option<&str>) -> Option<ScrollState> {
+        None
     }
 }
 

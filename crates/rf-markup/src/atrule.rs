@@ -180,7 +180,7 @@ pub(crate) fn parse_container(src: &str, pos: Pos) -> Result<ContainerQuery, Dia
     let named = word_end < open && !word.eq_ignore_ascii_case("not");
     let (name, rest) = if named { (word, s[word_end..].trim_start()) } else { ("", s) };
     let lower = rest.to_ascii_lowercase();
-    let condition_next = rest.starts_with('(') || lower.starts_with("not") || lower.starts_with("style(");
+    let condition_next = rest.starts_with('(') || lower.starts_with("not") || lower.starts_with("style(") || lower.starts_with("scroll-state(");
     if name.contains(['(', ')', ':']) || (named && !condition_next) {
         return Err(diag(pos, format!("'{name}' is not a container name; write @container [name] (min-width: 400px)")));
     }
@@ -199,7 +199,7 @@ impl ContainerQuery {
     /// features (a `style()` query does not hold here: see
     /// the cascade's `container_fits`).
     pub fn matches(&self, size: (f32, f32)) -> bool {
-        self.size.matches_container(Some(size), &|_, _| false)
+        self.size.matches_container(Some(size), &|_, _| false, None)
     }
 
     /// This query and the ones of the `@container` blocks around it,
@@ -484,12 +484,36 @@ mod tests {
         assert_eq!(c.name.as_deref(), Some("card"));
         assert!(c.size.reads_style() && c.size.reads_size());
         let c = parse_container("not style(--x: a b)", Pos::default()).unwrap();
-        assert!(!c.size.matches_container(None, &|n, v| n == "--x" && v == Some("a b")));
+        assert!(!c.size.matches_container(None, &|n, v| n == "--x" && v == Some("a b"), None));
         assert!(parse_container("style(color: red)", Pos::default()).is_err(), "only custom properties");
         assert!(parse_container("style(--x:)", Pos::default()).is_err());
         assert!(crate::media::parse_media_list("style(--x: 1)", Pos::default()).is_err(), "not in @media");
         let c = parse_container("(orientation: portrait) or (not (min-width: 500px))", Pos::default()).unwrap();
         assert!(c.matches((600.0, 700.0)) && c.matches((400.0, 100.0)) && !c.matches((600.0, 100.0)));
+    }
+
+    #[test]
+    fn scroll_state_conditions() {
+        use crate::ScrollState as S;
+        let down = S { scrolled: S::BOTTOM, scrollable: S::TOP | S::BOTTOM };
+        let fits = |q: &str, s: Option<S>| parse_container(q, Pos::default()).unwrap().size.matches_container(None, &|_, _| false, s);
+        assert!(fits("scroll-state(scrolled: bottom)", Some(down)));
+        assert!(fits("scroll-state(scrolled: block-end)", Some(down)));
+        assert!(fits("scroll-state(scrolled: y)", Some(down)) && !fits("scroll-state(scrolled: x)", Some(down)));
+        assert!(!fits("scroll-state(scrolled: top)", Some(down)));
+        assert!(fits("scroll-state(scrolled)", Some(down)) && !fits("scroll-state(scrolled)", Some(S::default())));
+        assert!(fits("scroll-state(scrolled: none)", Some(S::default())));
+        assert!(fits("scroll-state(scrollable: top) and scroll-state(scrollable: bottom)", Some(down)));
+        assert!(fits("not scroll-state(scrollable: left)", Some(down)));
+        // no scroll-state container: no query holds
+        assert!(!fits("scroll-state(scrolled: none)", None));
+        // a name; the text again
+        let c = parse_container("page scroll-state(scrolled: bottom)", Pos::default()).unwrap();
+        assert_eq!((c.name.as_deref(), c.size.to_string()), (Some("page"), "scroll-state(scrolled: bottom)".to_string()));
+        assert!(c.size.reads_scroll() && !c.size.reads_size());
+        assert!(parse_container("scroll-state(scrolled: sideways)", Pos::default()).is_err());
+        assert!(parse_container("scroll-state(stuck: top)", Pos::default()).is_err(), "not there yet");
+        assert!(crate::media::parse_media_list("scroll-state(scrolled)", Pos::default()).is_err(), "not in @media");
     }
 
     #[test]

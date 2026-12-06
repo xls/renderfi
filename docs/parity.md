@@ -33,7 +33,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 131 | 19 | 14 | 3 |
+| 1. CSS | 131 | 20 | 14 | 3 |
 | 2. DOM and platform APIs | 51 | 27 | 6 | 1 |
 | 3. Library patterns | 25 | 8 | 1 | 0 |
 | 4. Renderfi-only features | 28 | 0 | 0 | 0 |
@@ -208,6 +208,7 @@ The largest missing parts for a port of a React app:
 | `@media (min-resolution: 2dppx) { .a { color: red } }`, `@media (resolution >= 2x) { .a { color: red } }`, `@media (-webkit-min-device-pixel-ratio: 2) { .a { color: red } }` | the window's scale (`ui.set_pixel_scale`), also with `dpi`, `dpcm` and the range form: [@media](guide/css.md#media) | done | `crates/rf-markup/tests/media.rs`, `crates/renderfi/src/values_tests.rs` | |
 | `@container (min-width: 300px) { .a { color: red } }` | size queries on one container, with the units `cqw` and `cqh`: [@container](guide/css.md#container) | done | `crates/renderfi/tests/css_parity.rs`, `crates/rf-markup/tests/css.rs` | `modern/container` |
 | `@container style(--x: 1) { .a { color: red } }`, `@container style(--x) and (min-width: 1px) { .a { color: red } }`, `@container (min-width: 1px) { @container style(--x) { .a { color: red } } }` | style queries on custom properties, with `and`, `or` and `not`; a `@container` inside a `@container`. A named style query needs a container with a `container-type`: [@container](guide/css.md#container) | done | `crates/renderfi/src/values_tests.rs`, `crates/rf-markup/src/atrule.rs` | `modern/values` |
+| `container-type: scroll-state`, `@container scroll-state(scrolled: bottom) { .a { scale: 0.9 } }`, `@container scroll-state(scrollable: top) { .a { opacity: 1 } }`, `scroll-state(scrolled: none)` | the same for `scrolled` (the direction of the last scroll) and `scrollable` (where it can still scroll), with all directions and `none`; only a scroll that turns or reaches an end styles the nodes inside again. `stuck` and `snapped` are missing, and `scroll-state` cannot be joined with a size in one `container-type`: [@container](guide/css.md#container) | partial | `crates/renderfi/src/values_tests.rs` (`scroll_state_queries_follow_the_direction_of_the_last_scroll`), `crates/rf-markup/src/media.rs` | `effects/liquid-glass` |
 | `@supports (display: grid) { .a { color: red } }` | the same, with `not`, `and`, `or` and `selector()`: [@supports](guide/css.md#supports) | done | `crates/rf-markup/tests/css.rs` | |
 | `@layer base, app; @layer base { .a { color: red } }` | cascade layers: [@layer](guide/css.md#layer) | done | `crates/rf-markup/tests/cascade.rs`, `crates/rf-markup/tests/css.rs` | |
 | `@property --x { syntax: "<length>"; inherits: false; initial-value: 0px }` | typed custom properties, so a variable can animate: [@property](guide/css.md#property) | done | `crates/rf-markup/tests/css.rs` | |

@@ -45,13 +45,6 @@
       <box class="lens lip"><text>lip</text></box>
     </box>
     <box class="sized" style={"width: " + lg.size + "; height: " + lg.size}/>
-    <!-- a tab bar of glass over the feed; a press glows from under the finger -->
-    <box class="tabbar">
-      <box class="tab on"><svg src="icons/grid.svg"/><text>Feed</text></box>
-      <box class="tab"><svg src="icons/star.svg"/><text>Saved</text></box>
-      <box class="tab"><svg src="icons/bell.svg"/><text>News</text></box>
-      <box class="tab"><svg src="icons/send.svg"/><text>Send</text></box>
-    </box>
   </box>
   <box class="controls">
     <segmented class="variant" value={bind lg.variant}>
@@ -62,5 +55,64 @@
     <box class="knob"><text class="label">Height</text><slider class="elevation" value={bind lg.elevation} min="5" max="85"/></box>
     <box class="knob"><text class="label">Size</text><slider class="size" value={bind lg.size} min="24" max="160"/></box>
   </box>
-  <text class="hint">Press the glass: it lights up a little under the finger. The two drops show glass-merge: they flow into one drop while they pass and part again. Open the panel's popover: it comes by bending the light. On a phone the light also follows the tilt of the device.</text>
+  <text class="hint">The phone is made of the real widgets. With the Liquid Glass skin: tap a tab and the capsule moves to it like a drop, press and drag along the bar and it lifts into a lens that follows the finger, scroll the page down and the bar gets small. Press the glass: it lights up a little under the finger. The two drops show glass-merge: they flow into one drop while they pass and part again. Open the panel's popover: it comes by bending the light. On a phone the light also follows the tilt of the device.</text>
+  <!-- a phone screen built from the real widgets: a tool bar with a search
+       field on top, pages that scroll, and a tab bar (tabs) at the bottom.
+       With the Liquid Glass skin the capsule of the chosen tab is a lens:
+       it stretches as it moves, a press lifts it, a drag along the bar
+       moves it, and the bar gets small while the page scrolls down. -->
+  <box class={["phone", lg.variant == "clear" && "clear"]} style={"--lg-angle: " + lg.angle + "deg; --lg-elevation: " + lg.elevation + "deg"}>
+    <box class="screen">
+      <tabs class="nav minimize" active="0">
+        <tab title="Feed" icon="icons/grid.svg">
+          <box class="grid">
+            <box class="photo p1"><text class="big">Liquid</text></box>
+            <box class="photo p2"><image src="showcase-photo"/></box>
+            <box class="photo p3"><text class="big">Glass</text></box>
+            <box class="photo p4"><box class="sun"/></box>
+            <box class="photo p5"><text class="big">renderfi</text></box>
+            <box class="photo p6"><image src="showcase-photo"/></box>
+            <box class="photo p1"><box class="sun"/></box>
+            <box class="photo p3"><text class="big">iOS 26</text></box>
+          </box>
+        </tab>
+        <tab title="Saved" icon="icons/star.svg">
+          <box class="cards">
+            <box class="card c1"><svg src="icons/heart.svg"/><text>Tide pools</text></box>
+            <box class="card c2"><svg src="icons/star.svg"/><text>Night market</text></box>
+            <box class="card c3"><svg src="icons/play.svg"/><text>Live at dawn</text></box>
+            <box class="card c4"><svg src="icons/sparkle.svg"/><text>Northern lights</text></box>
+            <box class="card c5"><svg src="icons/folder.svg"/><text>Old maps</text></box>
+            <box class="card c6"><svg src="icons/send.svg"/><text>Postcards</text></box>
+          </box>
+        </tab>
+        <tab title="News" icon="icons/bell.svg">
+          <box class="news">
+            <text class="headline">Glass that bends the light</text>
+            <text class="story">The bar at the bottom is a capsule of glass. What scrolls under it is bent at its rim, blurred a little and tinted, so the tabs stay easy to read over any page.</text>
+            <box class="banner"/>
+            <text class="headline">A lens that moves</text>
+            <text class="story">Press a tab and hold: the chosen capsule lifts and turns into a lens. Drag along the bar and it follows the finger, then it snaps to the nearest tab on a spring.</text>
+            <box class="banner b2"/>
+            <text class="headline">Small while you read</text>
+            <text class="story">Scroll the page down and the bar gets small; scroll up and it comes back.</text>
+          </box>
+        </tab>
+        <tab title="Send" icon="icons/send.svg">
+          <box class="chat">
+            <text class="bubble them">Did you see the new tab bar?</text>
+            <text class="bubble me">The lens follows my finger.</text>
+            <text class="bubble them">And it stretches when it jumps.</text>
+            <text class="bubble me">Like a drop of water.</text>
+            <text class="bubble them">Scroll down: it gets small.</text>
+            <text class="bubble me">And back when I scroll up.</text>
+          </box>
+        </tab>
+      </tabs>
+    </box>
+    <toolbar class="top">
+      <search-field class="find" placeholder="Search"/>
+      <button class="add"><svg src="icons/plus.svg"/></button>
+    </toolbar>
+  </box>
 </box>

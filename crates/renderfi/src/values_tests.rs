@@ -200,6 +200,45 @@ fn container_style_queries() {
 }
 
 #[test]
+fn scroll_state_queries_follow_the_direction_of_the_last_scroll() {
+    // a page that scrolls, with a bar inside it that shrinks while the
+    // user scrolls down and grows back when they scroll up (a tab bar of
+    // iOS 26); the hint shows while there is more below
+    let css = "
+        .page { container-type: scroll-state; height: 100px; overflow: auto }
+        .long { height: 1000px; flex-shrink: 0 }
+        .bar { width: 100px; height: 40px; flex-shrink: 0 }
+        .hint { width: 10px; height: 10px; flex-shrink: 0 }
+        @container scroll-state(scrolled: bottom) { .bar { width: 50px } }
+        @container scroll-state(scrolled: none) { .bar { height: 44px } }
+        @container not scroll-state(scrollable: bottom) { .hint { width: 0px } }
+        @container scroll-state(scrolled) { .other { width: 1px } }";
+    let mut ui = page(css, r#"<box><box class="page" id="page"><box class="bar" id="bar"/><box class="hint" id="hint"/><box class="long"/></box><box class="bar" id="out"/></box>"#);
+    // no scroll yet
+    assert_eq!(size(&ui, "bar"), (100.0, 44.0));
+    assert_eq!(size(&ui, "hint"), (10.0, 10.0));
+    let page_node = ui.find("page").unwrap();
+    ui.set_scroll_offset(page_node, 0.0, 200.0);
+    ui.update(W, H);
+    assert_eq!(size(&ui, "bar"), (50.0, 40.0), "scrolled down: the bar shrinks");
+    // a node outside the container has no scroll-state container
+    assert_eq!(size(&ui, "out"), (100.0, 40.0));
+    // more of the same direction changes nothing
+    ui.set_scroll_offset(page_node, 0.0, 300.0);
+    ui.update(W, H);
+    assert_eq!(size(&ui, "bar"), (50.0, 40.0));
+    // up: it grows back
+    ui.set_scroll_offset(page_node, 0.0, 250.0);
+    ui.update(W, H);
+    assert_eq!(size(&ui, "bar"), (100.0, 40.0), "scrolled up: the bar is whole again");
+    // at the end it cannot scroll further down
+    ui.set_scroll_offset(page_node, 0.0, 10_000.0);
+    ui.update(W, H);
+    assert_eq!(size(&ui, "hint"), (0.0, 10.0), "at the end nothing is below");
+    assert_eq!(size(&ui, "bar"), (50.0, 40.0));
+}
+
+#[test]
 fn a_style_query_reads_the_parent_or_the_named_container() {
     let css = "
         .outer { container: shell / inline-size; --mode: wide }

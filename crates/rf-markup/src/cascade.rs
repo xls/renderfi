@@ -968,7 +968,8 @@ impl Index {
                 },
                 false => None,
             };
-            q.size.matches_container(size, &|var, value| el.container_style(name, var, value))
+            let scroll = if q.size.reads_scroll() { el.container_scroll(name) } else { None };
+            q.size.matches_container(size, &|var, value| el.container_style(name, var, value), scroll)
         })
     }
 
