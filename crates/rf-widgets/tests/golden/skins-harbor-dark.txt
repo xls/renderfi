@@ -18,7 +18,7 @@ box #root .dark [0 0 1360x860]
         menu-item [134.17188 6 0x0] on-click="view.zoom" text="Zoom to fit"
     box .grow [190.625 17 777.0625x0]
     segmented #skin [977.6875 6 301.20313x22] on-change="gallery.skin" value="harbor"
-      segmented-thumb [1045.3594 7 65.53125x20] left=67.671875px part="thumb" width=65.53125px
+      segmented-thumb [1045.3594 7 65.53125x20] left=67.671875px part="thumb" right=168px
       segment [978.6875 7 66.671875x20] checked=false focusable=false value="default"
         text [989.6875 8.5 44.671875x17] text="Default"
       segment [1045.3594 7 65.53125x20] checked=true focusable=true value="harbor"
@@ -148,7 +148,7 @@ box #root .dark [0 0 1360x860]
                 radio-label [403.82813 131.5 25.0625x17] part="label" text="Two"
           box .row [211 157 354.66666x22]
             segmented [211 157 169.17188x22] value="grid"
-              segmented-thumb [255.09375 158 48.1875x20] left=44.09375px part="thumb" width=48.1875px
+              segmented-thumb [255.09375 158 48.1875x20] left=44.09375px part="thumb" right=76.890625px
               segment [212 158 43.09375x20] focusable=false value="list"
                 text [223 159.5 21.09375x17] text="List"
               segment [255.09375 158 48.1875x20] checked=true focusable=true value="grid"
@@ -253,7 +253,7 @@ box #root .dark [0 0 1360x860]
                 tab-button [1153.5676 148 87.609375x22] focusable=false part="button"
                   tab-title [1165.5676 150.5 43.609375x17] part="title" text="Output"
                   tab-close [1215.177 152 14x14] part="close" src="rf-close"
-                tab-indicator [985.3333 170 80.078125x0] left=0px part="indicator" width=80.078125px
+                tab-indicator [985.3333 170 80.078125x0] left=0px part="indicator" right=272.58853px
               tab-scroll .right .off [984.3333 147 0x0] part="scroll right"
                 svg [984.3333 147 0x0] part="icon" src="rf-right"
             tab [984.3333 171 354.66666x50] display=flex title="Scene"

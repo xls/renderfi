@@ -34,7 +34,7 @@ box #root .dark [0 0 1360x860]
           popup-text [68 138.5 40.03125x17] part="text" text="Export"
     box .grow [200.625 20 741.0625x0]
     segmented #skin [951.6875 6 315.20313x28] on-change="gallery.skin" value="tokyo"
-      segmented-thumb [1204.2656 9 59.625x22] left=251.57813px part="thumb" width=59.625px
+      segmented-thumb [1204.2656 9 59.625x22] left=251.57813px part="thumb" right=2px
       segment [954.6875 9 68.671875x22] checked=false focusable=false value="default"
         text [966.6875 11.5 44.671875x17] text="Default"
       segment [1023.3594 9 67.53125x22] focusable=false value="harbor"
@@ -164,7 +164,7 @@ box #root .dark [0 0 1360x860]
                 radio-label [435.82813 154.5 25.0625x17] part="label" text="Two"
           box .row [211 183 354.66666x28]
             segmented [211 183 179.17188x28] value="grid"
-              segmented-thumb [259.09375 186 50.1875x22] left=47.09375px part="thumb" width=50.1875px
+              segmented-thumb [259.09375 186 50.1875x22] left=47.09375px part="thumb" right=79.890625px
               segment [214 186 45.09375x22] focusable=false value="list"
                 text [226 188.5 21.09375x17] text="List"
               segment [259.09375 186 50.1875x22] checked=true focusable=true value="grid"
@@ -269,7 +269,7 @@ box #root .dark [0 0 1360x860]
                 tab-button [1156.5676 157 89.609375x32] focusable=false part="button"
                   tab-title [1168.5676 164.5 43.609375x17] part="title" text="Output"
                   tab-close [1218.177 165 16x16] part="close" src="rf-close"
-                tab-indicator [984.3333 187 82.078125x2] left=0px part="indicator" width=82.078125px
+                tab-indicator [984.3333 187 82.078125x2] left=0px part="indicator" right=272.58853px
               tab-scroll .right .off [984.3333 157 0x0] part="scroll right"
                 svg [984.3333 157 0x0] part="icon" src="rf-right"
             tab [984.3333 189 354.66666x42] display=flex title="Scene"

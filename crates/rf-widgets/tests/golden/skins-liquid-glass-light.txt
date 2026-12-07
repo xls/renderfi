@@ -148,7 +148,7 @@ box #root .light [0 0 1360x860]
                 radio-label [455.82813 141.5 25.0625x17] part="label" text="Two"
           box .row [227 169 349.33334x24]
             segmented [227 169 171.17188x24] value="grid"
-              segmented-thumb [272.09375 171 48.1875x20] left=45.09375px part="thumb" width=48.1875px
+              segmented-thumb [272.09375 171 48.1875x20] left=45.09375px part="thumb" right=77.890625px
               segment [229 171 43.09375x20] focusable=false value="list"
                 text [240 172.5 21.09375x17] text="List"
               segment [272.09375 171 48.1875x20] checked=true focusable=true value="grid"
@@ -253,7 +253,7 @@ box #root .light [0 0 1360x860]
                 tab-button [1159.9011 157 87.609375x24] focusable=false part="button"
                   tab-title [1171.9011 160.5 43.609375x17] part="title" text="Output"
                   tab-close [1221.5105 162 14x14] part="close" src="rf-close"
-                tab-indicator [991.6667 181 80.078125x0] left=0px part="indicator" width=80.078125px
+                tab-indicator [991.6667 157 80.078125x24] left=0px part="indicator" right=265.25522px
               tab-scroll .right .off [989.6667 155 0x0] part="scroll right"
                 svg [989.6667 155 0x0] part="icon" src="rf-right"
             tab [989.6667 183 349.33334x46] display=flex title="Scene"
