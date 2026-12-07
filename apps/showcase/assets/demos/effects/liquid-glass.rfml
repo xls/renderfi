@@ -112,7 +112,15 @@
     </box>
     <toolbar class="top">
       <search-field class="find" placeholder="Search"/>
-      <button class="add"><svg src="icons/plus.svg"/></button>
+      <button class={["add", lg.compose && "on"]} on-click={lg.compose = !lg.compose} label="New post"><svg src="icons/plus.svg"/></button>
     </toolbar>
+    <!-- the + button opens a sheet of glass: it comes and goes by bending the light -->
+    <show when={lg.compose}>
+      <box class="compose">
+        <text class="title">New post</text>
+        <input class="post" placeholder="What is new?"/>
+        <button class="primary send" on-click={lg.compose = false}><text>Post</text></button>
+      </box>
+    </show>
   </box>
 </box>

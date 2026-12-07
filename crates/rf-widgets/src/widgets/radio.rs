@@ -22,8 +22,7 @@
 //! Parts: a radio has a `radio-circle` with a `radio-dot`, and a
 //! `radio-label`. A segmented control has a `segmented-thumb` that
 //! slides under the chosen segment (give it a `transition` on `left` and
-//! `right`; the default look does). A press lifts the thumb and a drag
-//! along the control moves it (the lens: see `lens.rs`).
+//! `right`; the default look does).
 //!
 //! The segments of a segmented control never show past its sides (the
 //! default look gives it `overflow-x: clip; overflow-clip-margin:
@@ -42,7 +41,7 @@
 //! range to the left of a box.
 
 use super::pack::action;
-use super::shared::{Placed, Step, arrow_step, class_if, rove, rove_to, show_if, step_to, tab_stop};
+use super::shared::{Placed, Step, arrow_step, class_if, cover, rove, rove_to, show_if, span_in, step_to, tab_stop};
 use super::{Names, Widgets, action as core_action, parts};
 use crate::tree::{add_type, children, flag, is, prop, string};
 use renderfi::{Context, Error, Key, Kind, NodeId, ScrollBehavior, ScrollOptions, TypeId, Ui, atoms};
@@ -67,9 +66,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
         &[("pointer-events", "none"), ("flex-shrink", "0"), ("justify-content", "center"), ("align-items", "center"), ("width", "14"), ("height", "14")], vec![])?;
     add_type(ctx, "radio-dot", "box", "The dot in the circle of a chosen radio. Made by the widget.", &[("width", "6"), ("height", "6")], vec![])?;
     add_type(ctx, "radio-label", "text", "The text of a radio. Made by the widget.", &[], vec![])?;
-    // (presses and sideways drags lift and move the thumb: lens.rs)
-    let lens = [("on-press", action::LENS), ("on-release", action::LENS), ("on-pan", action::LENS), ("gesture-axis", "x")];
-    add_type(ctx, "segmented", "box", "A row of segments of which one is chosen (a segmented button).", &[&[group[0], group[1], group[2], ("flex-direction", "row"), ("min-width", "0")][..], &lens].concat(),
+    add_type(ctx, "segmented", "box", "A row of segments of which one is chosen (a segmented button).", &[group[0], group[1], group[2], ("flex-direction", "row"), ("min-width", "0")],
         vec![value("The value of the chosen segment."), change()])?;
     add_type(ctx, "segment", "box", "One choice of a segmented control. Put a text or an icon inside.",
         &[item("radio").as_slice(), &[("justify-content", "center"), ("flex-shrink", "0")]].concat(), [vec![value("Stored in the group when chosen.")], tip()].concat())?;
@@ -199,7 +196,7 @@ pub(crate) fn sync_group(ui: &mut Ui, n: &Names, group: NodeId) -> Result<(), Er
 /// segment, and a control whose segments do not fit scrolls (see the top
 /// of this file). `seen` keeps, per control, the chosen index and the
 /// width last scrolled into view.
-pub(crate) fn segmented_frame(ui: &mut Ui, n: &Names, placed: &mut Placed, seen: &mut HashMap<NodeId, (usize, f32)>, lens: &HashMap<NodeId, super::lens::Lens>, group: NodeId) -> Result<bool, Error> {
+pub(crate) fn segmented_frame(ui: &mut Ui, n: &Names, placed: &mut Placed, seen: &mut HashMap<NodeId, (usize, f32)>, group: NodeId) -> Result<bool, Error> {
     if !is(ui, group, n.pack.segmented) || !parts::built(ui, group, n.pack.segmented_thumb) {
         return Ok(false);
     }
@@ -207,10 +204,7 @@ pub(crate) fn segmented_frame(ui: &mut Ui, n: &Names, placed: &mut Placed, seen:
     let items = items_of(ui, n, group);
     let chosen = items.iter().position(|&i| flag(ui, i, atoms::CHECKED));
     show_if(ui, thumb, chosen.is_some())?;
-    let changed = match super::lens::lens_parts(ui, n, group) {
-        Some(p) => super::lens::place(ui, placed, &p, lens.get(&group))?,
-        None => false,
-    };
+    let changed = cover(ui, placed, group, thumb, group, chosen.and_then(|i| span_in(ui, group, items[i])))?;
     Ok(changed | scroll_frame(ui, seen, group, &items, chosen)?)
 }
 
@@ -236,8 +230,6 @@ fn scroll_frame(ui: &mut Ui, seen: &mut HashMap<NodeId, (usize, f32)>, group: No
             seen.remove(&group);
         }
         class_if(ui, group, "scrolls", over)?;
-        // a control that scrolls takes its sideways drags as scrolls: no lens drag
-        ui.set(group, "on-pan", if over { "" } else { action::LENS })?;
         changed = true;
     }
     let (mut sx, sy) = ui.scroll_offset(group);

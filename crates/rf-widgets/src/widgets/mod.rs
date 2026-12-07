@@ -72,7 +72,6 @@ mod composite;
 mod edit_menu;
 mod field;
 mod lang;
-mod lens;
 mod list;
 mod overlay;
 mod rich_doc;

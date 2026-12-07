@@ -1,74 +1,72 @@
 <box class="demo e-glassref">
-  <!-- a tab bar as iOS 26 draws it: one capsule of glass over a photo and a page, the first tab chosen -->
+  <!-- a tab bar as iOS 26 draws it: one capsule of glass over a photo and a page. It is a real tabs widget: a tap shows another page, and the chosen capsule moves there -->
   <box class="row">
     <box class="nav-scene light">
       <image class="nav-photo" src="showcase-photo"/>
-      <box class="nav-page"><svg src="icons/heart.svg"/><svg src="icons/share.svg"/><svg src="icons/send.svg"/></box>
-      <box class="nav-bar">
-        <box class="nav-tab on"><svg src="icons/home.svg"/></box>
-        <box class="nav-tab"><svg src="icons/play.svg"/></box>
-        <box class="nav-tab"><svg src="icons/send.svg"/></box>
-        <box class="nav-tab"><svg src="icons/search.svg"/></box>
-        <box class="nav-tab"><svg src="icons/person.svg"/></box>
-      </box>
+      <tabs class="nav" active="0">
+        <tab title="Home" icon="icons/home.svg"><svg src="icons/heart.svg"/><svg src="icons/share.svg"/><svg src="icons/send.svg"/></tab>
+        <tab title="Play" icon="icons/play.svg"><text class="page-text">Now playing</text></tab>
+        <tab title="Send" icon="icons/send.svg"><text class="page-text">Messages</text></tab>
+        <tab title="Search" icon="icons/search.svg"><text class="page-text">Search</text></tab>
+        <tab title="Profile" icon="icons/person.svg"><text class="page-text">Profile</text></tab>
+      </tabs>
     </box>
     <box class="nav-scene dark">
       <image class="nav-photo" src="showcase-photo"/>
-      <box class="nav-page"><svg src="icons/heart.svg"/><svg src="icons/share.svg"/><svg src="icons/send.svg"/></box>
-      <box class="nav-bar">
-        <box class="nav-tab on"><svg src="icons/home.svg"/></box>
-        <box class="nav-tab"><svg src="icons/play.svg"/></box>
-        <box class="nav-tab"><svg src="icons/send.svg"/></box>
-        <box class="nav-tab"><svg src="icons/search.svg"/></box>
-        <box class="nav-tab"><svg src="icons/person.svg"/></box>
-      </box>
+      <tabs class="nav" active="0">
+        <tab title="Home" icon="icons/home.svg"><svg src="icons/heart.svg"/><svg src="icons/share.svg"/><svg src="icons/send.svg"/></tab>
+        <tab title="Play" icon="icons/play.svg"><text class="page-text">Now playing</text></tab>
+        <tab title="Send" icon="icons/send.svg"><text class="page-text">Messages</text></tab>
+        <tab title="Search" icon="icons/search.svg"><text class="page-text">Search</text></tab>
+        <tab title="Profile" icon="icons/person.svg"><text class="page-text">Profile</text></tab>
+      </tabs>
     </box>
   </box>
-  <!-- the three levels of glass of iOS 26: More Clear (clarity 1), Default (0.7) and More Tinted (0) -->
+  <!-- the three levels of glass of iOS 26: More Clear (clarity 1), Default (0.7) and More Tinted (0). The round button and the search field are real: a press on the button turns the filter on and off, the field takes text -->
   <box class="row">
-    <box class="tint-scene light" style="--rf-glass-clarity: 1">
+    <box class={["tint-scene light", gr.filter && "filtered"]} style="--rf-glass-clarity: 1">
       <box class="arch"/>
       <box class="stripes"/>
-      <box class="round-button"><svg src="icons/filter.svg"/></box>
-      <box class="search"><svg src="icons/search.svg"/><text>Search</text></box>
+      <button class={["round-button", gr.filter && "on"]} on-click={gr.filter = !gr.filter} label="Filter"><svg src="icons/filter.svg"/></button>
+      <search-field class="search" placeholder="Search"/>
     </box>
-    <box class="tint-scene dark" style="--rf-glass-clarity: 1">
+    <box class={["tint-scene dark", gr.filter && "filtered"]} style="--rf-glass-clarity: 1">
       <box class="arch"/>
       <box class="stripes"/>
-      <box class="round-button"><svg src="icons/filter.svg"/></box>
-      <box class="search"><svg src="icons/search.svg"/><text>Search</text></box>
+      <button class={["round-button", gr.filter && "on"]} on-click={gr.filter = !gr.filter} label="Filter"><svg src="icons/filter.svg"/></button>
+      <search-field class="search" placeholder="Search"/>
     </box>
     <text class="level">More Clear</text>
   </box>
   <box class="row">
-    <box class="tint-scene light" style="--rf-glass-clarity: 0.7">
+    <box class={["tint-scene light", gr.filter && "filtered"]} style="--rf-glass-clarity: 0.7">
       <box class="arch"/>
       <box class="stripes"/>
-      <box class="round-button"><svg src="icons/filter.svg"/></box>
-      <box class="search"><svg src="icons/search.svg"/><text>Search</text></box>
+      <button class={["round-button", gr.filter && "on"]} on-click={gr.filter = !gr.filter} label="Filter"><svg src="icons/filter.svg"/></button>
+      <search-field class="search" placeholder="Search"/>
     </box>
-    <box class="tint-scene dark" style="--rf-glass-clarity: 0.7">
+    <box class={["tint-scene dark", gr.filter && "filtered"]} style="--rf-glass-clarity: 0.7">
       <box class="arch"/>
       <box class="stripes"/>
-      <box class="round-button"><svg src="icons/filter.svg"/></box>
-      <box class="search"><svg src="icons/search.svg"/><text>Search</text></box>
+      <button class={["round-button", gr.filter && "on"]} on-click={gr.filter = !gr.filter} label="Filter"><svg src="icons/filter.svg"/></button>
+      <search-field class="search" placeholder="Search"/>
     </box>
     <text class="level">Default</text>
   </box>
   <box class="row">
-    <box class="tint-scene light" style="--rf-glass-clarity: 0">
+    <box class={["tint-scene light", gr.filter && "filtered"]} style="--rf-glass-clarity: 0">
       <box class="arch"/>
       <box class="stripes"/>
-      <box class="round-button"><svg src="icons/filter.svg"/></box>
-      <box class="search"><svg src="icons/search.svg"/><text>Search</text></box>
+      <button class={["round-button", gr.filter && "on"]} on-click={gr.filter = !gr.filter} label="Filter"><svg src="icons/filter.svg"/></button>
+      <search-field class="search" placeholder="Search"/>
     </box>
-    <box class="tint-scene dark" style="--rf-glass-clarity: 0">
+    <box class={["tint-scene dark", gr.filter && "filtered"]} style="--rf-glass-clarity: 0">
       <box class="arch"/>
       <box class="stripes"/>
-      <box class="round-button"><svg src="icons/filter.svg"/></box>
-      <box class="search"><svg src="icons/search.svg"/><text>Search</text></box>
+      <button class={["round-button", gr.filter && "on"]} on-click={gr.filter = !gr.filter} label="Filter"><svg src="icons/filter.svg"/></button>
+      <search-field class="search" placeholder="Search"/>
     </box>
     <text class="level">More Tinted</text>
   </box>
-  <text class="hint">The glass of the Liquid Glass skin as iOS 26 shows it: a tab bar over a photo, and a round button and a search field at the three levels of glass (--rf-glass-clarity 1, 0.7 and 0). Choose the Liquid Glass skin to see it.</text>
+  <text class="hint">The glass of the Liquid Glass skin as iOS 26 shows it, made of the real widgets: a tab bar over a photo (tap a tab: the capsule moves there and the page changes), and a round button and a search field at the three levels of glass (--rf-glass-clarity 1, 0.7 and 0). Press the button to turn the filter on and off; click the field and type. Choose the Liquid Glass skin to see it.</text>
 </box>

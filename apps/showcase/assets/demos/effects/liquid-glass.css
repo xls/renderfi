@@ -137,6 +137,21 @@
 .e-liquid .phone .top { position: absolute; left: 12; right: 12; top: 12; padding: 4; gap: 6; align-items: center }
 .e-liquid .phone .find { flex-grow: 1 }
 .e-liquid .phone .add svg { width: 16; height: 16 }
+.e-liquid .phone .add.on { background-color: var(--rf-accent, #0a84ff); color: #ffffff }
+/* the sheet of the + button: it materializes (glass-presence) and its content fades */
+.e-liquid .compose { position: absolute; left: 16; right: 16; top: 64; padding: 16; gap: 10; flex-direction: column; border-radius: 26;
+  material: liquid-glass; backdrop-filter: blur(18px) saturate(1.7); glass-tint: #10121a66; glass-adapt: 0.6; glass-highlight: 0.6; color: #ffffff;
+  box-shadow: 0 12px 30px #00000066; transition: glass-presence 260ms ease-out, scale 420ms var(--rf-spring-press, ease-out) }
+.e-liquid .compose > * { transition: opacity 260ms ease-out }
+@starting-style {
+  .e-liquid .compose { glass-presence: 0; scale: 0.9 }
+  .e-liquid .compose > * { opacity: 0 }
+}
+.e-liquid .compose:exiting { glass-presence: 0; scale: 0.9; transition: glass-presence 160ms ease-in, scale 160ms ease-in }
+.e-liquid .compose:exiting > * { opacity: 0; transition: opacity 160ms ease-in }
+.e-liquid .compose .post { height: 32 }
+.e-liquid .compose .send { align-self: flex-end }
+
 /* the pages */
 .e-liquid .grid { flex-direction: row; flex-wrap: wrap; gap: 8 }
 .e-liquid .grid .photo { width: 154; height: 150 }

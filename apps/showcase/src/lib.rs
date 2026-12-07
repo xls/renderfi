@@ -343,6 +343,9 @@ pub fn load_named(ui: &mut Ui, skin_name: &str, scheme: Scheme) -> Showcase {
     }
     ui.set_data("lg.variant", "regular");
     ui.set_data("lg.open", false);
+    ui.set_data("lg.compose", false);
+    // the round buttons of the Liquid Glass next to iOS demo
+    ui.set_data("gr.filter", false);
     // the media signals of the modern/media demo: the web's matchMedia
     for (name, query) in MEDIA_SIGNALS {
         ui.set_media_signal(name, query).expect("a media signal");
