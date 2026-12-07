@@ -424,7 +424,3 @@ pub(crate) fn unpin(h: u32) {
 pub fn table_len() -> usize {
     TABLE.len()
 }
-
-pub(crate) fn advance_clock(seconds: f64) {
-    TABLE.advance_clock(seconds);
-}

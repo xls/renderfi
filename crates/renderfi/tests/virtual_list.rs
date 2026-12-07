@@ -63,11 +63,26 @@ fn settle(ui: &mut Ui) {
     }
 }
 
+/// The first frame of a list of `n` rows: (nodes, nodes styled, nodes
+/// laid out).
+fn first_frame(n: usize) -> (Ui, usize, usize, usize) {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(PAGE).unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_list("rows", rows(n));
+    let first = ui.update(400.0, 400.0);
+    let nodes = ui.context().tree().len();
+    (ui, nodes, first.styled, first.laid_out)
+}
+
+/// The work of the first frame is counted, not timed (the time is in
+/// `examples/virtual_bench.rs`): 100 000 rows make as many nodes, and as
+/// much styling and layout, as 1 000 rows.
 #[test]
 fn rows_are_built_only_near_the_view() {
-    let t = renderfi::time::Instant::now();
-    let mut ui = ui_with(PAGE, 100_000);
-    let first = t.elapsed();
+    let (_, nodes, styled, laid_out) = first_frame(1_000);
+    let (mut ui, big_nodes, big_styled, big_laid_out) = first_frame(100_000);
+    assert_eq!((big_nodes, big_styled, big_laid_out), (nodes, styled, laid_out), "(nodes, styled, laid out) of the first frame for 100 000 rows and for 1 000");
     let list = ui.find("list").unwrap();
     let built = ui.find_by_class("row").len();
     // 300 px of rows of 20..79 px, and 4 more on each side
@@ -95,7 +110,6 @@ fn rows_are_built_only_near_the_view() {
     assert!(ui.find_by_class("row").len() <= 30 + 16, "{} rows", ui.find_by_class("row").len());
     let rows = shown(&ui);
     assert!(rows.iter().any(|&(i, _, _)| i == r.first), "the first row in view is built: {r:?} {rows:?}");
-    assert!(first.as_millis() < 3000, "100k rows set + first frame: {first:?}");
 }
 
 #[test]

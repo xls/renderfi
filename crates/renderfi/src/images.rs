@@ -499,9 +499,12 @@ impl Ui {
 
     /// Number of async loads not yet shown. Decodes the image cache holds
     /// back (pictures far from the screen while the cache is half full)
-    /// do not count.
+    /// do not count; a decode of a picture far from the screen that runs
+    /// (or will run: the cache is not half full) counts, since it ends
+    /// and changes the picture of its node.
     pub fn images_loading(&self) -> usize {
-        self.loader.pending.values().filter(|p| p.ticket.priority() < HELD).count()
+        let holds = self.loader.queue.holds();
+        self.loader.pending.values().filter(|p| p.ticket.priority() < HELD || !holds || p.ticket.started()).count()
     }
 
     /// Called on a worker thread each time an async decode ends (and when

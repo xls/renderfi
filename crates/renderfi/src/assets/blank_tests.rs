@@ -242,6 +242,10 @@ fn a_background_image_swap_keeps_the_old_picture() {
         assert!(shown(ui).is_some(), "a blank frame while the last picture loads");
         shown(ui) == Some(gray(GRAYS[4]))
     });
+    // (the pictures decode on worker threads, not in the order they were
+    // asked for: picture 4 can show before picture 1 is decoded. Wait for
+    // all of them; what is checked here is the frame of the change.)
+    settle(&mut ui, &net, |ui| (0..5).all(|i| ui.image_pixel_size(&url(i)) == Some((64, 48))));
     // decoded ones: in the frame of the change
     for i in [0, 1, 2, 3] {
         ui.set_style(p, &format!("width: 64; height: 48; background-image: url({})", url(i))).unwrap();

@@ -21,7 +21,6 @@
 //! `NSCurrentLocaleDidChangeNotification`, the page's `languagechange`),
 //! [`locales_serial`] counts up; rf-app gives the new values to the UI.
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The user's languages and regional format.
@@ -42,30 +41,21 @@ static HEADLESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 pub(crate) fn set_headless() {
     HEADLESS.store(true, Ordering::Release);
 }
-/// What the headless backend pretends the system has.
-static INJECTED: Mutex<Option<SystemLocales>> = Mutex::new(None);
 
 /// A number that changes when the system's locales change.
 pub fn locales_serial() -> u64 {
     SERIAL.load(Ordering::Acquire)
 }
 
-/// The settings may have changed: the next reader looks again.
+/// The settings may have changed: the next reader looks again (the
+/// backends that hear of a change call it).
+#[cfg_attr(not(any(windows, target_os = "android")), allow(dead_code))]
 pub(crate) fn changed() {
     SERIAL.fetch_add(1, Ordering::AcqRel);
 }
 
-/// Pretend the system has these locales (the headless backend; `None`: the real ones again).
-pub(crate) fn inject(locales: Option<SystemLocales>) {
-    *INJECTED.lock().unwrap_or_else(|e| e.into_inner()) = locales;
-    changed();
-}
-
 /// The user's languages and regional format now.
 pub fn system_locales() -> SystemLocales {
-    if let Some(l) = INJECTED.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-        return l;
-    }
     if HEADLESS.load(Ordering::Acquire) {
         return SystemLocales::default();
     }

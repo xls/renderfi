@@ -380,3 +380,36 @@ fn a_browser_history_is_told_and_answers_back_and_forward() {
     router.popstate(&mut ui, 2, "/people/bo");
     assert_eq!(browser.borrow().log.last().unwrap(), "replace 2 /users/bo");
 }
+
+/// The `<route>` nodes leave the tree but stay in the `Ui` while the
+/// router holds them. `close` destroys them with the page it showed, so a
+/// screen with a router that is built again and again leaves no nodes
+/// behind.
+#[test]
+fn close_destroys_the_route_nodes() {
+    let (mut ui, mut router) = app();
+    let pages = ui.find("pages").unwrap();
+    assert!(router.start(&mut ui, "/"));
+    router.close(&mut ui);
+    assert!(!exists(&ui, "home"));
+    ui.update(400.0, 300.0);
+    let nodes = ui.context().tree().len();
+    let markup = r#"<route path="/"><text id="r-home">Home</text></route><route path="/a"><text>A</text><route path="b"><text>B</text></route></route><route path="/c" redirect="/"/>"#;
+    for round in 0..3 {
+        // a new table in markup, as when the screen is built again
+        let table = ui.load_markup(&format!(r#"<box>{markup}</box>"#)).unwrap();
+        for r in ui.context().node(table).unwrap().children.clone() {
+            ui.append_child(pages, r).unwrap();
+        }
+        ui.destroy(table).unwrap();
+        let mut router = Router::new();
+        router.set_routes_node(pages);
+        assert!(router.start(&mut ui, "/"));
+        assert_eq!(router.table().len(), 4);
+        assert!(exists(&ui, "r-home"));
+        router.close(&mut ui);
+        assert!(!exists(&ui, "r-home"));
+        ui.update(400.0, 300.0);
+        assert_eq!(ui.context().tree().len(), nodes, "round {round}: nodes were left behind");
+    }
+}

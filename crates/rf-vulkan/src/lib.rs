@@ -639,12 +639,14 @@ unsafe impl rf_render::gpu::Device for VulkanDevice {
 
     fn wait_slot(&mut self, slot: usize) -> Result<(), Error> {
         let (f, device, fence) = (&self.gpu.fns, self.gpu.device, self.slots[slot].fence);
-        // a timed frame that is still running: the end of the wait tells
-        // when it ended (for GPU times without calibrated timestamps)
-        let blocks = self.timing.pending(slot) && unsafe { (f.vkWaitForFences)(device, 1, &fence, 1, 0) } == VK_TIMEOUT;
+        // a timed frame: the end of the wait tells when it ended at the
+        // latest, and just before if it was still running (for GPU times
+        // without calibrated timestamps)
+        let timed = self.timing.pending(slot);
+        let blocks = timed && unsafe { (f.vkWaitForFences)(device, 1, &fence, 1, 0) } == VK_TIMEOUT;
         check("vkWaitForFences", unsafe { (f.vkWaitForFences)(device, 1, &fence, 1, u64::MAX) })?;
-        if blocks {
-            self.timing.seen_done(slot, rf_trace::now_ns());
+        if timed {
+            self.timing.seen_done(slot, rf_trace::now_ns(), blocks);
         }
         Ok(())
     }

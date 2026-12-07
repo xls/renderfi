@@ -5,20 +5,30 @@
 .e-shapes .shape { width: 170px; height: 150px; cursor: pointer;
   transition: clip-path 600ms cubic-bezier(0.5, 0, 0.2, 1.3) }
 
+/* four cubic curves. At each point where two curves meet, both control
+   points lie on one horizontal or vertical line with it, so the outline
+   has no corner, in both shapes and in every step between them. All
+   points stay at least 4% inside the box: the easing goes a little past
+   the end, and what is outside the box is not drawn */
 .e-shapes .blob {
   background-image: radial-gradient(circle at 30% 25%, #ffffffa0, #ffffff00 40%), linear-gradient(135deg, #7dcfff, #7aa2f7 50%, #bb9af7);
-  clip-path: shape(from 50% 2%, curve to 98% 45% with 88% 2%, curve to 55% 98% with 100% 90%,
-                   curve to 4% 60% with 15% 100%, curve to 50% 2% with 0% 10%, close);
+  clip-path: shape(from 52% 4%, curve to 96% 46% with 80% 4% / 96% 20%,
+                   curve to 50% 96% with 96% 76% / 78% 96%,
+                   curve to 4% 54% with 24% 96% / 4% 80%,
+                   curve to 52% 4% with 4% 26% / 26% 4%, close);
 }
 .e-shapes .blob:hover {
-  clip-path: shape(from 45% 12%, curve to 92% 30% with 70% -5%, curve to 75% 92% with 110% 70%,
-                   curve to 10% 85% with 40% 110%, curve to 45% 12% with -10% 40%, close);
+  clip-path: shape(from 40% 6%, curve to 94% 40% with 70% 6% / 94% 20%,
+                   curve to 60% 94% with 94% 70% / 80% 94%,
+                   curve to 6% 60% with 30% 94% / 6% 80%,
+                   curve to 40% 6% with 6% 30% / 20% 6%, close);
 }
 
-/* two pieces of four points each: a triangle cut in two, then two bars */
+/* two pieces of four points each: a triangle cut in two at x 84 (its
+   edges are straight lines: the cut points lie on them), then two bars */
 .e-shapes .play {
   background-image: linear-gradient(135deg, #9ece6a, #41a6b5);
-  clip-path: path("M 50 25 L 85 45 L 85 105 L 50 125 Z M 85 45 L 125 75 L 125 75 L 85 105 Z");
+  clip-path: path("M 48 25 L 84 49 L 84 101 L 48 125 Z M 84 49 L 123 75 L 123 75 L 84 101 Z");
 }
 .e-shapes .play:hover {
   clip-path: path("M 48 30 L 76 30 L 76 120 L 48 120 Z M 94 30 L 122 30 L 122 120 L 94 120 Z");
@@ -44,7 +54,7 @@
   clip-path: polygon(50% 2%, 62% 36%, 98% 38%, 69% 59%, 80% 95%, 50% 73%, 20% 95%, 31% 59%, 2% 38%, 38% 36%);
 }
 .e-shapes .star:hover {
-  clip-path: polygon(50% 2%, 80% 12%, 98% 38%, 92% 72%, 80% 95%, 50% 100%, 20% 95%, 8% 72%, 2% 38%, 20% 12%);
+  clip-path: polygon(50% 2%, 80% 12%, 98% 38%, 92% 72%, 80% 95%, 50% 97%, 20% 95%, 8% 72%, 2% 38%, 20% 12%);
 }
 
 @media (prefers-reduced-motion: reduce) {

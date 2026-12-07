@@ -9,11 +9,14 @@
 //! no value.
 //!
 //! **Reclaiming.** A value stays while something pins it (the frame pins
-//! the styles of its boxes) or while it was used in the last [`GRACE`]
-//! seconds (a style that is being computed is not pinned yet). A sweep
-//! drops the other values. It runs at most once a second, and only after
-//! new values came. So an animation that makes a new value in every frame
-//! keeps the table small: the values of past frames go.
+//! the styles of its boxes), while work that may still pin it runs (a
+//! style that is being computed is not pinned yet: an update holds a
+//! [`Work`] guard), and for [`GRACE`] sweeps after its last use. A sweep
+//! drops the other values. It runs when enough new values came since the
+//! last one ([`SWEEP_AFTER`], or half of the values the table holds). So
+//! an animation that makes a new value in every frame keeps the table
+//! small: the values of past frames go. No clock decides: the same work
+//! keeps the same values on a fast machine, a slow one and in a test.
 //!
 //! **Limits.** A table holds at most [`MOST`] values at once. When it is
 //! full of values in use, a new value gets 0 and a warning is printed
@@ -22,19 +25,48 @@
 use rf_util::FastMap;
 use rf_util::mem::Counter;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::{LazyLock, RwLock};
+use std::sync::{Mutex, RwLock};
 
 /// Bits of a handle for the slot.
 pub const SLOT_BITS: u32 = 18;
 const SLOT_MASK: u32 = (1 << SLOT_BITS) - 1;
 /// Most values a table holds at once.
 pub const MOST: usize = SLOT_MASK as usize;
-/// Seconds a value that nothing pins stays after its last use.
-pub const GRACE: f64 = 2.0;
-/// Seconds between two sweeps, at least.
-const SWEEP_EVERY: f64 = 1.0;
-/// New values before a sweep is worth it.
-const SWEEP_AFTER: usize = 64;
+/// Sweeps a value that nothing pins stays after its last use.
+pub const GRACE: u64 = 2;
+/// New values before a sweep, at least.
+pub const SWEEP_AFTER: usize = 64;
+
+/// The sweep count of all tables: the clock of their values (a value
+/// notes it at each use).
+static EPOCH: AtomicU64 = AtomicU64::new(1);
+
+/// The epochs at which the running [`Work`] guards began.
+static WORK: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+/// Work that makes values and pins the ones it keeps when it is done (a
+/// `Ui` update: styles are computed, then the frame pins those of its
+/// boxes). While it runs, no sweep drops a value used since it began,
+/// however many sweeps other threads make meanwhile.
+pub struct Work(u64);
+
+impl Work {
+    pub fn begin() -> Work {
+        let mut work = WORK.lock().unwrap_or_else(|p| p.into_inner());
+        let epoch = EPOCH.load(Ordering::Acquire);
+        work.push(epoch);
+        Work(epoch)
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        let mut work = WORK.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(i) = work.iter().position(|&e| e == self.0) {
+            work.swap_remove(i);
+        }
+    }
+}
 
 /// A value a [`Table`] can keep.
 pub trait Interned: Clone + PartialEq + Send + Sync + 'static {
@@ -51,7 +83,7 @@ struct Slot<T> {
     /// Goes up when the slot is freed (see the handles above).
     generation: u32,
     pins: AtomicU32,
-    /// The table clock (ms) at the last use.
+    /// The epoch at the last use.
     used: AtomicU64,
 }
 
@@ -63,8 +95,6 @@ struct Inner<T> {
     live: usize,
     /// New values since the last sweep.
     added: usize,
-    /// The table clock (ms) at the last sweep.
-    swept: u64,
 }
 
 /// What a table calls with each new value, and with each value a sweep drops.
@@ -81,20 +111,15 @@ pub struct Table<T: Interned> {
     hooks: Option<Hooks<T>>,
     /// False: values are never dropped (the table only grows, up to [`MOST`]).
     sweeps: bool,
-    /// Added to the clock: tests move time on.
-    offset_ms: AtomicU64,
     warned: std::sync::atomic::AtomicBool,
 }
-
-/// The clock of the tables starts with the program.
-static START: LazyLock<rf_util::time::Instant> = LazyLock::new(rf_util::time::Instant::now);
 
 impl<T: Interned> Table<T> {
     /// A table whose values go when nothing pins or uses them. `hooks`:
     /// called with each new value and with each dropped value.
     pub fn new(name: &'static str, counter: &'static Counter, hooks: Option<Hooks<T>>) -> Table<T> {
-        let inner = Inner { slots: Vec::new(), index: FastMap::default(), free: Vec::new(), live: 0, added: 0, swept: 0 };
-        Table { name, inner: RwLock::new(inner), counter, hooks, sweeps: true, offset_ms: AtomicU64::new(0), warned: Default::default() }
+        let inner = Inner { slots: Vec::new(), index: FastMap::default(), free: Vec::new(), live: 0, added: 0 };
+        Table { name, inner: RwLock::new(inner), counter, hooks, sweeps: true, warned: Default::default() }
     }
 
     /// A table that keeps every value (for values from style sheets that
@@ -104,7 +129,7 @@ impl<T: Interned> Table<T> {
     }
 
     fn now(&self) -> u64 {
-        START.elapsed().as_millis() as u64 + self.offset_ms.load(Ordering::Relaxed)
+        EPOCH.load(Ordering::Relaxed)
     }
 
     fn read(&self) -> std::sync::RwLockReadGuard<'_, Inner<T>> {
@@ -148,9 +173,11 @@ impl<T: Interned> Table<T> {
         if let Some(h) = Self::find(&inner, hash, &value, now) {
             return h;
         }
-        if self.sweeps && inner.added >= SWEEP_AFTER && now.saturating_sub(inner.swept) as f64 >= SWEEP_EVERY * 1000.0 {
-            self.sweep_locked(&mut inner, now);
+        // (at least half of the values are new: the sweeps cost O(1) for each new value)
+        if self.sweeps && inner.added >= SWEEP_AFTER.max(inner.live / 2) {
+            self.sweep_locked(&mut inner);
         }
+        let now = self.now();
         let i = match inner.free.pop() {
             Some(i) => i,
             None if inner.slots.len() < MOST => {
@@ -159,7 +186,7 @@ impl<T: Interned> Table<T> {
             }
             None => {
                 // full: drop what can go now, else give no handle
-                self.sweep_locked(&mut inner, now);
+                self.sweep_locked(&mut inner);
                 match inner.free.pop() {
                     Some(i) => i,
                     None => {
@@ -195,18 +222,19 @@ impl<T: Interned> Table<T> {
         None
     }
 
-    /// Drop the values that nothing pins and nobody used for [`GRACE`]
-    /// seconds.
-    fn sweep_locked(&self, inner: &mut Inner<T>, now: u64) {
+    /// Drop the values that nothing pins, that no running [`Work`] used,
+    /// and that nobody used in the last [`GRACE`] sweeps.
+    fn sweep_locked(&self, inner: &mut Inner<T>) {
         if !self.sweeps {
             return;
         }
-        inner.swept = now;
         inner.added = 0;
-        let grace = (GRACE * 1000.0) as u64;
+        let now = EPOCH.fetch_add(1, Ordering::AcqRel) + 1;
+        let oldest = WORK.lock().unwrap_or_else(|p| p.into_inner()).iter().copied().min().unwrap_or(now);
         let mut freed = Vec::new();
         for (i, s) in inner.slots.iter_mut().enumerate() {
-            if s.value.is_some() && *s.pins.get_mut() == 0 && now.saturating_sub(*s.used.get_mut()) >= grace {
+            let used = *s.used.get_mut();
+            if s.value.is_some() && *s.pins.get_mut() == 0 && used < oldest && used + GRACE <= now {
                 let v = s.value.take().expect("checked");
                 s.generation = (s.generation + 1) & (u32::MAX >> SLOT_BITS);
                 freed.push((i as u32, v));
@@ -231,9 +259,8 @@ impl<T: Interned> Table<T> {
 
     /// Run a sweep now (for tests and the memory tools).
     pub fn sweep(&self) {
-        let now = self.now();
         let mut inner = self.write();
-        self.sweep_locked(&mut inner, now);
+        self.sweep_locked(&mut inner);
     }
 
     /// The value of a handle. `None` for 0 (and, with a warning, for a
@@ -291,11 +318,6 @@ impl<T: Interned> Table<T> {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-
-    /// Move the clock of this table on by `seconds` (tests).
-    pub fn advance_clock(&self, seconds: f64) {
-        self.offset_ms.fetch_add((seconds * 1000.0) as u64, Ordering::Relaxed);
-    }
 }
 
 /// A hash of some bytes (for [`Interned::hash_key`]).
@@ -334,16 +356,36 @@ mod tests {
             let h = t.intern(V(1000 + frame));
             assert!(h != 0 && seen.insert(h), "a handle is never given twice");
             assert_eq!(t.get(h), Some(V(1000 + frame)));
-            t.advance_clock(1.0 / 60.0);
             assert!(t.len() < 400, "{} values at frame {frame}", t.len());
         }
         assert_eq!(t.get(kept), Some(V(1)), "a pinned value stays");
         t.unpin(kept);
-        t.advance_clock(GRACE + SWEEP_EVERY);
-        for i in 0..SWEEP_AFTER as u32 + 1 {
+        for i in 0..(GRACE as u32 + 1) * 2 * SWEEP_AFTER as u32 {
             t.intern(V(i + 5_000_000));
         }
         assert_eq!(t.with(kept, |_| ()), None, "an unpinned value goes");
+        // (in the same test: the work guards are the process's, and one
+        // keeps the values of every table)
+        a_value_stays_while_the_work_that_made_it_runs();
+    }
+
+    /// A value made while work runs stays until the work is done, however
+    /// many sweeps come meanwhile (other threads make values too); then it
+    /// goes after GRACE sweeps. No clock: the same on any machine.
+    fn a_value_stays_while_the_work_that_made_it_runs() {
+        let t: Table<V> = Table::new("test work", &C, None);
+        let work = Work::begin();
+        let made = t.intern(V(7));
+        for i in 0..20 * SWEEP_AFTER as u32 {
+            t.intern(V(i + 10_000_000));
+        }
+        t.sweep();
+        assert_eq!(t.get(made), Some(V(7)), "the work that made it still runs");
+        drop(work);
+        for _ in 0..GRACE + 1 {
+            t.sweep();
+        }
+        assert_eq!(t.with(made, |_| ()), None, "nothing pinned it: it goes");
     }
 
     #[test]

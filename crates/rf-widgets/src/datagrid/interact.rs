@@ -49,7 +49,13 @@ impl Widgets {
     /// Sync the template cells of every grid. Actions they make (a cell the
     /// user changed) wait in the `Ui` for the app. True if a cell changed.
     pub(crate) fn data_grids_sync(&mut self, ui: &mut Ui) -> bool {
-        self.data_grids.retain(|&g| ui.context().node(g).is_some());
+        self.data_grids.retain(|&g| {
+            let alive = ui.context().node(g).is_some();
+            if !alive {
+                super::cells::forget(ui, g);
+            }
+            alive
+        });
         let mut changed = false;
         for g in self.data_grids.clone() {
             let touched = sync(ui, g);
@@ -152,7 +158,12 @@ impl Widgets {
     }
 
     /// The data grids of the tree (they may have template cells).
-    pub(crate) fn find_data_grids(&mut self, grids: Vec<NodeId>) {
+    pub(crate) fn find_data_grids(&mut self, ui: &mut Ui, grids: Vec<NodeId>) {
+        for &g in &self.data_grids {
+            if !grids.contains(&g) && ui.context().node(g).is_none() {
+                super::cells::forget(ui, g);
+            }
+        }
         self.data_grids = grids;
     }
 }

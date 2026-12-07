@@ -398,7 +398,7 @@ impl<U: WindowUi> AppWindow<U> {
 
     fn assemble(platform: &pf::Platform, window: pf::Window, renderer: Renderer, desc: &pf::WindowDesc, mut ui: U) -> AppWindow<U> {
         apply_appearance(ui.ui_mut(), &platform.appearance());
-        let locales_serial = apply_locales(ui.ui_mut());
+        let locales_serial = apply_locales(ui.ui_mut(), Some(platform));
         ui.ui_mut().set_primary_selection(has_primary_selection(platform));
         let life = lifecycle::Life::new(platform.online());
         ui.ui_mut().set_page_state(life.page());
@@ -533,8 +533,9 @@ impl<U: WindowUi> AppWindow<U> {
         self.clipboard.serve(&mut self.window, self.ui.ui_mut());
         // the user changed the system's languages or regional format
         // (the UI draws again when that changed what it shows)
-        if pf::locales_serial() != self.locales_serial {
-            self.locales_serial = apply_locales(self.ui.ui_mut());
+        let platform = self.window.platform();
+        if platform.as_ref().map_or_else(pf::locales_serial, |p| p.locales_serial()) != self.locales_serial {
+            self.locales_serial = apply_locales(self.ui.ui_mut(), platform.as_ref());
         }
         // the app chose a color scheme (Ui::set_preferred_color_scheme,
         // rfSetPreferredColorScheme): the system's dialogs and menus follow
@@ -1961,13 +1962,16 @@ pub fn accessibility(platform: &pf::Platform, app_name: &str) -> rf_access::Brid
 }
 
 /// Give the UI the system's languages and regional format
-/// ([`pf::system_locales`]): the UI shows the language table that matches
-/// best and formats numbers and dates in the regional format, unless the
-/// app chose ([`Ui::set_locale`]). `AppWindow` does it when it opens and
-/// when the user changes the setting. Gives the serial it read.
-pub fn apply_locales(ui: &mut Ui) -> u64 {
-    let serial = pf::locales_serial();
-    let l = pf::system_locales();
+/// ([`pf::Platform::system_locales`], or [`pf::system_locales`] without a
+/// platform): the UI shows the language table that matches best and
+/// formats numbers and dates in the regional format, unless the app chose
+/// ([`Ui::set_locale`]). `AppWindow` does it when it opens and when the
+/// user changes the setting. Gives the serial it read.
+pub fn apply_locales(ui: &mut Ui, platform: Option<&pf::Platform>) -> u64 {
+    let (serial, l) = match platform {
+        Some(p) => (p.locales_serial(), p.system_locales()),
+        None => (pf::locales_serial(), pf::system_locales()),
+    };
     ui.set_system_locales(&l.languages, &l.format);
     serial
 }
@@ -2138,19 +2142,19 @@ mod tests {
         ui.set_language_text("en", "hi = Hello");
         ui.set_language_text("de", "hi = Hallo");
         ui.set_locale(&renderfi::LocaleInfo { language: renderfi::LocaleChoice::System, ..Default::default() }).unwrap();
-        let first = apply_locales(&mut ui);
+        let first = apply_locales(&mut ui, Some(&p));
         assert_eq!(ui.system_locales(), Vec::<String>::new());
         p.inject_locales(Some(pf::SystemLocales { languages: vec!["de-AT".into(), "en".into()], format: "de-AT".into() }));
-        assert_ne!(pf::locales_serial(), first, "a change counts the serial up");
-        apply_locales(&mut ui);
+        assert_ne!(p.locales_serial(), first, "a change counts the serial up");
+        apply_locales(&mut ui, Some(&p));
         assert_eq!(ui.language(), Some("de"));
         assert_eq!(ui.format_locale(), "de-AT");
         p.inject_locales(Some(pf::SystemLocales { languages: vec!["en-GB".into()], format: "en-GB".into() }));
-        apply_locales(&mut ui);
+        apply_locales(&mut ui, Some(&p));
         assert_eq!(ui.language(), Some("en"));
         ui.use_language("de").unwrap();
         p.inject_locales(Some(pf::SystemLocales { languages: vec!["en-US".into()], format: "en-US".into() }));
-        apply_locales(&mut ui);
+        apply_locales(&mut ui, Some(&p));
         assert_eq!(ui.language(), Some("de"), "the app chose");
         assert_eq!(ui.format_locale(), "en-US");
         p.inject_locales(None);

@@ -169,7 +169,10 @@
 //!    alike.
 //! 10. The pixel is the result where the shape covers it, what was there
 //!     elsewhere: the coverage is the part of the pixel inside the edge
-//!     ([`half_plane_coverage`], in device pixels). Steps 1, 5 and 6 read
+//!     ([`half_plane_coverage`], in device pixels). On the rim and in its
+//!     bloom, steps 1 to 6 are the mean of [`TAPS`] samples across the
+//!     pixel (more where the lens presses much backdrop into it), so a
+//!     curved rim has no stairs at 1x. Steps 1, 5 and 6 read
 //!     the surface at the pixel's center, but never nearer the edge than
 //!     [`FOOTPRINT`] (half a device pixel): so the steep last bit of the
 //!     rim does not make stairs on the edge.
@@ -208,6 +211,27 @@ pub const SPILL_READS: usize = 4;
 /// The least `x` of the profile: the squircle's slope is endless on the
 /// edge itself.
 pub const MIN_X: f32 = 1e-3;
+/// How many samples a pixel of the rim or of its bloom is the mean of,
+/// spread across the pixel along the direction of the edge. The light of
+/// the rim and the bend of the backdrop change within a pixel there: read
+/// at its center alone, a pixel got the bright line of the rim or not,
+/// and a hard edge of the backdrop pressed into the rim was read at one
+/// point, so at 1x a curved edge showed stairs. The mean of the samples
+/// is the box filter of the pixel, as the coverage of the edge is. The
+/// flat middle has one sample. Where the lens presses more backdrop into
+/// a pixel, the pixel has one sample for each device pixel of it, at most
+/// [`MAX_TAPS`].
+pub const TAPS: usize = 4;
+/// The most samples a pixel of the rim has (see [`TAPS`]).
+pub const MAX_TAPS: usize = 16;
+/// How near the edge the light and the shade of the rim read the surface,
+/// in device pixels. The rim is steepest in its outermost part, and the
+/// Fresnel light there is a line thinner than a pixel: on a screen of
+/// scale 1 a curved line of one pixel shows stairs even with
+/// anti-aliasing. Read a device pixel inside, the line is softer and the
+/// bloom ([`BLOOM_DEVICE`]) carries the bright rim. At 2x and 3x a device
+/// pixel is a small part of the rim, and the look does not change much.
+pub const LIGHT_FOOTPRINT: f32 = 1.0;
 /// How near the edge the surface of a pixel is read, in device pixels.
 /// The squircle is steep in the last part of a pixel next to the edge:
 /// there the shade, the Fresnel rim and the bend change a lot. Read at
@@ -252,6 +276,13 @@ pub const BLOOM_PER_EDGE: f32 = 0.2;
 /// The least and the largest reach of the bloom into the glass, in
 /// logical pixels.
 pub const BLOOM_WIDTH: [f32; 2] = [1.5, 5.0];
+/// The least reach of the bloom into the glass in device pixels (half of
+/// it out of the glass). On a screen of scale 1 the bright line of the rim
+/// is thinner than a pixel: a curved line of one pixel shows stairs even
+/// with anti-aliasing. With a soft bloom of at least this many pixels the
+/// rim reads as a smooth band; at 2x and 3x the bloom is wider anyway, so
+/// the look of those screens does not change.
+pub const BLOOM_DEVICE: f32 = 2.5;
 /// The thickness the blur and the shadow of a glass are written for
 /// (a bar some 48 pixels high): see [`depth`].
 pub const REFERENCE_THICKNESS: f32 = 12.0;
@@ -403,7 +434,10 @@ impl Glass {
             return Rect::new(0.0, 0.0, 0.0, 0.0);
         }
         // (a smooth union reaches out, and so does the bloom of the rim)
-        let grow = if self.shapes.len() > 1 { self.merge.max(0.0) * 0.5 } else { 0.0 } + self.bloom()[1];
+        // (the bloom: at least `BLOOM_DEVICE` device pixels, which at a
+        // scale under 1 is more logical pixels than the bloom has)
+        let out = self.bloom()[1];
+        let grow = if self.shapes.len() > 1 { self.merge.max(0.0) * 0.5 } else { 0.0 } + if out > 0.0 { out.max(BLOOM_DEVICE) } else { 0.0 };
         Rect::new(b[0] - grow, b[1] - grow, b[2] - b[0] + 2.0 * grow, b[3] - b[1] + 2.0 * grow)
     }
 
@@ -520,7 +554,11 @@ impl Glass {
             presence,
             spill: [self.spill_amount() * presence, self.spill_reach() * k],
             reach: self.reach() * k,
-            bloom: [BLOOM_LIGHT * self.highlight.max(0.0) * presence, bloom[0] * k, bloom[1] * k],
+            bloom: if bloom[0] > 0.0 {
+                [BLOOM_LIGHT * self.highlight.max(0.0) * presence, (bloom[0] * k).max(BLOOM_DEVICE), (bloom[1] * k).max(BLOOM_DEVICE * 0.5)]
+            } else {
+                [0.0; 3]
+            },
         }
     }
 
@@ -973,8 +1011,19 @@ pub fn pixel(n: &Numbers, shapes: &[[f32; 8]], q: [f32; 2], inverse: [f32; 4], m
     let len = g[0].hypot(g[1]).max(1e-6);
     let cover = half_plane_coverage([g[0].abs() / len, g[1].abs() / len], -f[0] / len).clamp(0.0, 1.0);
     let seen = [g[0] / len, g[1] / len];
-    // the bloom of the rim, out of the shape
-    let halo = if f[0] > 0.0 { bloom(n.bloom, -f[0]) * rim_facing(n, seen) } else { 0.0 };
+    let facing_rim = rim_facing(n, seen);
+    // The rim changes within a pixel (its light, and the backdrop it
+    // presses together), so near the edge a pixel is the mean of `TAPS`
+    // samples across it along the direction of the edge (see `TAPS`):
+    // `taps(count)` gives their offsets inward, in the pixels of the shapes.
+    let taps = |count: usize| (0..count).map(move |i| if count > 1 { ((i as f32 + 0.5) / count as f32 - 0.5) * len } else { 0.0 });
+    // the bloom of the rim, out of the shape: on the samples out of it
+    let halo = if f[0] > -0.5 * len && f[0] < n.bloom[2] + len {
+        let (sum, count) = taps(TAPS).map(|o| f[0] - o).filter(|&d| d > 0.0).fold((0.0f32, 0u32), |(sum, count), d| (sum + bloom(n.bloom, -d), count + 1));
+        if count == 0 { 0.0 } else { sum / count as f32 * facing_rim }
+    } else {
+        0.0
+    };
     if cover <= 0.0 {
         return ([0.0; 4], 0.0, halo);
     }
@@ -990,11 +1039,36 @@ pub fn pixel(n: &Numbers, shapes: &[[f32; 8]], q: [f32; 2], inverse: [f32; 4], m
     };
     let straight = |c: [f32; 4]| through(c, matrix);
     let at = shift(bent(s, ETA) * path);
-    let mut color = read(at);
-    if n.dispersion > 0.0 && x < 1.0 {
-        let red = read(shift(bent(s, ETA * (1.0 - SPREAD * n.dispersion)) * path));
-        let blue = read(shift(bent(s, ETA * (1.0 + SPREAD * n.dispersion)) * path));
-        color = [red[0], color[1], blue[2], color[3]];
+    // the samples: on the rim and in the bloom, else the center alone; one
+    // for each device pixel of backdrop that the lens presses into the
+    // pixel, at most `MAX_TAPS`
+    let inward = |o: f32| {
+        let (_, s, path) = surface(n, (-f[0] + o).max(FOOTPRINT * len));
+        o + bent(s, ETA) * path
+    };
+    let pressed = (inward(0.5 * len) - inward(-0.5 * len)).abs() / len;
+    let count = if x < 1.0 || depth < n.bloom[1] + len { TAPS.max((pressed.ceil() as usize).min(MAX_TAPS)) } else { 1 };
+    let (mut color, mut shade, mut lit) = ([0.0f32; 4], 0.0f32, 0.0f32);
+    for o in taps(count) {
+        let d = (-f[0] + o).max(FOOTPRINT * len);
+        let (x, s, path) = surface(n, d);
+        let mut c = read(shift(o + bent(s, ETA) * path));
+        if n.dispersion > 0.0 && x < 1.0 {
+            let red = read(shift(o + bent(s, ETA * (1.0 - SPREAD * n.dispersion)) * path));
+            let blue = read(shift(o + bent(s, ETA * (1.0 + SPREAD * n.dispersion)) * path));
+            c = [red[0], c[1], blue[2], c[3]];
+        }
+        // (the light and the shade read the surface at least a device
+        // pixel inside, see `LIGHT_FOOTPRINT`)
+        let (x, s, _) = surface(n, (-f[0] + o).max(LIGHT_FOOTPRINT * len));
+        let nz = 1.0 / (1.0 + s * s).sqrt();
+        let normal3 = [s * seen[0] * nz, s * seen[1] * nz, nz];
+        let facing = seen[0] * n.light[0] + seen[1] * n.light[1];
+        for (a, b) in color.iter_mut().zip(c) {
+            *a += b / count as f32;
+        }
+        shade += (1.0 - n.shade * s.abs() * nz * (0.6 - 0.4 * facing)) / count as f32;
+        lit += (if x < 1.0 { lights(n, normal3, seen, x) } else { 0.0 } + bloom(n.bloom, d) * facing_rim) / count as f32;
     }
     color = straight(color);
     // a glass that is partly there: toward the plain backdrop
@@ -1005,12 +1079,8 @@ pub fn pixel(n: &Numbers, shapes: &[[f32; 8]], q: [f32; 2], inverse: [f32; 4], m
     let alpha = color[3];
     let lum = |c: &[f32]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
     let amount = (n.tint[3] + n.adapt * (lum(&color) - lum(&n.tint) * alpha).abs()).clamp(0.0, 1.0) * n.presence;
-    // the normal of the surface, on screen
+    // (the normal of the surface at the center, for the colour of the light)
     let nz = 1.0 / (1.0 + s * s).sqrt();
-    let normal3 = [s * seen[0] * nz, s * seen[1] * nz, nz];
-    let facing = seen[0] * n.light[0] + seen[1] * n.light[1];
-    let shade = 1.0 - n.shade * s.abs() * nz * (0.6 - 0.4 * facing);
-    let lit = if x < 1.0 { lights(n, normal3, seen, x) } else { 0.0 } + bloom(n.bloom, depth) * rim_facing(n, seen);
     // the glow of a touch: white light from inside
     let inner = GLOW_LIGHT * glow(n.glow, q) * alpha;
     // the colour next to a large glass spills onto its rim

@@ -255,6 +255,17 @@ fn add_field(ui: &mut Ui, slot: &mut Slot, name: &Arc<str>) -> usize {
     }
 }
 
+/// The data scope of the template cells of `grid`: each slot has a scope
+/// below it.
+fn scope_of(grid: NodeId) -> String {
+    format!("rf-grid.g{}-{}", grid.index().unwrap_or(0), grid.generation())
+}
+
+/// `grid` went away: the values of its template cells go too.
+pub(crate) fn forget(ui: &mut Ui, grid: NodeId) {
+    ui.forget_data(&scope_of(grid));
+}
+
 /// A new instance for slot `k` of a pool: a node of the template's type,
 /// or a `grid-cell` with the markup of a `<grid-template>` inside.
 fn make_slot(ui: &mut Ui, grid: NodeId, pool: &Pool, k: usize) -> Result<Slot, Error> {
@@ -262,7 +273,7 @@ fn make_slot(ui: &mut Ui, grid: NodeId, pool: &Pool, k: usize) -> Result<Slot, E
     match pool.markup {
         Some(template) => {
             let node = ui.add(Some(grid), "grid-cell", "")?;
-            let scope = format!("rf-grid.g{}-{}.c{}.s{k}", grid.index().unwrap_or(0), grid.generation(), pool.col);
+            let scope = format!("{}.c{}.s{k}", scope_of(grid), pool.col);
             for n in ui.instantiate_template(template, &scope) {
                 ui.append_child(node, n)?;
             }

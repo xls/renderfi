@@ -2286,16 +2286,6 @@ pub fn shared_table_sizes() -> [usize; 3] {
     [TAG_LISTS.len(), RARE.len(), crate::deco::more_shadows_len()]
 }
 
-/// Move the clock of the shared style tables on (tests that run an
-/// animation for hours in a second).
-#[doc(hidden)]
-pub fn advance_shared_tables_clock(seconds: f64) {
-    TAG_LISTS.advance_clock(seconds);
-    RARE.advance_clock(seconds);
-    crate::svg_paint::advance_clock(seconds);
-    crate::deco::advance_shadows_clock(seconds);
-}
-
 impl TextStyle {
     /// `line-height: normal` in `line_height`: the height the font asks for
     /// (its ascent, descent and line gap, each rounded to whole pixels).
@@ -2470,7 +2460,7 @@ impl TextStyle {
 
     /// Keep the shared values of these handles ([`TextStyle::handles`]):
     /// a style that stays (the style of a box) pins them, and unpins them
-    /// when it goes. A value nothing pins is dropped some seconds after
+    /// when it goes. A value nothing pins is dropped some sweeps after
     /// its last use (see `crate::intern`).
     pub fn pin(handles: (u32, u32)) {
         RARE.pin(handles.0);

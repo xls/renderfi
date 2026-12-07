@@ -1260,6 +1260,19 @@ impl Ui {
         out
     }
 
+    /// Take away the value of `scope` and of every path below it
+    /// (`scope.x`, `scope.x.y`). The signals are freed at the next flush
+    /// when nothing reads them. For widgets that made a scope of their own
+    /// (the rows of a tree view) and go away: without this the paths stay
+    /// for as long as the `Ui`. Computed signals stay.
+    pub fn forget_data(&mut self, scope: &str) {
+        let under = |p: &str| !p.is_empty() && p.strip_prefix(scope).is_some_and(|r| r.is_empty() || r.starts_with('.'));
+        let found: Vec<Sid> = (0..self.signals.sigs.len() as Sid).filter(|&s| self.signals.sigs[s as usize].computed.is_none() && under(&self.signals.sigs[s as usize].path)).collect();
+        for s in found {
+            self.drop_sid(s);
+        }
+    }
+
     /// The plain bindings of the nodes in `nodes`: (node, property, path).
     pub(crate) fn data_bindings_of<V>(&self, nodes: &HashMap<NodeId, V>) -> Vec<(NodeId, Atom, String)> {
         let mut out = Vec::new();

@@ -164,10 +164,11 @@ impl Timing {
         self.0.as_ref().is_some_and(|t| t.zones.pending(slot).is_some())
     }
 
-    /// The CPU waited for the frame in `slot` and saw it done at `ns`.
-    pub fn seen_done(&mut self, slot: usize, ns: u64) {
+    /// The CPU waited for the frame in `slot` and saw it done at `ns`
+    /// (`blocked`: the frame was still running when the wait began).
+    pub fn seen_done(&mut self, slot: usize, ns: u64, blocked: bool) {
         if let Some(t) = &mut self.0 {
-            t.zones.seen_done(slot, ns);
+            t.zones.seen_done(slot, ns, blocked);
         }
     }
 
@@ -175,7 +176,11 @@ impl Timing {
     /// GPU lane. Never waits: a frame that is not ready is tried again later.
     pub fn collect(&mut self, gpu: &Gpu) {
         let Some(t) = &mut self.0 else { return };
-        for slot in 0..t.zones.slots() {
+        // oldest first; a frame that is not ready stops the read (the
+        // frames after it wait their turn)
+        let mut after = 0;
+        while let Some((slot, submit)) = t.zones.oldest_pending(after) {
+            after = submit;
             let Some(used) = t.zones.pending(slot) else { continue };
             t.results.resize(used as usize, 0);
             let size = used as usize * 8;
@@ -184,7 +189,7 @@ impl Timing {
                 (gpu.fns.vkGetQueryPoolResults)(gpu.device, t.pool, slot as u32 * QUERIES, used, size, t.results.as_mut_ptr().cast(), 8, VK_QUERY_RESULT_64_BIT)
             };
             match result {
-                VK_NOT_READY => {}
+                VK_NOT_READY => break,
                 VK_SUCCESS => t.zones.emit(slot, &t.results),
                 _ => t.zones.discard(slot),
             }

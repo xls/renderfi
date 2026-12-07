@@ -295,7 +295,10 @@ impl FeatureDemo {
             ui.destroy_target(TARGET);
         }
         self.anims.clear();
-        self.router = None;
+        // (the router destroys the <route> nodes it took out of the tree)
+        if let Some(mut router) = self.router.take() {
+            router.close(ui);
+        }
         self.a11y_forms.clear();
         self.sandboxes.clear();
         self.store = None;
