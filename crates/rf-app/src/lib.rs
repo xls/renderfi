@@ -45,6 +45,9 @@
 //!   the app, in a panel or in its own window, the layout editor, and the
 //!   socket of the inspection protocol (rf-inspect) for outside tools.
 //!   [`ProfilerFiles`] gives the profiler the desktop's file dialogs.
+//! - `testing` (the feature `test-driver`): `AppDriver`, an app in its
+//!   real window path on the headless platform, as an iPhone, an Android
+//!   phone or a desktop runs it, on a test clock.
 //! - [`services`], [`wake_services`], [`parent_window`]: desktop services
 //!   (rf-services: file dialogs, notifications, single instance, opening
 //!   URLs) whose answers wake the event loop.
@@ -85,6 +88,8 @@ mod lifecycle;
 pub mod saved;
 pub mod render_thread;
 mod run;
+#[cfg(feature = "test-driver")]
+pub mod testing;
 #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
 mod web_text;
 #[cfg(target_os = "ios")]

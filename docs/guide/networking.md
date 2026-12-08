@@ -146,6 +146,8 @@ Dropping a `Fetch` before the answer came cancels the request (`fetch.detach()` 
 
 As with `fetch`, a 404 or a 500 is a response, not an error. Errors are for requests that could not be made: `Error::Io` (no connection), `Error::Tls`, `Error::Timeout`, `Error::Cancelled`, `Error::TooLarge`, `Error::TooManyRedirects`, `Error::Blocked` and a few more; each one says why in its text.
 
+A web app that calls `fetch` through React Query (`useQuery`, `useMutation`) keeps that layer too: [rf-query](howto-query.md) is the same cache, and `rf_query::fetch_json` sends its requests with rf-net.
+
 What the client does for you, as a browser does:
 
 - **Redirects**: followed (20 at most). A `POST` after 301, 302 or 303 goes on as a `GET` without a body; 307 and 308 keep the method and the body. A redirect to another origin drops the `Authorization` and `Cookie` headers you set.
