@@ -4,7 +4,7 @@
 //!   and applied, and `take_warnings()` must be empty;
 //! - a block written ```html bad or ```css bad must fail, and the ```text
 //!   block right after it must hold exactly the problems it makes;
-//! - every ```rust, ```c, ```cpp and ```python block starts with
+//! - every ```rust, ```c, ```cpp, ```python, ```typescript and ```jsx block starts with
 //!   `// from: path#name` (`# from:` in Python) and must equal that region of
 //!   the file (the lines between `region: name` and `endregion`);
 //! - an ```html block that starts with `<!-- from: path#name -->` and a ```css
@@ -631,7 +631,7 @@ fn code_in_the_guide_comes_from_the_examples() {
     for (file, text) in guide_files() {
         let mut fixes = Vec::new();
         for b in blocks(&text) {
-            if !matches!(b.lang.as_str(), "rust" | "c" | "cpp" | "python" | "typescript") {
+            if !matches!(b.lang.as_str(), "rust" | "c" | "cpp" | "python" | "typescript" | "jsx") {
                 continue;
             }
             count += 1;

@@ -14,7 +14,7 @@ Noise makes a comparison slow: an animation caught in the middle, a picture that
     assert_eq!((picture.width, picture.height), (393 * 3, 852 * 3));
 ```
 
-3. Take the web app's picture with a headless browser at the same size and scale, in the same state: the same date (Playwright: `page.clock.setFixedTime(new Date(1748857260000))`), every animation at its end (`document.getAnimations().forEach(a => a.finish())`), the pictures and fonts loaded (`networkidle`, then `await document.fonts.ready`).
+3. Take the web app's picture with `node tools/rf-port/capture.mjs <url> captures/<name> --select <root> --size 393x852 --scale 3 --mobile`: it does all of this step by itself, at the driver's date. Or with another headless browser at the same size and scale, in the same state: the same date (Playwright: `page.clock.setFixedTime(new Date(1748857260000))`), every animation at its end (`document.getAnimations().forEach(a => a.finish())`), the pictures and fonts loaded (`networkidle`, then `await document.fonts.ready`).
 4. Look at both pictures. Then compare the numbers: `ui.dump_tree()` gives every box, and `getBoundingClientRect()` gives the same on the web.
 5. Fix the port's CSS for each difference. When the cause is a feature that renderfi does not have, write a gap.
 
