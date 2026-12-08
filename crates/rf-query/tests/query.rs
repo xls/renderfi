@@ -5,6 +5,7 @@ use renderfi::{PageState, Ui, Value};
 use rf_query::{
     Defaults, Filter, MemoryStorage, Mutation, NetworkMode, Persister, Priority, Query, QueryClient, QueryError, QueryKey, Refetch, Retry, keep_previous_data, query_key,
 };
+use rf_query::testing::Gate;
 use rf_util::Json;
 use rf_util::promise::Promise;
 use std::cell::{Cell, RefCell};
@@ -581,42 +582,19 @@ impl ItemText for MemoryStorage {
     }
 }
 
-/// Fetchers that log the key they start with and wait until the test
-/// answers them.
-#[derive(Clone, Default)]
-struct Held {
-    started: Rc<RefCell<Vec<String>>>,
-    waiting: Rc<RefCell<Vec<Waiting>>>,
+/// A fetcher held by the gate that answers with its key's name.
+fn held(gate: &Gate, name: &str) -> Query {
+    Query::new(
+        name,
+        gate.query(|ctx: rf_query::QueryContext| {
+            let name = ctx.key.parts()[0].clone();
+            async move { Ok(name) }
+        }),
+    )
 }
 
-/// A fetch that waits: its key, the way to answer it, its signal.
-type Waiting = (String, rf_util::promise::Resolver<Result<Json, QueryError>>, rf_util::cancel::CancelToken);
-
-impl Held {
-    fn query(&self, name: &str) -> Query {
-        let h = self.clone();
-        Query::new(name, move |ctx: rf_query::QueryContext| {
-            let name = ctx.key.parts()[0].as_str().unwrap_or("").to_string();
-            h.started.borrow_mut().push(name.clone());
-            let (p, r) = Promise::new();
-            h.waiting.borrow_mut().push((name, r, ctx.signal.clone()));
-            async move { p.await.unwrap_or(Err(QueryError::cancelled())) }
-        })
-    }
-
-    fn answer(&self, name: &str) {
-        let at = self.waiting.borrow().iter().position(|(n, _, _)| n == name).expect("a fetch waits");
-        let (_, r, _) = self.waiting.borrow_mut().remove(at);
-        r.resolve(Ok(Json::from(name)));
-    }
-
-    fn signal(&self, name: &str) -> rf_util::cancel::CancelToken {
-        self.waiting.borrow().iter().find(|(n, _, _)| n == name).map(|(_, _, t)| t.clone()).expect("a fetch waits")
-    }
-
-    fn started(&self) -> Vec<String> {
-        self.started.borrow().clone()
-    }
+fn names(keys: Vec<QueryKey>) -> Vec<String> {
+    keys.iter().map(|k| k.parts()[0].as_str().unwrap_or("").to_string()).collect()
 }
 
 // region: priority
@@ -625,24 +603,24 @@ fn fetches_wait_for_a_slot_and_start_by_priority() {
     let mut ui = ui();
     // at most one fetch at once
     let mut client = QueryClient::with_defaults(Defaults { max_fetches: Some(1), ..Defaults::default() });
-    let server = Held::default();
-    let _rail = client.use_query("rail", server.query("rail").priority(Priority::LATER));
-    let _news = client.use_query("news", server.query("news").priority(Priority::NEAR));
-    let shows = client.use_query("shows", server.query("shows").priority(Priority::LATER));
+    let gate = Gate::new();
+    let _rail = client.use_query("rail", held(&gate, "rail").priority(Priority::LATER));
+    let _news = client.use_query("news", held(&gate, "news").priority(Priority::NEAR));
+    let shows = client.use_query("shows", held(&gate, "shows").priority(Priority::LATER));
     client.poll(&mut ui);
     // the most urgent starts; the others wait in the queue, and say so
-    assert_eq!(server.started(), ["news"]);
+    assert_eq!(names(gate.started()), ["news"]);
     assert!(client.result(shows).is_queued && client.result(shows).is_fetching());
     assert_eq!(ui.data("shows.isQueued"), Some(&Value::Bool(true)));
     // the shows section scrolls into view while it waits (on-intersect)
     client.set_priority(shows, Priority::VISIBLE);
-    server.answer("news");
+    gate.release("news");
     client.poll(&mut ui);
-    assert_eq!(server.started(), ["news", "shows"]);
-    server.answer("shows");
+    assert_eq!(names(gate.started()), ["news", "shows"]);
+    gate.release("shows");
     client.poll(&mut ui);
-    assert_eq!(server.started(), ["news", "shows", "rail"]);
-    server.answer("rail");
+    assert_eq!(names(gate.started()), ["news", "shows", "rail"]);
+    gate.release("rail");
     assert!(client.settle(&mut ui));
 }
 // endregion
@@ -652,26 +630,26 @@ fn fetches_wait_for_a_slot_and_start_by_priority() {
 fn a_screen_that_closes_drops_its_waiting_fetches_and_may_cancel_running_ones() {
     let mut ui = ui();
     let mut client = QueryClient::with_defaults(Defaults { max_fetches: Some(1), ..Defaults::default() });
-    let server = Held::default();
-    let feed = client.use_query("feed", server.query("feed").cancel_on_unmount(true));
-    let more = client.use_query("more", server.query("more"));
+    let gate = Gate::new();
+    let feed = client.use_query("feed", held(&gate, "feed").cancel_on_unmount(true));
+    let more = client.use_query("more", held(&gate, "more"));
     client.poll(&mut ui);
-    assert_eq!(server.started(), ["feed"]);
+    assert_eq!(names(gate.started()), ["feed"]);
     // the screen closes: the waiting fetch goes, and the running one is
     // cancelled (its signal ends, its rf-net request stops)
     client.unmount(more);
     client.unmount(feed);
-    assert!(server.signal("feed").is_cancelled());
+    assert!(gate.signal("feed").unwrap().is_cancelled());
     assert_eq!(client.is_fetching(Filter::all()), 0);
     client.poll(&mut ui);
-    assert_eq!(server.started(), ["feed"]);
+    assert_eq!(names(gate.started()), ["feed"]);
     assert!(client.settle(&mut ui));
     // without cancel_on_unmount a running fetch goes on and fills the cache
-    let other = client.use_query("other", server.query("other"));
+    let other = client.use_query("other", held(&gate, "other"));
     client.poll(&mut ui);
     client.unmount(other);
-    assert!(!server.signal("other").is_cancelled());
-    server.answer("other");
+    assert!(!gate.signal("other").unwrap().is_cancelled());
+    gate.release("other");
     client.poll(&mut ui);
     assert_eq!(client.get_query_data(&"other".into()), Some(&Json::from("other")));
     // a retry that waits is dropped too
@@ -687,5 +665,62 @@ fn a_screen_that_closes_drops_its_waiting_fetches_and_may_cancel_running_ones() 
     ui.set_time(1.0);
     client.poll(&mut ui);
     assert_eq!((tries.get(), client.wake_at()), (1, None));
+}
+// endregion
+
+// region: optimistic-gate
+#[test]
+fn an_optimistic_row_and_its_rollback_each_reach_the_signals() {
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    // A gate holds each answer until the test lets it go. With fake fetchers
+    // that answer at once, the mutation's answer, its rollback and the
+    // refetch of on_settled all land in one poll: the optimistic row never
+    // reaches the signals, and a test without a rollback passes too.
+    let gate = Gate::new();
+    let server = Rc::new(RefCell::new(vec![Json::obj([("id", Json::from(1)), ("title", Json::from("Milk"))])]));
+    let s = server.clone();
+    let list = gate.query(move |_| {
+        let rows = Json::Arr(s.borrow().clone());
+        async move { Ok(rows) }
+    });
+    client.use_query("todos", Query::new("todos", list));
+    let add = Mutation::new(gate.mutation("add", |_todo| async { Err::<Json, _>(QueryError::status(500, "The server said no")) }))
+        .on_mutate(|qc, todo| {
+            qc.cancel_queries("todos");
+            let before = qc.get_query_data(&"todos".into()).cloned().unwrap_or_default();
+            let mut row = todo.clone();
+            row.set("id", "new");
+            qc.set_query_data("todos", |old| old.map(|d| Json::Arr([vec![row], d.items().to_vec()].concat())));
+            before
+        })
+        .on_error(|qc, _err, _todo, before| {
+            qc.set_query_data("todos", |_| Some(before.clone()));
+        })
+        .on_settled(|qc, _, _, _, _| qc.invalidate_queries("todos"));
+    let add = client.use_mutation("add", add);
+    client.poll(&mut ui);
+    gate.release("todos");
+    assert!(client.settle(&mut ui));
+    assert_eq!(ui.list_keys("todos.data"), ["1"]);
+
+    // 1. the press: the optimistic row is in the signals, the post waits
+    client.mutate(add, Json::obj([("title", Json::from("Tea"))]));
+    client.poll(&mut ui);
+    assert_eq!(ui.list_keys("todos.data"), ["new", "1"]);
+    assert_eq!(text(&ui, "todos.data.new.title"), "Tea");
+    assert_eq!(ui.data("add.isPending"), Some(&Value::Bool(true)));
+
+    // 2. the refusal: the rollback alone (the refetch of on_settled waits)
+    gate.release("add");
+    client.poll(&mut ui);
+    assert_eq!(ui.list_keys("todos.data"), ["1"]); // fails without on_error
+    assert_eq!(text(&ui, "add.error.message"), "The server said no");
+    assert_eq!(names(gate.waiting()), ["todos"]);
+
+    // 3. the refetch
+    gate.release("todos");
+    assert!(client.settle(&mut ui));
+    assert_eq!(ui.list_keys("todos.data"), ["1"]);
 }
 // endregion

@@ -73,6 +73,7 @@ mod key;
 mod net;
 mod options;
 mod persist;
+pub mod testing;
 
 pub use client::{FetchStatus, MutationHandle, MutationResult, MutationStatus, QueryClient, QueryHandle, QueryResult, Status};
 pub use error::QueryError;
