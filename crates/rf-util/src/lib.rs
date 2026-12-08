@@ -1,6 +1,7 @@
 //! Small helpers shared by renderfi crates, so no crate keeps its own copy.
 
 pub mod autofill;
+pub mod background;
 pub mod cancel;
 pub mod env;
 pub mod json;

@@ -1870,7 +1870,7 @@ How renderfi selects text, and where it differs from browsers:
 
 ### Crisp text
 
-Text is fitted to the pixel rows (light hinting): the baseline, the height of small and capital letters and thin horizontal strokes land on whole pixels. Only heights move, so widths and the layout stay exactly the same. Light text on a dark background is strengthened a little, and the strokes of small text are made a little wider. Two inherited properties change this:
+Text is fitted to the pixel rows (light hinting): the baseline, the height of small and capital letters and thin horizontal strokes land on whole pixels. Only heights move, so widths and the layout stay exactly the same. The x-height is rounded up a little more often, and the other heights grow with it, as FreeType does on Linux, so small text is as tall as in Chrome there. The coverage of the edges is corrected for the text color as Chrome on Linux does it (Skia's text gamma): light text on a dark background is a little stronger, dark text stays as it is. The strokes are not made wider. Two inherited properties change this:
 
 | `font-smooth` | text edges |
 |---|---|
@@ -1887,7 +1887,7 @@ Text is fitted to the pixel rows (light hinting): the baseline, the height of sm
 
 LCD smoothing uses the red, green and blue stripes of the screen's pixels as extra resolution. It needs to know their order: the window layer reports it and the app passes it on with `ui.set_subpixel_order` (C: `rfSetSubpixelOrder`; apps that draw with `rf_app::Renderer` get this for free; `RF_SUBPIXEL=rgb` forces an order). Without an order all text is gray. `auto` uses LCD smoothing at a scale below 2. LCD text always falls back to gray where it would be wrong: text that is not opaque (an `opacity` or a color with alpha), a window that is not opaque, text inside a `transform` that turns, scales or animates, and GPUs without dual-source blending. Text inside such a transform is also drawn without hinting. A transform that only moves keeps LCD text. Each window has its own order: it can be on another screen.
 
-`ui.set_text_contrast(0.0..=1.0)` (C: `rfSetTextContrast`) sets how much light text is strengthened and small strokes are widened. The default is `0.5`; `0` draws the plain outlines.
+`ui.set_text_contrast(0.0..=1.0)` (C: `rfSetTextContrast`) sets how much of that correction is used. The default is `1`, the same as Chrome on Linux; `0` draws the plain outlines.
 
 ```css
 :root { font-smooth: subpixel }

@@ -185,7 +185,8 @@ impl Locator {
         self
     }
 
-    pub(crate) fn point_offset(&self) -> Option<(f32, f32)> {
+    /// The point `offset` gave, from the element's top left corner.
+    pub fn point_offset(&self) -> Option<(f32, f32)> {
         self.offset
     }
 

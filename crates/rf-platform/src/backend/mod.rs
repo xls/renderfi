@@ -223,6 +223,12 @@ pub trait BackendImpl {
     fn inject_subpixel(&mut self, _window: WindowId, _subpixel: Subpixel) {}
     /// See `Platform::inject_safe_area`. Only the headless backend takes it.
     fn inject_safe_area(&mut self, _window: WindowId, _insets: [f32; 4]) {}
+    /// See `Platform::inject_keyboard`. Only the headless backend takes it.
+    fn inject_keyboard(&mut self, _window: WindowId, _rect: Option<[f32; 4]>, _slide: (f32, [f32; 4])) {}
+    /// See `Platform::wakes`. Only the headless backend counts them.
+    fn wakes(&self) -> u64 {
+        0
+    }
     /// See `Platform::set_virtual_clock`. Only the headless backend takes it.
     fn set_virtual_clock(&mut self, _interval: Duration) {}
     /// See `Platform::advance_clock`. Only the headless backend takes it.

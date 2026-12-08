@@ -2194,9 +2194,9 @@ impl Ui {
         }
     }
 
-    /// How much light text is strengthened and the stems of small text are
-    /// widened: 0 (plain coverage) to 1. The default is
-    /// 0.5; a value that is not a number sets the default.
+    /// How much of Chrome's text gamma on Linux (Skia's, which makes light
+    /// text a little stronger) is used: 0 (plain coverage) to 1. The
+    /// default is 1; a value that is not a number sets the default.
     pub fn set_text_contrast(&mut self, contrast: f32) {
         let contrast = contrast.is_finite().then(|| contrast.clamp(0.0, 1.0));
         if contrast != self.frame.text_contrast {

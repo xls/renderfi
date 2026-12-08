@@ -82,11 +82,15 @@ pub(crate) use thread::Persistence;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use inline::Persistence;
 
-/// Native: the backend runs on its own thread.
+/// Native: the backend runs on its own thread. In a test that holds its
+/// background work (`rf_util::background::Hold`), there is no thread: each
+/// save waits in the hold and runs on the test's clock, on the test's
+/// thread, so a test never reads a file before the save wrote it.
 #[cfg(not(target_arch = "wasm32"))]
 mod thread {
     use super::{Backend, SaveOp};
     use crate::StoreError;
+    use std::collections::VecDeque;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{Receiver, Sender, channel};
     use std::sync::{Arc, Mutex};
@@ -103,66 +107,116 @@ mod thread {
         compact: AtomicBool,
     }
 
+    impl State {
+        fn fail(&self, r: Result<(), StoreError>) {
+            if let Err(e) = r {
+                *self.error.lock().unwrap_or_else(|e| e.into_inner()) = Some(e);
+            }
+        }
+    }
+
+    /// The backend and its queue while a test holds the work.
+    struct Held {
+        backend: Box<dyn Backend>,
+        /// Saves and compactions not run yet, oldest first.
+        queue: VecDeque<Msg>,
+    }
+
+    enum Worker {
+        Thread { tx: Option<Sender<Msg>>, thread: Option<std::thread::JoinHandle<()>> },
+        Held(Arc<Mutex<Held>>),
+    }
+
     pub(crate) struct Persistence {
-        tx: Option<Sender<Msg>>,
-        thread: Option<std::thread::JoinHandle<()>>,
+        worker: Worker,
         state: Arc<State>,
     }
 
     fn run(mut b: Box<dyn Backend>, rx: Receiver<Msg>, state: Arc<State>) {
-        let fail = |r: Result<(), StoreError>| {
-            if let Err(e) = r {
-                *state.error.lock().unwrap_or_else(|e| e.into_inner()) = Some(e);
-            }
-        };
         while let Ok(first) = rx.recv() {
             let mut next = Some(first);
             let mut dirty = false;
             while let Some(msg) = next.take().or_else(|| rx.try_recv().ok()) {
-                match msg {
-                    Msg::Save(ops) => {
-                        fail(b.save(&ops));
-                        dirty = true;
-                    }
-                    Msg::Compact(all) => {
-                        fail(b.compact(&all));
-                        dirty = false;
-                    }
-                    Msg::Flush(done) => {
-                        let r = b.sync();
-                        dirty = false;
-                        let _ = done.send(r);
-                    }
-                }
+                apply(&mut *b, msg, &mut dirty, &state);
             }
             if dirty {
-                fail(b.sync());
+                state.fail(b.sync());
             }
             state.compact.store(b.wants_compaction(), Ordering::Relaxed);
         }
-        fail(b.sync());
+        state.fail(b.sync());
+    }
+
+    fn apply(b: &mut dyn Backend, msg: Msg, dirty: &mut bool, state: &State) {
+        match msg {
+            Msg::Save(ops) => {
+                state.fail(b.save(&ops));
+                *dirty = true;
+            }
+            Msg::Compact(all) => {
+                state.fail(b.compact(&all));
+                *dirty = false;
+            }
+            Msg::Flush(done) => {
+                let r = b.sync();
+                *dirty = false;
+                let _ = done.send(r);
+            }
+        }
+    }
+
+    /// The held work: everything queued, then one sync (as the thread
+    /// does when its queue is empty).
+    fn drain(held: &Mutex<Held>, state: &State) {
+        let mut h = held.lock().unwrap_or_else(|e| e.into_inner());
+        let mut dirty = false;
+        while let Some(msg) = h.queue.pop_front() {
+            apply(&mut *h.backend, msg, &mut dirty, state);
+        }
+        if dirty {
+            state.fail(h.backend.sync());
+        }
+        state.compact.store(h.backend.wants_compaction(), Ordering::Relaxed);
     }
 
     impl Persistence {
         pub(crate) fn start(backend: Box<dyn Backend>) -> Persistence {
-            let (tx, rx) = channel();
             let state = Arc::new(State::default());
+            if rf_util::background::is_held() {
+                let held = Arc::new(Mutex::new(Held { backend, queue: VecDeque::new() }));
+                return Persistence { worker: Worker::Held(held), state };
+            }
+            let (tx, rx) = channel();
             let s = state.clone();
             let thread = std::thread::Builder::new().name("rf-store-save".into()).spawn(move || run(backend, rx, s)).expect("a thread for saving");
-            Persistence { tx: Some(tx), thread: Some(thread), state }
+            Persistence { worker: Worker::Thread { tx: Some(tx), thread: Some(thread) }, state }
+        }
+
+        fn send(&mut self, msg: Msg) {
+            match &self.worker {
+                Worker::Thread { tx: Some(tx), .. } => {
+                    let _ = tx.send(msg);
+                }
+                Worker::Thread { tx: None, .. } => {}
+                Worker::Held(held) => {
+                    held.lock().unwrap_or_else(|e| e.into_inner()).queue.push_back(msg);
+                    let (held, state) = (held.clone(), self.state.clone());
+                    let job = Box::new(move || drain(&held, &state));
+                    // (the test let its hold go: the save runs now)
+                    if let Err(job) = rf_util::background::offer(job) {
+                        job();
+                    }
+                }
+            }
         }
 
         pub(crate) fn save(&mut self, ops: Vec<SaveOp>) {
-            if let Some(tx) = &self.tx {
-                let _ = tx.send(Msg::Save(ops));
-            }
+            self.send(Msg::Save(ops));
         }
 
         pub(crate) fn compact(&mut self, all: Vec<SaveOp>) {
             self.state.compact.store(false, Ordering::Relaxed);
-            if let Some(tx) = &self.tx {
-                let _ = tx.send(Msg::Compact(all));
-            }
+            self.send(Msg::Compact(all));
         }
 
         pub(crate) fn wants_compaction(&self) -> bool {
@@ -170,11 +224,20 @@ mod thread {
         }
 
         pub(crate) fn flush(&mut self) -> Result<(), StoreError> {
-            let (done, wait) = channel();
-            if let Some(tx) = &self.tx {
-                let _ = tx.send(Msg::Flush(done));
-            }
-            let r = wait.recv().unwrap_or_else(|_| Err(StoreError::Io("the saving thread stopped".into())));
+            let r = match &self.worker {
+                Worker::Thread { tx, .. } => {
+                    let (done, wait) = channel();
+                    if let Some(tx) = tx {
+                        let _ = tx.send(Msg::Flush(done));
+                    }
+                    wait.recv().unwrap_or_else(|_| Err(StoreError::Io("the saving thread stopped".into())))
+                }
+                // what waits is saved now, in order; its jobs in the hold find nothing left
+                Worker::Held(held) => {
+                    drain(held, &self.state);
+                    held.lock().unwrap_or_else(|e| e.into_inner()).backend.sync()
+                }
+            };
             match self.error() {
                 Some(e) => Err(e),
                 None => r,
@@ -185,11 +248,25 @@ mod thread {
             self.state.error.lock().unwrap_or_else(|e| e.into_inner()).clone()
         }
 
-        pub(crate) fn stop(mut self) -> Result<(), StoreError> {
-            self.tx = None;
-            if let Some(t) = self.thread.take() {
-                let _ = t.join();
+        /// Ends the worker: what is queued is saved first.
+        fn close(&mut self) {
+            match &mut self.worker {
+                Worker::Thread { tx, thread } => {
+                    *tx = None;
+                    if let Some(t) = thread.take() {
+                        let _ = t.join();
+                    }
+                }
+                Worker::Held(held) => {
+                    drain(held, &self.state);
+                    let r = held.lock().unwrap_or_else(|e| e.into_inner()).backend.sync();
+                    self.state.fail(r);
+                }
             }
+        }
+
+        pub(crate) fn stop(mut self) -> Result<(), StoreError> {
+            self.close();
             match self.error() {
                 Some(e) => Err(e),
                 None => Ok(()),
@@ -199,10 +276,7 @@ mod thread {
 
     impl Drop for Persistence {
         fn drop(&mut self) {
-            self.tx = None;
-            if let Some(t) = self.thread.take() {
-                let _ = t.join();
-            }
+            self.close();
         }
     }
 }

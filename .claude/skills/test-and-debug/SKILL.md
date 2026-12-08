@@ -5,7 +5,7 @@ description: Test, debug and measure renderfi code and renderfi apps without a w
 
 # Test and debug
 
-Everything here runs headless. An agent never opens a window, never controls windows, never sends input to the desktop and never uses the real clipboard. Input goes straight to the `Ui`, the clock is fake, and pictures come from the CPU renderer, which gives the same pixels on every machine.
+Everything here runs headless. An agent never opens a window, never controls windows, never sends input to the desktop and never uses the real clipboard. The clock is fake. Pictures come from the CPU renderer, which gives the same pixels on every machine.
 
 Read [testing.md](../../../docs/guide/testing.md) and [troubleshooting.md](../../../docs/guide/troubleshooting.md).
 
@@ -13,7 +13,9 @@ Read [testing.md](../../../docs/guide/testing.md) and [troubleshooting.md](../..
 
 | question | tool |
 |---|---|
-| does the UI do the right thing? | `rf-testkit`: find elements, click, type, drag, wait, check |
+| does the app work as on a phone or a desktop? | `rf_app::testing::AppDriver`: the app's real window path on the headless platform, with an iPhone, an Android or a desktop profile, on a test clock. **The default for an app** |
+| do markup, widgets and components do the right thing? | `rf-testkit`'s `TestApp`: find elements, click, type, drag, wait, check. Input goes straight to the `Ui` |
+| is a picture the same in every run (for the browser, for a golden)? | `AppDriver::still` with a `Still`: a fixed date, the animations finished or at a time, everything loaded |
 | is the layout right? | `ui.dump_tree()`: every box as text |
 | does the engine lay out boxes like a browser? | the Web Platform Tests as box checks: `cargo test --release -p renderfi --test wpt` ([README](../../../crates/renderfi/tests/wpt/README.md)) |
 | what does a screen reader get? | `ui.dump_accessibility()` |
@@ -55,7 +57,9 @@ fn the_form_sends() {
 }
 ```
 
-A test of an app's own loop uses the headless platform (`Platform::headless()`, `platform.inject(event)`): see "Your app's own loop" in [testing.md](../../../docs/guide/testing.md#your-apps-own-loop) and `examples/net_demo/tests/demo.rs`.
+## Test an app as a phone runs it
+
+**An app is tested with `rf_app::testing::AppDriver`** (rf-app's feature `test-driver`), not with `TestApp` alone. `TestApp` skips `AppWindow::event`, so bugs of autofill, paste, the keyboard on the screen and touch pass its tests and fail on the phone. The driver runs the app's real window path with an iPhone, an Android or a desktop profile. Its test clock also runs the app's fetches and saves, so a test never sleeps and never races a thread. How to use it, with code: [app-driver.md](app-driver.md).
 
 ## Goldens
 
