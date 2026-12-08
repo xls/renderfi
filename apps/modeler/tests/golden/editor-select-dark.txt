@@ -208,12 +208,12 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
           box #ins-r68 .ins-check .on [995 687.9 11x11] checked=true label="use background-color" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 686.4 112.203125x14] text="background-color:"
           input #ins-r69 .ins-value [1126.2031 684.4 262.79688x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="var(--rf-accent, #4a8cff)"
-          box .ins-strike [1011 693.4 374x1]
+          box .ins-strike [1011 692.4 374x1]
         box .ins-decl .over [991 703.4 398x20]
           box #ins-r70 .ins-check .on [995 707.9 11x11] checked=true label="use color" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 706.4 39.609375x14] text="color:"
           input #ins-r71 .ins-value [1053.6094 704.4 335.39063x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="var(--rf-accent-fg, #ffffff)"
-          box .ins-strike [1011 713.4 374x1]
+          box .ins-strike [1011 712.4 374x1]
         box [991 723.4 398x20]
           input #ins-r72 .ins-add [1010 725.4 379x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="add a property:  name: value" text=""
         text .ins-selector [991 743.4 398x14] text="}"
@@ -246,7 +246,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
           box #ins-r80 .ins-check .on [995 911.9 11x11] checked=true label="use background-color" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 910.4 112.203125x14] text="background-color:"
           input #ins-r81 .ins-value [1126.2031 908.4 262.79688x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="var(--rf-button)"
-          box .ins-strike [1011 917.4 374x1]
+          box .ins-strike [1011 916.4 374x1]
         box .ins-decl [991 927.4 398x20]
           box #ins-r82 .ins-check .on [995 931.9 11x11] checked=true label="use border-width" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 930.4 85.8125x14] text="border-width:"
@@ -275,7 +275,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
           box #ins-r91 .ins-check .on [995 1073.9 11x11] checked=true label="use height" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 1072.4 46.203125x14] text="height:"
           input #ins-r92 .ins-value [1060.2031 1070.4 328.79688x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="26"
-          box .ins-strike [1011 1079.4 374x1]
+          box .ins-strike [1011 1078.4 374x1]
         box .ins-decl [991 1089.4 398x20]
           box #ins-r93 .ins-check .on [995 1093.9 11x11] checked=true label="use min-width" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 1092.4 66x14] text="min-width:"
@@ -284,7 +284,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
           box #ins-r95 .ins-check .on [995 1113.9 11x11] checked=true label="use padding" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 1112.4 52.8125x14] text="padding:"
           input #ins-r96 .ins-value [1066.8125 1110.4 322.1875x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="0 6"
-          box .ins-strike [1011 1119.4 374x1]
+          box .ins-strike [1011 1118.4 374x1]
         box .ins-decl [991 1129.4 398x20]
           box #ins-r97 .ins-check .on [995 1133.9 11x11] checked=true label="use gap" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 1132.4 26.40625x14] text="gap:"
@@ -297,17 +297,17 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
           box #ins-r101 .ins-check .on [995 1173.9 11x11] checked=true label="use border-radius" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 1172.4 92.40625x14] text="border-radius:"
           input #ins-r102 .ins-value [1106.4063 1170.4 282.59375x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="4"
-          box .ins-strike [1011 1179.4 374x1]
+          box .ins-strike [1011 1178.4 374x1]
         box .ins-decl .over [991 1189.4 398x20]
           box #ins-r103 .ins-check .on [995 1193.9 11x11] checked=true label="use border-width" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 1192.4 85.8125x14] text="border-width:"
           input #ins-r104 .ins-value [1099.8125 1190.4 289.1875x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="1"
-          box .ins-strike [1011 1199.4 374x1]
+          box .ins-strike [1011 1198.4 374x1]
         box .ins-decl .over [991 1209.4 398x20]
           box #ins-r105 .ins-check .on [995 1213.9 11x11] checked=true label="use border-color" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 1212.4 85.8125x14] text="border-color:"
           input #ins-r106 .ins-value [1099.8125 1210.4 289.1875x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="transparent"
-          box .ins-strike [1011 1219.4 374x1]
+          box .ins-strike [1011 1218.4 374x1]
         box [991 1229.4 398x20]
           input #ins-r107 .ins-add [1010 1231.4 379x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="add a property:  name: value" text=""
         text .ins-selector [991 1249.4 398x14] text="}"
@@ -361,7 +361,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
           box #ins-r119 .ins-check .on [995 1583.9 11x11] checked=true label="use color" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 1582.4 39.609375x14] text="color:"
           input #ins-r120 .ins-value [1053.6094 1580.4 335.39063x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="var(--rf-fg)"
-          box .ins-strike [1011 1589.4 374x1]
+          box .ins-strike [1011 1588.4 374x1]
         box .ins-decl [991 1599.4 398x20]
           box #ins-r121 .ins-check .on [995 1603.9 11x11] checked=true label="use font-size" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 1602.4 66x14] text="font-size:"
