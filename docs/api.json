@@ -1877,7 +1877,7 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "order", "type": "RfSubpixelOrder", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetTextContrast", "group": "ui.styles", "method": "setTextContrast", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5.", "params": [
+    {"kind": "function", "name": "rfSetTextContrast", "group": "ui.styles", "method": "setTextContrast", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "How much of Chrome's text gamma on Linux (Skia's, which makes light text a little stronger) is used: 0 (plain coverage) to 1. The default is 1.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "contrast", "type": "float", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},

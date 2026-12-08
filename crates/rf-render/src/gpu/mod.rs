@@ -183,7 +183,7 @@ pub use renderer::GpuRenderer;
 use crate::cpu::clamp_radius;
 use crate::{Cmd, DisplayList, Fill, IDENTITY, Paint, Rect, Surface, Transform, invert, is_axis_aligned, map_point, mul};
 use rf_text::FontCollection;
-use crate::glyph::{GlyphRun, Smoothing, TextRender, coverage_gamma, round_i32, split_subpixel};
+use crate::glyph::{GlyphRun, TextRender, coverage_gamma, round_i32, split_subpixel};
 use sprites::{PathPart, Sprites, TransformedGlyphKey};
 
 /// A solid or gradient rectangle with optional round corners and border.
@@ -1080,7 +1080,7 @@ impl Builder {
                 // pixel rows and color stripes of the screen do not turn or grow
                 // with the text), and the same sprites every frame.
                 Cmd::Glyphs { color, origin, glyphs, .. } if space.reads_sprites() => {
-                    let plain = TextRender { smoothing: Smoothing::Gray, hint: false, snap: false, contrast: 0.0 };
+                    let plain = TextRender::MOVING;
                     self.push_glyphs(*color, glyphs, &plain, fonts, scale, false, KIND_LOCAL, *origin)
                 }
                 // (the offset is added to the origin first: see `Cmd::Glyphs`)

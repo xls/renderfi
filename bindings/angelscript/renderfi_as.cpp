@@ -14457,7 +14457,7 @@ const DocEntry kDocs[] = {
     {"UiStyles::setSkinScheme", "Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet."},
     {"UiStyles::setSkinSetting", "Change a setting of the skin for the whole app: sets its CSS variable on the root node, so every rule that reads it follows (a change of the glass clarity moves in a short transition). The value is kept in the setting's range. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet."},
     {"UiStyles::setSubpixelOrder", "Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba)."},
-    {"UiStyles::setTextContrast", "How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5."},
+    {"UiStyles::setTextContrast", "How much of Chrome's text gamma on Linux (Skia's, which makes light text a little stronger) is used: 0 (plain coverage) to 1. The default is 1."},
     {"UiTargets", "Render targets: images the app or a 3D scene draws into (like a canvas)."},
     {"UiTargets::create", "Make <image src='name'/> show a render target: a texture of width x height device pixels that the renderer fills (rfRenderNodeToTarget; a GPU backend can also fill it with a 3D scene or app code). An existing target gets the new size and loses its content."},
     {"UiTargets::createMesh", "Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied."},

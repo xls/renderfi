@@ -5469,7 +5469,7 @@ class UiStyles:
         return _ok(lib, ui.handle, lib.rfSetSubpixelOrder(ui.handle, order), "rfSetSubpixelOrder")
 
     def set_text_contrast(self, contrast):
-        """How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5. (rfSetTextContrast)"""
+        """How much of Chrome's text gamma on Linux (Skia's, which makes light text a little stronger) is used: 0 (plain coverage) to 1. The default is 1. (rfSetTextContrast)"""
         ui = self._ui
         lib = ui.lib
         return _ok(lib, ui.handle, lib.rfSetTextContrast(ui.handle, contrast), "rfSetTextContrast")

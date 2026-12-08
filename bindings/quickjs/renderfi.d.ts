@@ -2352,7 +2352,7 @@ declare namespace rf {
         getDeviceTiltWanted(): boolean;
         /** Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba). */
         setSubpixelOrder(order: SubpixelOrder): void;
-        /** How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5. */
+        /** How much of Chrome's text gamma on Linux (Skia's, which makes light text a little stronger) is used: 0 (plain coverage) to 1. The default is 1. */
         setTextContrast(contrast: number): void;
         /** Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets. (Only in a library with the feature widgets.) */
         setSkin(skin: Skin): void;
