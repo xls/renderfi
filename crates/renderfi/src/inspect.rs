@@ -194,9 +194,28 @@ fn find_rule(sheet: &Stylesheet, selectors: &str, media: &Option<String>, nth: u
 /// A value as CSS text: like `Ui::format_value`, with strings unquoted.
 fn css_text(ui: &Ui, v: &Value) -> String {
     match v {
+        // a longhand that waits for its shorthand with var(): the value as written
+        Value::String(s) if rf_markup::pending_parts(s).is_some() => rf_markup::pending_parts(s).map_or_else(String::new, |(_, v)| v.to_string()),
         Value::String(s) => s.to_string(),
         v => fmt_value(&ui.ctx, v),
     }
+}
+
+/// A shorthand with `var()` is stored as its longhands that each hold the
+/// whole shorthand. Show it as DevTools does: one declaration with the
+/// shorthand's name and its text as written (at the place of the first
+/// longhand).
+fn collapse_pending(decls: &mut Vec<StyleDecl>) {
+    let mut seen: Vec<(String, String)> = Vec::new();
+    decls.retain_mut(|d| {
+        let Some((short, text)) = rf_markup::pending_parts(&d.value).map(|(s, t)| (s.to_string(), t.to_string())) else { return true };
+        if seen.iter().any(|(s, t)| *s == short && *t == text) {
+            return false;
+        }
+        seen.push((short.clone(), text.clone()));
+        (d.name, d.value) = (short, text);
+        true
+    });
 }
 
 /// The categories of the properties that CSS sets (the others are
@@ -385,6 +404,7 @@ impl Ui {
             .enumerate()
             .map(|(k, d)| StyleDecl { name: d.name.clone(), value: d.value.clone(), important: d.important, state: DeclState::Active, edit: None, original: None, line: d.pos.line, column: d.pos.col, span: decl_spans.get(k).copied() })
             .collect();
+        collapse_pending(&mut declarations);
         self.lay_edits(&target, &mut declarations);
         declarations.retain(|d| keep(&d.name));
         let (selectors, media) = rule_key(rule);
@@ -459,6 +479,7 @@ impl Ui {
             let state = if e.disabled { DeclState::Disabled } else { DeclState::Active };
             declarations.push(StyleDecl { name: e.name.clone(), value, important: false, state, edit: Some(e.id), original, line: 0, column: 0, span: None });
         }
+        collapse_pending(&mut declarations);
         declarations.retain(|d| keep(&d.name));
         let source = self.node_source(node);
         let (line, column) = source.as_ref().map_or((0, 0), |s| (s.line, s.column));

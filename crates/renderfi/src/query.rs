@@ -100,6 +100,17 @@ impl Ui {
             return Some(Value::Color(side_colors(paint)[side]));
         }
         let decls = self.sheet_decls(node)?;
+        // a piece of rich text (`span`, `b`, `i`...) is inline: its type
+        // has the default of every node (`flex`) but it never lays out
+        // children as a box, it flows in its text
+        if prop == "display"
+            && let Some(a) = self.ctx.lookup_atom(prop)
+            && let Some(n) = self.ctx.node(node)
+            && self.is_span_type(n.ty)
+            && self.own_value(node, prop, a, &decls).is_none()
+        {
+            return Some(Value::Atom(self.ctx.lookup_atom("inline")?));
+        }
         self.computed_in(node, prop, &decls)
     }
 

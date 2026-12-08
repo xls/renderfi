@@ -27,6 +27,12 @@ use crate::Declaration;
 /// `\x01<shorthand name>\x01<shorthand value>`.
 pub(crate) const PENDING: char = '\u{1}';
 
+/// A longhand value that still holds its whole shorthand: the shorthand's
+/// name and its value as written (`None` for any other value).
+pub fn pending_parts(value: &str) -> Option<(&str, &str)> {
+    value.strip_prefix(PENDING)?.split_once(PENDING)
+}
+
 /// What [`expand`] did with a declaration.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Expanded {

@@ -526,7 +526,7 @@ impl Ui {
         self.ctx.lookup_atom(tag).and_then(|a| self.ctx.registry().find(a))
     }
 
-    fn is_span_type(&self, ty: TypeId) -> bool {
+    pub(crate) fn is_span_type(&self, ty: TypeId) -> bool {
         self.ctx.registry().find(atoms::SPAN).is_some_and(|s| self.ctx.registry().is_a(ty, s))
     }
 
