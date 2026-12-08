@@ -4,7 +4,7 @@
 use crate::bind;
 use crate::error::QueryError;
 use crate::key::{Filter, Kind, QueryKey, RefetchType};
-use crate::options::{Defaults, Direction, Mutation, NetworkMode, Pages, Placeholder, Query, QueryContext, QueryFn, Refetch, Retry, RetryDelay, secs};
+use crate::options::{Defaults, Direction, Mutation, NetworkMode, Pages, Placeholder, Priority, Query, QueryContext, QueryFn, Refetch, Retry, RetryDelay, secs};
 use crate::persist::PersistState;
 use renderfi::{PageState, Ui, Value};
 use rf_net::{TaskId, UiExecutor};
@@ -102,6 +102,9 @@ pub struct QueryResult {
     pub is_fetching_previous_page: bool,
     pub is_fetch_next_page_error: bool,
     pub is_fetch_previous_page_error: bool,
+    /// The fetch waits for a slot (`Defaults::max_fetches`). It counts as
+    /// fetching.
+    pub is_queued: bool,
 }
 
 impl QueryResult {
@@ -193,6 +196,8 @@ pub(crate) struct InFlight {
     task: Option<TaskId>,
     retry_at: Option<f64>,
     paused: bool,
+    /// Waits for a slot (`Defaults::max_fetches`).
+    queued: bool,
     direction: Direction,
     /// Failures of this fetch so far.
     failures: u32,
@@ -222,6 +227,9 @@ pub(crate) struct Entry {
     pub observers: Vec<u64>,
     pub gc_at: Option<f64>,
     waiters: Vec<Resolver<Result<Json, QueryError>>>,
+    /// The priority of a fetch with no use (a prefetch).
+    priority: Priority,
+    cancel_on_unmount: bool,
 }
 
 impl Entry {
@@ -249,6 +257,8 @@ impl Entry {
             observers: Vec::new(),
             gc_at: None,
             waiters: Vec::new(),
+            priority: Priority::VISIBLE,
+            cancel_on_unmount: d.cancel_on_unmount,
         }
     }
 
@@ -261,6 +271,8 @@ impl Entry {
         self.gc_time = q.gc_time.unwrap_or(secs(d.gc_time));
         self.stale_time = q.stale_time.unwrap_or(secs(d.stale_time));
         self.network_mode = q.network_mode.unwrap_or(d.network_mode);
+        self.priority = q.priority;
+        self.cancel_on_unmount = q.cancel_on_unmount.unwrap_or(d.cancel_on_unmount);
     }
 
     fn is_stale(&self, stale_time: f64, now: f64) -> bool {
@@ -523,7 +535,50 @@ impl QueryClient {
                 let at = now + e.gc_time;
                 e.gc_at = Some(at);
                 self.next_gc = self.next_gc.min(at);
+                // nothing shows the answer any more: a fetch that waits goes,
+                // one that runs goes when asked (React Query's cancel on unmount)
+                let drop = e.waiters.is_empty()
+                    && e.inflight.as_ref().is_some_and(|f| f.queued || f.paused || f.retry_at.is_some() || (f.task.is_some() && e.cancel_on_unmount));
+                if drop && let Some(f) = e.inflight.take() {
+                    f.token.cancel();
+                    if let Some(t) = f.task {
+                        self.exec.cancel(t);
+                    }
+                }
             }
+        }
+    }
+
+    /// The fetch priority of a use, while it waits too (a section that
+    /// scrolls into view: `Priority::VISIBLE`).
+    pub fn set_priority(&mut self, handle: QueryHandle, priority: impl Into<Priority>) {
+        if let Some(o) = self.observers.get_mut(&handle.0) {
+            o.query.priority = priority.into();
+        }
+    }
+
+    /// The priority of a query: the largest of its uses, or its own.
+    fn priority_of(&self, e: &Entry) -> Priority {
+        e.observers.iter().filter_map(|id| self.observers.get(id)).map(|o| o.query.priority).max().unwrap_or(e.priority)
+    }
+
+    /// Start waiting fetches while there are free slots, the most urgent first.
+    fn pump(&mut self) {
+        let Some(max) = self.defaults.max_fetches else { return };
+        loop {
+            let running = self.entries.values().filter(|e| e.inflight.as_ref().is_some_and(|f| f.task.is_some())).count();
+            if running >= max.max(1) {
+                return;
+            }
+            let next = self
+                .entries
+                .iter()
+                .filter_map(|(h, e)| e.inflight.as_ref().filter(|f| f.queued).map(|f| (self.priority_of(e), std::cmp::Reverse(f.id), h)))
+                .max()
+                .map(|(_, _, h)| h.clone());
+            let Some(h) = next else { return };
+            self.launch_with(&h, true);
+            self.touch(&h);
         }
     }
 
@@ -661,6 +716,7 @@ impl QueryClient {
                 Some(_) => FetchStatus::Fetching,
                 None => FetchStatus::Idle,
             };
+            r.is_queued = e.inflight.as_ref().is_some_and(|f| f.queued);
             r.is_stale = e.is_stale(o.query.stale_time.unwrap_or(e.stale_time), self.now);
             if e.pages.is_some() {
                 r.has_next_page = page_param(e, Direction::Next).is_some();
@@ -708,7 +764,7 @@ impl QueryClient {
                 self.exec.cancel(t);
             }
         }
-        e.inflight = Some(InFlight { id, token: CancelToken::new(), task: None, retry_at: None, paused: false, direction: dir, failures: 0 });
+        e.inflight = Some(InFlight { id, token: CancelToken::new(), task: None, retry_at: None, paused: false, queued: false, direction: dir, failures: 0 });
         self.launch(hash);
         self.touch(hash);
         true
@@ -716,7 +772,14 @@ impl QueryClient {
 
     /// Run one try of the fetch of a query.
     fn launch(&mut self, hash: &str) {
+        self.launch_with(hash, false);
+    }
+
+    /// One try; `now`: start it even with a limit of fetches (the pump
+    /// found a slot). With a limit, a try waits in the queue first.
+    fn launch_with(&mut self, hash: &str, now: bool) {
         let online = self.online();
+        let limited = self.defaults.max_fetches.is_some();
         let Some(e) = self.entries.get_mut(hash) else { return };
         let (Some(dir), Some(fetch)) = (e.inflight.as_ref().map(|f| f.direction), e.fetch.clone()) else { return };
         // the param of the page to fetch: none left, and there is nothing to do
@@ -734,9 +797,15 @@ impl QueryClient {
         f.retry_at = None;
         if !online && e.network_mode == NetworkMode::Online {
             f.paused = true;
+            f.queued = false;
             return;
         }
         f.paused = false;
+        if limited && !now {
+            f.queued = true;
+            return;
+        }
+        f.queued = false;
         let ctx = QueryContext { key: e.key.clone(), signal: f.token.clone(), page_param: Json::Null, direction: f.direction };
         let fut: Pin<Box<dyn Future<Output = Result<Fetched, QueryError>>>> = match (&e.pages, f.direction) {
             (None, _) => {
@@ -1258,6 +1327,7 @@ impl QueryClient {
             self.run_timers();
         }
         for _ in 0..16 {
+            self.pump();
             let msgs = self.exec.run();
             if msgs.is_empty() {
                 break;
@@ -1468,6 +1538,7 @@ impl QueryClient {
         set(ui, "isSuccess", Value::Bool(r.is_success()));
         set(ui, "isError", Value::Bool(r.is_error()));
         set(ui, "isPaused", Value::Bool(r.is_paused()));
+        set(ui, "isQueued", Value::Bool(r.is_queued));
         set(ui, "isPlaceholderData", Value::Bool(r.is_placeholder_data));
         set(ui, "isFetched", Value::Bool(r.is_fetched));
         set(ui, "isLoadingError", Value::Bool(r.is_loading_error()));

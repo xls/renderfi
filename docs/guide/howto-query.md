@@ -76,7 +76,7 @@ fn a_query_fetches_once_and_shares_its_data() {
 
 ### 3. The markup reads the result
 
-A use at the path `todos` writes these signals: `todos.status` (`"pending"`, `"error"`, `"success"`), `todos.fetchStatus`, `todos.isPending`, `todos.isLoading`, `todos.isFetching`, `todos.isRefetching`, `todos.isSuccess`, `todos.isError`, `todos.isPaused`, `todos.isPlaceholderData`, `todos.isFetched`, `todos.failureCount`, `todos.dataUpdatedAt`, `todos.error.message`, `todos.error.status`, and the data:
+A use at the path `todos` writes these signals: `todos.status` (`"pending"`, `"error"`, `"success"`), `todos.fetchStatus`, `todos.isPending`, `todos.isLoading`, `todos.isFetching`, `todos.isRefetching`, `todos.isSuccess`, `todos.isError`, `todos.isPaused`, `todos.isQueued`, `todos.isPlaceholderData`, `todos.isFetched`, `todos.failureCount`, `todos.dataUpdatedAt`, `todos.error.message`, `todos.error.status`, and the data:
 
 - an object is a path for each field: `{user.data.name}`;
 - an array is a list for `<repeat>`. A row's key is the item's `id` (`.row_key("uuid")` for another field), its fields are the item's fields. A nested object is fields with dots (`{item.author.name}`), an array in an item is its length (`{item.tags.length}`);
@@ -311,6 +311,89 @@ fn the_cache_is_saved_and_restored_with_a_max_age_and_a_buster() {
 
 Only queries with data are saved; `.should_persist(|key| ...)` is `dehydrateOptions.shouldDehydrateQuery`. The saved text has the web's shape (`buster`, `timestamp`, `clientState.queries`). Call `client.save_now()` when the app quits, and `client.remove_persisted()` with `client.clear()` at a sign-out.
 
+### 7. Fetch what is on the screen first
+
+React Query starts every fetch at once. An app with many sections (a home screen of rails) may want a limit, and the sections on the screen first. `Defaults { max_fetches: Some(4), .. }` lets at most four query fetches run at once; the others wait (`isQueued` is true, and they count as fetching) and start by their `Priority`: the largest first, the oldest first among equals. `Priority::VISIBLE` (the default), `Priority::NEAR` and `Priority::LATER` are named; any number works (`Priority(5)`). A query's priority is the largest of its uses, and `client.set_priority(handle, p)` changes it while the fetch waits. Mutations never wait.
+
+Give each section's use its priority from an observer: `on-intersect="news.near"` with `intersect-margin="800px"` on the section ([observers](observers.md)), and the action calls `client.set_priority(news, Priority::NEAR)`; when it is in view, `Priority::VISIBLE`.
+
+```rust
+// from: crates/rf-query/tests/query.rs#priority
+#[test]
+fn fetches_wait_for_a_slot_and_start_by_priority() {
+    let mut ui = ui();
+    // at most one fetch at once
+    let mut client = QueryClient::with_defaults(Defaults { max_fetches: Some(1), ..Defaults::default() });
+    let server = Held::default();
+    let _rail = client.use_query("rail", server.query("rail").priority(Priority::LATER));
+    let _news = client.use_query("news", server.query("news").priority(Priority::NEAR));
+    let shows = client.use_query("shows", server.query("shows").priority(Priority::LATER));
+    client.poll(&mut ui);
+    // the most urgent starts; the others wait in the queue, and say so
+    assert_eq!(server.started(), ["news"]);
+    assert!(client.result(shows).is_queued && client.result(shows).is_fetching());
+    assert_eq!(ui.data("shows.isQueued"), Some(&Value::Bool(true)));
+    // the shows section scrolls into view while it waits (on-intersect)
+    client.set_priority(shows, Priority::VISIBLE);
+    server.answer("news");
+    client.poll(&mut ui);
+    assert_eq!(server.started(), ["news", "shows"]);
+    server.answer("shows");
+    client.poll(&mut ui);
+    assert_eq!(server.started(), ["news", "shows", "rail"]);
+    server.answer("rail");
+    assert!(client.settle(&mut ui));
+}
+```
+
+### 8. A screen that closes stops its fetches
+
+When the last use of a query unmounts (`client.unmount`, an owner token that ends, `set_options` with another key), a fetch of it that waits (for a slot, a retry or the network) is dropped, as React Query stops its retries. A fetch that runs goes on and fills the cache, unless `.cancel_on_unmount(true)` (or `Defaults::cancel_on_unmount`): then its future is dropped, its `ctx.signal` ends and its rf-net request stops, as React Query cancels a query function that read its `signal`. A fetch that a `fetch_query` promise waits for is kept.
+
+```rust
+// from: crates/rf-query/tests/query.rs#unmount
+#[test]
+fn a_screen_that_closes_drops_its_waiting_fetches_and_may_cancel_running_ones() {
+    let mut ui = ui();
+    let mut client = QueryClient::with_defaults(Defaults { max_fetches: Some(1), ..Defaults::default() });
+    let server = Held::default();
+    let feed = client.use_query("feed", server.query("feed").cancel_on_unmount(true));
+    let more = client.use_query("more", server.query("more"));
+    client.poll(&mut ui);
+    assert_eq!(server.started(), ["feed"]);
+    // the screen closes: the waiting fetch goes, and the running one is
+    // cancelled (its signal ends, its rf-net request stops)
+    client.unmount(more);
+    client.unmount(feed);
+    assert!(server.signal("feed").is_cancelled());
+    assert_eq!(client.is_fetching(Filter::all()), 0);
+    client.poll(&mut ui);
+    assert_eq!(server.started(), ["feed"]);
+    assert!(client.settle(&mut ui));
+    // without cancel_on_unmount a running fetch goes on and fills the cache
+    let other = client.use_query("other", server.query("other"));
+    client.poll(&mut ui);
+    client.unmount(other);
+    assert!(!server.signal("other").is_cancelled());
+    server.answer("other");
+    client.poll(&mut ui);
+    assert_eq!(client.get_query_data(&"other".into()), Some(&Json::from("other")));
+    // a retry that waits is dropped too
+    let tries = Rc::new(Cell::new(0));
+    let t = tries.clone();
+    let broken = client.use_query("broken", Query::new("broken", move |_| {
+        t.set(t.get() + 1);
+        async { Err::<Json, _>(QueryError::new("down")) }
+    }));
+    client.poll(&mut ui);
+    assert_eq!(client.wake_at(), Some(1.0));
+    client.unmount(broken);
+    ui.set_time(1.0);
+    client.poll(&mut ui);
+    assert_eq!((tries.get(), client.wake_at()), (1, None));
+}
+```
+
 ## React Query → rf-query
 
 | React Query | rf-query |
@@ -355,6 +438,8 @@ Only queries with data are saved; `.should_persist(|key| ...)` is `dehydrateOpti
 | `queryClient.prefetchQuery`, `fetchQuery`, `ensureQueryData` | `client.prefetch_query(q)`, `client.fetch_query(q)` and `client.ensure_query_data(q)` (a `Promise`) |
 | `useIsFetching()`, `useIsMutating()` | `client.is_fetching(filter)`, `client.is_mutating(key)`; as signals: `client.status_signals("net")` writes `net.isFetching` and `net.isMutating` |
 | `queryClient.getQueryState(key).isInvalidated`, `isStale` | `client.is_stale(&key)` |
+| a limit of fetches at once, sections on the screen first (no React Query option) | `Defaults { max_fetches: Some(n), .. }`, `.priority(Priority::NEAR)`, `client.set_priority(h, p)`; `isQueued` |
+| cancel on unmount (`signal` read in the `queryFn`) | waiting fetches are always dropped; `.cancel_on_unmount(true)` or `Defaults::cancel_on_unmount` for running ones |
 | `persistQueryClient`, `PersistQueryClientProvider` | `client.persist(Persister::new(storage))` |
 | `createSyncStoragePersister({ storage, key, throttleTime })`, `createAsyncStoragePersister` | `Persister::new(rf_net::Storage::open("app")?).key(k).throttle(d)` |
 | `maxAge`, `buster`, `dehydrateOptions.shouldDehydrateQuery` | `.max_age(d)`, `.buster(s)`, `.should_persist(\|key\| ..)` |

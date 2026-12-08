@@ -3,7 +3,7 @@
 
 use renderfi::{PageState, Ui, Value};
 use rf_query::{
-    Defaults, Filter, MemoryStorage, Mutation, NetworkMode, Persister, Query, QueryClient, QueryError, QueryKey, Refetch, Retry, keep_previous_data, query_key,
+    Defaults, Filter, MemoryStorage, Mutation, NetworkMode, Persister, Priority, Query, QueryClient, QueryError, QueryKey, Refetch, Retry, keep_previous_data, query_key,
 };
 use rf_util::Json;
 use rf_util::promise::Promise;
@@ -580,3 +580,112 @@ impl ItemText for MemoryStorage {
         rf_query::PersistStorage::get_item(self, key).unwrap_or_default()
     }
 }
+
+/// Fetchers that log the key they start with and wait until the test
+/// answers them.
+#[derive(Clone, Default)]
+struct Held {
+    started: Rc<RefCell<Vec<String>>>,
+    waiting: Rc<RefCell<Vec<Waiting>>>,
+}
+
+/// A fetch that waits: its key, the way to answer it, its signal.
+type Waiting = (String, rf_util::promise::Resolver<Result<Json, QueryError>>, rf_util::cancel::CancelToken);
+
+impl Held {
+    fn query(&self, name: &str) -> Query {
+        let h = self.clone();
+        Query::new(name, move |ctx: rf_query::QueryContext| {
+            let name = ctx.key.parts()[0].as_str().unwrap_or("").to_string();
+            h.started.borrow_mut().push(name.clone());
+            let (p, r) = Promise::new();
+            h.waiting.borrow_mut().push((name, r, ctx.signal.clone()));
+            async move { p.await.unwrap_or(Err(QueryError::cancelled())) }
+        })
+    }
+
+    fn answer(&self, name: &str) {
+        let at = self.waiting.borrow().iter().position(|(n, _, _)| n == name).expect("a fetch waits");
+        let (_, r, _) = self.waiting.borrow_mut().remove(at);
+        r.resolve(Ok(Json::from(name)));
+    }
+
+    fn signal(&self, name: &str) -> rf_util::cancel::CancelToken {
+        self.waiting.borrow().iter().find(|(n, _, _)| n == name).map(|(_, _, t)| t.clone()).expect("a fetch waits")
+    }
+
+    fn started(&self) -> Vec<String> {
+        self.started.borrow().clone()
+    }
+}
+
+// region: priority
+#[test]
+fn fetches_wait_for_a_slot_and_start_by_priority() {
+    let mut ui = ui();
+    // at most one fetch at once
+    let mut client = QueryClient::with_defaults(Defaults { max_fetches: Some(1), ..Defaults::default() });
+    let server = Held::default();
+    let _rail = client.use_query("rail", server.query("rail").priority(Priority::LATER));
+    let _news = client.use_query("news", server.query("news").priority(Priority::NEAR));
+    let shows = client.use_query("shows", server.query("shows").priority(Priority::LATER));
+    client.poll(&mut ui);
+    // the most urgent starts; the others wait in the queue, and say so
+    assert_eq!(server.started(), ["news"]);
+    assert!(client.result(shows).is_queued && client.result(shows).is_fetching());
+    assert_eq!(ui.data("shows.isQueued"), Some(&Value::Bool(true)));
+    // the shows section scrolls into view while it waits (on-intersect)
+    client.set_priority(shows, Priority::VISIBLE);
+    server.answer("news");
+    client.poll(&mut ui);
+    assert_eq!(server.started(), ["news", "shows"]);
+    server.answer("shows");
+    client.poll(&mut ui);
+    assert_eq!(server.started(), ["news", "shows", "rail"]);
+    server.answer("rail");
+    assert!(client.settle(&mut ui));
+}
+// endregion
+
+// region: unmount
+#[test]
+fn a_screen_that_closes_drops_its_waiting_fetches_and_may_cancel_running_ones() {
+    let mut ui = ui();
+    let mut client = QueryClient::with_defaults(Defaults { max_fetches: Some(1), ..Defaults::default() });
+    let server = Held::default();
+    let feed = client.use_query("feed", server.query("feed").cancel_on_unmount(true));
+    let more = client.use_query("more", server.query("more"));
+    client.poll(&mut ui);
+    assert_eq!(server.started(), ["feed"]);
+    // the screen closes: the waiting fetch goes, and the running one is
+    // cancelled (its signal ends, its rf-net request stops)
+    client.unmount(more);
+    client.unmount(feed);
+    assert!(server.signal("feed").is_cancelled());
+    assert_eq!(client.is_fetching(Filter::all()), 0);
+    client.poll(&mut ui);
+    assert_eq!(server.started(), ["feed"]);
+    assert!(client.settle(&mut ui));
+    // without cancel_on_unmount a running fetch goes on and fills the cache
+    let other = client.use_query("other", server.query("other"));
+    client.poll(&mut ui);
+    client.unmount(other);
+    assert!(!server.signal("other").is_cancelled());
+    server.answer("other");
+    client.poll(&mut ui);
+    assert_eq!(client.get_query_data(&"other".into()), Some(&Json::from("other")));
+    // a retry that waits is dropped too
+    let tries = Rc::new(Cell::new(0));
+    let t = tries.clone();
+    let broken = client.use_query("broken", Query::new("broken", move |_| {
+        t.set(t.get() + 1);
+        async { Err::<Json, _>(QueryError::new("down")) }
+    }));
+    client.poll(&mut ui);
+    assert_eq!(client.wake_at(), Some(1.0));
+    client.unmount(broken);
+    ui.set_time(1.0);
+    client.poll(&mut ui);
+    assert_eq!((tries.get(), client.wake_at()), (1, None));
+}
+// endregion

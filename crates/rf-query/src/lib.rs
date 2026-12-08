@@ -79,7 +79,7 @@ pub use error::QueryError;
 pub use key::{Filter, KeyTest, Kind, QueryKey, RefetchType};
 pub use net::fetch_json;
 pub use options::{
-    Defaults, Direction, Mutation, NetworkMode, OnError, OnMutate, OnSettled, OnSuccess, PageParamFn, Placeholder, PlaceholderFn, Query, QueryContext, QueryFuture, Refetch, Retry, RetryDelay, RetryTest, SelectFn, ShowFn, default_retry_delay,
+    Defaults, Direction, Mutation, NetworkMode, OnError, OnMutate, OnSettled, OnSuccess, PageParamFn, Placeholder, PlaceholderFn, Priority, Query, QueryContext, QueryFuture, Refetch, Retry, RetryDelay, RetryTest, SelectFn, ShowFn, default_retry_delay,
     keep_previous_data,
 };
 pub use persist::{MemoryStorage, PersistStorage, Persister};

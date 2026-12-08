@@ -163,6 +163,35 @@ pub(crate) struct Pages {
     pub max_pages: Option<usize>,
 }
 
+/// The order in which waiting fetches start when the client has a limit
+/// of fetches at once ([`Defaults::max_fetches`]): the larger first, the
+/// older first among equals. A query's priority is the largest of its
+/// uses; [`QueryClient::set_priority`] changes it while the fetch waits
+/// (a section that scrolls into view). Any number works; three are named.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Priority(pub i32);
+
+impl Priority {
+    /// On the screen now (the default).
+    pub const VISIBLE: Priority = Priority(2);
+    /// Close to the screen: a prefetch.
+    pub const NEAR: Priority = Priority(1);
+    /// Some time later.
+    pub const LATER: Priority = Priority(0);
+}
+
+impl Default for Priority {
+    fn default() -> Priority {
+        Priority::VISIBLE
+    }
+}
+
+impl From<i32> for Priority {
+    fn from(n: i32) -> Priority {
+        Priority(n)
+    }
+}
+
 /// The options of the whole client: `new QueryClient({ defaultOptions })`.
 #[derive(Clone)]
 pub struct Defaults {
@@ -180,6 +209,16 @@ pub struct Defaults {
     pub network_mode: NetworkMode,
     /// `retry` of mutations (none).
     pub mutation_retry: Retry,
+    /// At most this many query fetches run at once; the others wait and
+    /// start by their [`Priority`]. None: no limit (React Query has none).
+    /// Mutations never wait.
+    pub max_fetches: Option<usize>,
+    /// When the last use of a query unmounts, a fetch that runs is
+    /// cancelled too (its future is dropped, so an rf-net request stops),
+    /// as React Query does when the query function read its `signal`.
+    /// A fetch that waits (for a slot, a retry or the network) is always
+    /// dropped then.
+    pub cancel_on_unmount: bool,
 }
 
 impl Default for Defaults {
@@ -194,6 +233,8 @@ impl Default for Defaults {
             refetch_on_reconnect: Refetch::IfStale,
             network_mode: NetworkMode::Online,
             mutation_retry: Retry::Never,
+            max_fetches: None,
+            cancel_on_unmount: false,
         }
     }
 }
@@ -237,6 +278,8 @@ pub struct Query {
     pub(crate) items: Option<String>,
     pub(crate) owner: Option<CancelToken>,
     pub(crate) show: Option<ShowFn>,
+    pub(crate) priority: Priority,
+    pub(crate) cancel_on_unmount: Option<bool>,
 }
 
 impl Query {
@@ -271,7 +314,22 @@ impl Query {
             items: None,
             owner: None,
             show: None,
+            priority: Priority::VISIBLE,
+            cancel_on_unmount: None,
         }
+    }
+
+    /// The fetch priority of this use (see [`Priority`]).
+    pub fn priority(mut self, p: impl Into<Priority>) -> Query {
+        self.priority = p.into();
+        self
+    }
+
+    /// Cancel a running fetch when the last use unmounts (see
+    /// [`Defaults::cancel_on_unmount`]).
+    pub fn cancel_on_unmount(mut self, on: bool) -> Query {
+        self.cancel_on_unmount = Some(on);
+        self
     }
 
     /// An infinite query (`useInfiniteQuery`): `initialPageParam` and
