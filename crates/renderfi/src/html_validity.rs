@@ -28,8 +28,10 @@
 //! - Disabled and read-only fields are not checked (no state).
 //! - With rf-app-kit's forms, `form` is theirs and they do all this.
 //!
-//! Cost: all fields are checked when the tree's structure changed; else
-//! only the nodes that changed (`Tree::changed`), before they are styled.
+//! Cost: the nodes that changed (`Tree::changed`, new nodes among them),
+//! before they are styled. After a change of the tree's structure also
+//! the fields below a node that moved (its form may be another one) and
+//! the radios (a group may be another one). Never all nodes of the page.
 
 use crate::validity::{CustomValidity, FieldRule, Patterns, RuleInfo};
 use crate::{NodeId, Ui, Value, atoms};
@@ -53,6 +55,9 @@ pub(crate) struct Validity {
     patterns: Patterns,
     /// `Context::structure_version` at the last check of all fields.
     scanned: u64,
+    /// By type id: a node of the type may be a field (an input, or a
+    /// widget with a value). Index 0 is no type; made again for new types.
+    field_types: Vec<bool>,
     /// The bubble with the message of the field that stopped a submit.
     bubble: Option<Bubble>,
 }
@@ -85,16 +90,41 @@ impl Ui {
         }
         let mut v = std::mem::take(&mut h.validity);
         let version = self.ctx.structure_version();
-        let mut nodes: Vec<NodeId> = if version != v.scanned {
+        // (the types that may be fields: a node of another type is passed
+        // over at once; the list follows new types)
+        let registry = self.ctx.registry();
+        if v.field_types.len() != registry.len() + 1 {
+            const FIELDS: &[&str] = &["checkbox", "toggle", "radio", "select", "slider", "number-field", "date-picker", "time-picker", "color-picker", "combo-box", "hidden-input", "file-input"];
+            let input = registry.find(atoms::INPUT);
+            let fields: Vec<rf_core::TypeId> = FIELDS.iter().filter_map(|f| self.ctx.lookup_atom(f).and_then(|a| registry.find(a))).collect();
+            v.field_types = std::iter::once(false).chain(registry.ids().map(|t| fields.contains(&t) || input.is_some_and(|i| registry.is_a(t, i)))).collect();
+        }
+        let maybe = |v: &Validity, n: NodeId| self.ctx.node(n).is_some_and(|x| v.field_types.get(x.ty.0 as usize).copied().unwrap_or(true));
+        let mut nodes: Vec<NodeId> = self.ctx.tree().changed().iter().copied().filter(|&n| maybe(&v, n) && self.html_validated(n)).collect();
+        if version != v.scanned {
+            // a change of the structure: what came is in `changed`; what
+            // moved (with all below it) may be in another form now, and
+            // a radio's group may have changed. Not the whole page: a
+            // feed that gets new rows costs its rows.
             v.scanned = version;
             v.values.retain(|n, _| self.ctx.node(*n).is_some());
             v.edited.retain(|n| self.ctx.node(*n).is_some());
             v.user.retain(|n| self.ctx.node(*n).is_some());
             v.custom.retain(|n, _| self.ctx.node(*n).is_some());
-            self.ctx.tree().iter().map(|n| n.id).filter(|&n| self.html_validated(n)).collect()
-        } else {
-            self.ctx.tree().changed().iter().copied().filter(|&n| self.html_validated(n)).collect()
-        };
+            let tree = self.ctx.tree();
+            let mut stack: Vec<NodeId> = tree.detached().iter().copied().filter(|&n| tree.get(n).is_some_and(|x| x.parent.is_some())).collect();
+            while let Some(n) = stack.pop() {
+                if let Some(x) = tree.get(n) {
+                    stack.extend(x.children.iter().copied());
+                    if maybe(&v, n) && self.html_validated(n) {
+                        nodes.push(n);
+                    }
+                }
+            }
+            nodes.extend(v.values.keys().copied().filter(|&n| self.is_type(n, atoms::RADIO)));
+            rf_util::sort::sort(&mut nodes);
+            nodes.dedup();
+        }
         // a text field the user changed and left: its state shows
         let mut k = 0;
         while k < v.pending.len() {

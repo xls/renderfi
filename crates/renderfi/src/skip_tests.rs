@@ -142,7 +142,9 @@ fn rows_out_of_view_are_not_laid_out() {
     assert_eq!(all, 2000);
     // the rows in the 300 pixels of the list, and a little more
     assert!((15..=40).contains(&shown), "{shown} rows show");
-    assert!(st.nodes == 8002, "{} nodes", st.nodes);
+    // the nodes inside a row out of view are not styled either (as in a
+    // browser): the root, the list, the rows and the inside of the rows that show
+    assert_eq!(st.nodes, 2 + 2000 + 3 * shown, "{} nodes styled", st.nodes);
     // a row in view has its boxes, a row out of view has none inside
     for k in kids(&ui, rows[3]) {
         assert!(ui.layout(k).is_some(), "row 3 is in view");
@@ -349,7 +351,8 @@ fn an_animation_in_a_skipped_row_sleeps() {
     ui.set_time(0.1);
     ui.update(W, H);
     assert!(ui.layout(icon).is_none(), "row 200 is out of view");
-    assert!(ui.frame.is_asleep(icon) && !ui.is_animating(), "the animation sleeps");
+    // (what is inside a row out of view is not styled: the animation has not started)
+    assert!(ui.frame.never_styled(icon) && !ui.is_animating(), "the animation waits");
     assert!(!ui.can_be_seen(icon));
     // the row comes into view: the animation runs
     let top = rect(&ui, rows[200]).1;
@@ -358,4 +361,11 @@ fn an_animation_in_a_skipped_row_sleeps() {
     ui.set_time(0.2);
     ui.update(W, H);
     assert!(ui.layout(icon).is_some() && !ui.frame.is_asleep(icon) && ui.is_animating());
+    // out of view again: it keeps its style, and its animation sleeps
+    ui.set_scroll_offset(list, 0.0, 0.0);
+    ui.update(W, H);
+    ui.set_time(0.3);
+    ui.update(W, H);
+    assert!(ui.layout(icon).is_none(), "row 200 is out of view again");
+    assert!(ui.frame.is_asleep(icon) && !ui.is_animating(), "the animation sleeps");
 }

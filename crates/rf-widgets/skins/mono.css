@@ -96,13 +96,13 @@ tree-row.drop-into, tree-drop-line, tree-rename, toolbar > button, toolbar-overf
 radio-circle, radio-dot, segmented, segment, segmented-thumb, progress, progress-fill, crumb, crumb-more, search-field,
 password-field, search-clear, password-toggle, dialog, dialog-close, dialog-button, .dialog-input, toast, toast-action, toast-close,
 combo-box, date-picker, combo-arrow, date-button, calendar-nav, calendar-day, calendar-today, time-picker, time-segment,
-prop-search, prop-category, prop-row.group, .prop-input, .prop-browse { border-radius: 0 }
+prop-search, prop-category, prop-row.group, .prop-input, .prop-browse { border-radius: var(--rf-radius, 0) }
 
 /* ---- outlines: every control is a box with a line around it ------------ */
 
 button, dialog-button, select, combo-box, date-picker, time-picker, number-field, search-field, password-field, input, textarea,
 color-picker, color-hex, segmented, check-box, radio-circle, toggle-track, progress, popup, tooltip, dialog, toast, prop-search,
-.dialog-input, .prop-input, .prop-browse, tree-rename { border-width: 1; border-color: var(--rf-fg); background-color: var(--rf-bg) }
+.dialog-input, .prop-input, .prop-browse, tree-rename { border-width: 1; border-radius: var(--rf-radius, 0); border-color: var(--rf-fg); background-color: var(--rf-bg) }
 button, dialog-button { height: 22; padding: 0 12; gap: 6 }
 /* A button is at least the skin's height and grows with its content (text that
    wraps), as a browser's button does; `fit-content` keeps it from stretching
@@ -270,3 +270,18 @@ dock-handle:hover, dock-handle:active { background-color: var(--rf-fg) }
 
 /* data-grid editors */
 .grid-editor { border-color: var(--rf-fg) }
+
+/* Radii that the default look sets, written out so that they keep this skin's look and follow --rf-radius. */
+.toast-icon.app { border-radius: calc(var(--rf-radius, 0) + 6) }
+code-find-button { border-radius: calc(var(--rf-radius, 0) + 3) }
+code-find-expand { border-radius: calc(var(--rf-radius, 0) + 3) }
+code-find-input { border-radius: calc(var(--rf-radius, 0) + 3) }
+code-find-toggle { border-radius: calc(var(--rf-radius, 0) + 3) }
+code-goto-input { border-radius: calc(var(--rf-radius, 0) + 3) }
+code-replace-input { border-radius: calc(var(--rf-radius, 0) + 3) }
+native-popup-code { border-radius: calc(var(--rf-radius, 0) + 3) }
+native-popup-row { border-radius: calc(var(--rf-radius, 0) + 3) }
+number-field[type=number] number-arrow { border-radius: calc(var(--rf-radius, 0) + 2) }
+toast-clear { border-radius: calc(var(--rf-radius, 0) + 10) }
+toast-group-title { border-radius: calc(var(--rf-radius, 0) + 10) }
+toast-less { border-radius: calc(var(--rf-radius, 0) + 10) }

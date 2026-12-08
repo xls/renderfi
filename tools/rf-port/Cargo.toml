@@ -1,0 +1,23 @@
+[package]
+name = "rf-port"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "rf-port: turn a DOM captured from a web app into RFML, diff two captures, list what a new web version changed (a tool for ports: not part of any app)"
+publish = false
+
+[[bin]]
+name = "rf-port"
+path = "src/main.rs"
+# the tool's help is `rf-port --help`
+doc = false
+
+[lib]
+path = "src/lib.rs"
+doc = false
+
+[dependencies]
+# the output is loaded into renderfi to report what it does not read, and
+# its expressions are checked with renderfi's own parser
+renderfi = { path = "../../crates/renderfi" }
+rf-widgets = { path = "../../crates/rf-widgets" }

@@ -296,7 +296,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         box .ins-decl .over [991 1169.4 398x20]
           box #ins-r101 .ins-check .on [995 1173.9 11x11] checked=true label="use border-radius" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 1172.4 92.40625x14] text="border-radius:"
-          input #ins-r102 .ins-value [1106.4063 1170.4 282.59375x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="4"
+          input #ins-r102 .ins-value [1106.4063 1170.4 282.59375x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="var(--rf-radius, 4)"
           box .ins-strike [1011 1179.4 374x1]
         box .ins-decl .over [991 1189.4 398x20]
           box #ins-r103 .ins-check .on [995 1193.9 11x11] checked=true label="use border-width" on-click="rf-inspector:do" role=checkbox

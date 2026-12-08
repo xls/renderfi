@@ -15,21 +15,16 @@ Read first: [start-here.md](../../../docs/guide/start-here.md) (each part of a w
 2. **Mark each item** `done`, `partial` or `missing` with the parity matrix. For a CSS feature that the matrix does not name, try it: load a small stylesheet and read `ui.take_warnings()`.
 3. **Decide** with the user what to do about each `missing` item: a workaround, a smaller feature, or a gap that renderfi must close first. Write each one to `PORTING_GAPS.md` now (step 9).
 4. **Make the project.** Path dependencies on the crates, `sh scripts/bootstrap.sh` once. See the skill `build-renderfi-app`.
-5. **Port the markup, one screen at a time.** Start with the HTML preset: `<link rel="preset" href="html">` as the first line; write `<link rel="preset" href="html" bindings>` when the text holds bindings (`{user.name}`): without it a brace in the text is text, as in HTML. Keep the web's CSS file as it is and load it. Remove scripts. JSX expressions stay expressions: `{a ? b : c}`, `{list.length}`, `className={...}`.
+5. **Port the markup, one screen at a time.** Capture the screen from the running web app (`node tools/rf-port/capture.mjs <url> captures/<name> --select <root>`) and let `rf-port rfml` write the first RFML from the capture and the component's JSX: the web's classes and structure, text values as bindings, lists as `<repeat>`, conditions as `<show>`, handlers as actions, and a report of what is left ([Port a web app again when it changes](../../../docs/guide/howto-port-by-diff.md)). Start a file by hand with the HTML preset: `<link rel="preset" href="html">` as the first line; write `<link rel="preset" href="html" bindings>` when the text holds bindings (`{user.name}`): without it a brace in the text is text, as in HTML. Keep the web's CSS file as it is and load it. Remove scripts. JSX expressions stay expressions: `{a ? b : c}`, `{list.length}`, `className={...}`.
 6. **Port the components.** A React component is a markup `<component>` with no node of its own: this is the default kind. A use is replaced by the nodes of the template, and the web's CSS styles the inside as in the browser. The props are props (an object is a `record`, an array is a `list`). The callbacks are actions. The children are slots. `className` and `style` of a use go to the root element. Follow [Make a reusable component in markup](../../../docs/guide/howto-markup-component.md) and the table in [porting-from-the-web.md](../../../docs/guide/porting-from-the-web.md#components). Use one file for each component in a folder, and one `<link rel="components" href="parts/"/>`. Add `scoped` only in two cases. One is a web component with a shadow root. The other is a component that needs state of its own (`state=`) or a script. A component that draws on a canvas or an SVG it computes (a gauge, a chart, a knob) becomes a native widget that follows CSS: [Make a CSS-aware native widget](../../../docs/guide/howto-css-aware-native-widget.md). Not sure which: [Choose](../../../docs/guide/howto-choose-widget-kind.md).
 7. **Port the state** with [react-state.md](react-state.md): every hook and what it becomes. State is in signals; derived values are expressions; only what happens to the state on an event is code (one `match` over the actions).
 8. **Port the platform calls** with [mapping.md](mapping.md): `fetch` and axios to rf-net, `localStorage` to rf-net's `Storage`, WebSocket and EventSource to rf-net. React Query (`useQuery`, `useMutation`, `useInfiniteQuery`, `queryClient` calls, a persisted cache) goes to rf-query, one call per hook: follow [react-query.md](react-query.md), never write the cache by hand. Logic that stays TypeScript keeps `fetch` and `AbortController` (see below).
-9. **Compare each screen with the browser** at the same size, turn on the part report and clear its notes ([widget-parts.md](widget-parts.md)), fix the differences, and record every gap in `PORTING_GAPS.md` with the template [PORTING_GAPS.template.md](PORTING_GAPS.template.md).
+9. **Keep a port map** (`port-map.txt`: each web file and the port files that follow it, and the web commit the port follows) and the captures of that commit. A new web version is then ported by its changes, not again from the start: `rf-port changes` lists the changed files and the port files that follow them, `rf-port diff` of a new capture and the last one lists the edits. The steps: [port-by-diff.md](port-by-diff.md).
+10. **Compare each screen with the browser** at the same size, turn on the part report and clear its notes ([widget-parts.md](widget-parts.md)), fix the differences, and record every gap in `PORTING_GAPS.md` with the template [PORTING_GAPS.template.md](PORTING_GAPS.template.md).
 
 ## Keep the logic in TypeScript, or port it to Rust
 
-A React app's logic can stay TypeScript in the QuickJS host
-([typescript.md](../../../docs/guide/typescript.md)): handlers, reducers,
-form logic and fetch calls run there once per event, and cost a fraction of
-a millisecond. Per frame work (layout, drawing, animation) and derived
-values stay native; heavy computation (big parses, sorts of 100 000 rows)
-goes to Rust, because QuickJS is an interpreter. The table and the steps
-are in [typescript-logic.md](typescript-logic.md).
+A React app's logic can stay TypeScript in the QuickJS host ([typescript.md](../../../docs/guide/typescript.md)): handlers, reducers, form logic and fetch calls run there once per event and are cheap. A React render model in an interpreter is not: do not run React or a virtual DOM in the host. The JSX is markup, a list is a `<repeat>`, derived values and per frame work stay native, heavy computation goes to Rust. The table and the steps: [typescript-logic.md](typescript-logic.md).
 
 ## A port, side by side
 
@@ -179,7 +174,7 @@ cargo run --release -p renderfi --example guide_port
 
 ## Compare with the browser
 
-Compare each screen in the same state on both sides: the same size, the same date, the animations at their end, every picture and font loaded. The port's picture comes from the test driver's `Still`. The steps, for both sides: [compare.md](compare.md).
+Compare each screen in the same state on both sides: the same size, the same date, the animations at their end, every picture and font loaded. The port's picture comes from the test driver's `Still`. The browser's side is `node tools/rf-port/capture.mjs <url> captures/<name> --select <root>`, which holds the page still the same way. The steps, for both sides: [compare.md](compare.md).
 
 ## Rules
 

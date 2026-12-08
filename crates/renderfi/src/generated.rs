@@ -147,16 +147,29 @@ impl Ui {
         }
         let (ctx, frame) = (&self.ctx, &self.frame);
         let new_here = |id: NodeId| frame.never_styled(id) && ctx.node(id).is_some_and(|n| n.dirty & SELECTORS != 0);
-        // (in the tree: under a node that was styled, through new nodes only)
-        let in_tree = |id: NodeId| {
+        // (in the tree: under a node that was styled, through new nodes
+        // only; what is known of a new node is kept for the ones below it,
+        // so a page of new rows costs one step per node)
+        let mut known: rf_util::FastMap<NodeId, bool> = rf_util::FastMap::default();
+        let mut path: Vec<NodeId> = Vec::new();
+        let mut in_tree = |id: NodeId| {
+            path.clear();
             let mut at = id;
-            loop {
+            let answer = loop {
+                if let Some(&k) = known.get(&at) {
+                    break k;
+                }
+                path.push(at);
                 match ctx.node(at).and_then(|n| n.parent) {
                     Some(p) if new_here(p) => at = p,
-                    Some(p) => return !frame.never_styled(p),
-                    None => return ctx.root() == Some(at),
+                    Some(p) => break !frame.never_styled(p),
+                    None => break ctx.root() == Some(at),
                 }
+            };
+            for &n in &path {
+                known.insert(n, answer);
             }
+            answer
         };
         let new: Vec<NodeId> = ctx.tree().changed().iter().copied().filter(|&id| new_here(id) && in_tree(id)).collect();
         if !new.is_empty() {
@@ -251,8 +264,16 @@ impl Ui {
                 if node.ty.0.wrapping_sub(base) < 2 {
                     continue;
                 }
-                let index = self.style_index.as_ref().filter(|_| !is(node.ty, atoms::INPUT));
                 let el = El { ctx: &self.ctx, id: host, env: &env };
+                // (a new node that no rule can fit by its id, classes and
+                // tag: it gets none, and it has none to take away)
+                if early && self.style_index.as_ref().is_some_and(|i| !i.generated_may_fit(el)) {
+                    if settles {
+                        settled.push(host);
+                    }
+                    continue;
+                }
+                let index = self.style_index.as_ref().filter(|_| !is(node.ty, atoms::INPUT));
                 let vars = self.frame.vars_of(host).map_or(&no_vars, |v| &**v);
                 let have = self.generated.of.get(&host).copied().unwrap_or_default();
                 let mut waits = false;
