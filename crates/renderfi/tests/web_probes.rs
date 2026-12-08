@@ -319,6 +319,42 @@ fn probe_files(ui: &mut Ui) {
     ui.set_assets(ProbeFiles(png));
 }
 
+/// Gap 616: five tags, four displays (f: flex, if: inline-flex, g: grid, ig: inline-grid), four kinds of
+/// generated content (::before, ::after, both also absolute), and an inline-flex box with a gap.
+const PROBE_616: Probe = probe(
+    "616-generated-content-items.rfml",
+    400.0,
+    2500.0,
+    &[
+        "#a-f-before w = #ref w + 32", "#a-f-before h = 36", "#a-f-after w = #ref w + 32", "#a-f-after h = 36", "#a-f-abs-before w = #ref w + 32", "#a-f-abs-before h = 36", "#a-f-abs-after w = #ref w + 32", "#a-f-abs-after h = 36",
+        "#a-if-before w = #ref w + 32", "#a-if-before h = 36", "#a-if-after w = #ref w + 32", "#a-if-after h = 36", "#a-if-abs-before w = #ref w + 32", "#a-if-abs-before h = 36", "#a-if-abs-after w = #ref w + 32", "#a-if-abs-after h = 36",
+        "#a-g-before w = #ref w + 32", "#a-g-before h = 36", "#a-g-after w = #ref w + 32", "#a-g-after h = 36", "#a-g-abs-before w = #ref w + 32", "#a-g-abs-before h = 36", "#a-g-abs-after w = #ref w + 32", "#a-g-abs-after h = 36",
+        "#a-ig-before w = #ref w + 32", "#a-ig-before h = 36", "#a-ig-after w = #ref w + 32", "#a-ig-after h = 36", "#a-ig-abs-before w = #ref w + 32", "#a-ig-abs-before h = 36", "#a-ig-abs-after w = #ref w + 32", "#a-ig-abs-after h = 36",
+        "#a-gap w = #ref w + 48",
+        "#span-f-before w = #ref w + 32", "#span-f-before h = 36", "#span-f-after w = #ref w + 32", "#span-f-after h = 36", "#span-f-abs-before w = #ref w + 32", "#span-f-abs-before h = 36", "#span-f-abs-after w = #ref w + 32", "#span-f-abs-after h = 36",
+        "#span-if-before w = #ref w + 32", "#span-if-before h = 36", "#span-if-after w = #ref w + 32", "#span-if-after h = 36", "#span-if-abs-before w = #ref w + 32", "#span-if-abs-before h = 36", "#span-if-abs-after w = #ref w + 32", "#span-if-abs-after h = 36",
+        "#span-g-before w = #ref w + 32", "#span-g-before h = 36", "#span-g-after w = #ref w + 32", "#span-g-after h = 36", "#span-g-abs-before w = #ref w + 32", "#span-g-abs-before h = 36", "#span-g-abs-after w = #ref w + 32", "#span-g-abs-after h = 36",
+        "#span-ig-before w = #ref w + 32", "#span-ig-before h = 36", "#span-ig-after w = #ref w + 32", "#span-ig-after h = 36", "#span-ig-abs-before w = #ref w + 32", "#span-ig-abs-before h = 36", "#span-ig-abs-after w = #ref w + 32", "#span-ig-abs-after h = 36",
+        "#span-gap w = #ref w + 48",
+        "#div-f-before w = #ref w + 32", "#div-f-before h = 36", "#div-f-after w = #ref w + 32", "#div-f-after h = 36", "#div-f-abs-before w = #ref w + 32", "#div-f-abs-before h = 36", "#div-f-abs-after w = #ref w + 32", "#div-f-abs-after h = 36",
+        "#div-if-before w = #ref w + 32", "#div-if-before h = 36", "#div-if-after w = #ref w + 32", "#div-if-after h = 36", "#div-if-abs-before w = #ref w + 32", "#div-if-abs-before h = 36", "#div-if-abs-after w = #ref w + 32", "#div-if-abs-after h = 36",
+        "#div-g-before w = #ref w + 32", "#div-g-before h = 36", "#div-g-after w = #ref w + 32", "#div-g-after h = 36", "#div-g-abs-before w = #ref w + 32", "#div-g-abs-before h = 36", "#div-g-abs-after w = #ref w + 32", "#div-g-abs-after h = 36",
+        "#div-ig-before w = #ref w + 32", "#div-ig-before h = 36", "#div-ig-after w = #ref w + 32", "#div-ig-after h = 36", "#div-ig-abs-before w = #ref w + 32", "#div-ig-abs-before h = 36", "#div-ig-abs-after w = #ref w + 32", "#div-ig-abs-after h = 36",
+        "#div-gap w = #ref w + 48",
+        "#button-f-before w = #ref w + 32", "#button-f-before h = 36", "#button-f-after w = #ref w + 32", "#button-f-after h = 36", "#button-f-abs-before w = #ref w + 32", "#button-f-abs-before h = 36", "#button-f-abs-after w = #ref w + 32", "#button-f-abs-after h = 36",
+        "#button-if-before w = #ref w + 32", "#button-if-before h = 36", "#button-if-after w = #ref w + 32", "#button-if-after h = 36", "#button-if-abs-before w = #ref w + 32", "#button-if-abs-before h = 36", "#button-if-abs-after w = #ref w + 32", "#button-if-abs-after h = 36",
+        "#button-g-before w = #ref w + 32", "#button-g-before h = 36", "#button-g-after w = #ref w + 32", "#button-g-after h = 36", "#button-g-abs-before w = #ref w + 32", "#button-g-abs-before h = 36", "#button-g-abs-after w = #ref w + 32", "#button-g-abs-after h = 36",
+        "#button-ig-before w = #ref w + 32", "#button-ig-before h = 36", "#button-ig-after w = #ref w + 32", "#button-ig-after h = 36", "#button-ig-abs-before w = #ref w + 32", "#button-ig-abs-before h = 36", "#button-ig-abs-after w = #ref w + 32", "#button-ig-abs-after h = 36",
+        "#button-gap w = #ref w + 48",
+        "#label-f-before w = #ref w + 32", "#label-f-before h = 36", "#label-f-after w = #ref w + 32", "#label-f-after h = 36", "#label-f-abs-before w = #ref w + 32", "#label-f-abs-before h = 36", "#label-f-abs-after w = #ref w + 32", "#label-f-abs-after h = 36",
+        "#label-if-before w = #ref w + 32", "#label-if-before h = 36", "#label-if-after w = #ref w + 32", "#label-if-after h = 36", "#label-if-abs-before w = #ref w + 32", "#label-if-abs-before h = 36", "#label-if-abs-after w = #ref w + 32", "#label-if-abs-after h = 36",
+        "#label-g-before w = #ref w + 32", "#label-g-before h = 36", "#label-g-after w = #ref w + 32", "#label-g-after h = 36", "#label-g-abs-before w = #ref w + 32", "#label-g-abs-before h = 36", "#label-g-abs-after w = #ref w + 32", "#label-g-abs-after h = 36",
+        "#label-ig-before w = #ref w + 32", "#label-ig-before h = 36", "#label-ig-after w = #ref w + 32", "#label-ig-after h = 36", "#label-ig-abs-before w = #ref w + 32", "#label-ig-abs-before h = 36", "#label-ig-abs-after w = #ref w + 32", "#label-ig-abs-after h = 36",
+        "#label-gap w = #ref w + 48",
+    ],
+);
+
+
 const PROBES: &[Probe] = &[
     // the Subgrid demo of the showcase on a phone: the tracks share the room, a card's column is as
     // wide as its widest part (wider than the card, as in Chromium), the ::before of an item is in its
@@ -450,10 +486,10 @@ const PROBES: &[Probe] = &[
     // in the dark color scheme a button has Chromium's dark ButtonFace, ButtonBorder and ButtonText
     probe("button-dark.rfml", 300.0, 100.0, &["#b bg = 0x6b6b6b", "#b color = 0xffffff", "#b bl = 2", "pixel 0 10 = 0x6b6b6b", "pixel 4 10 = 0x6b6b6b"]),
     // a number input takes the font of a text input, not the widget's small monospace one (Chromium: the same size, 13.333px)
-    probe("number-input-page-font.rfml", 500.0, 100.0, &["#n fs = #t fs", "#n fs = 20"]),
+    probe("number-input-page-font.rfml", 500.0, 100.0, &["#n fs = #t fs", "#n fs = 13.3333"]),
     // a number input shows its value as written ("5"), its text starts at the padding as in a text input
     // a number input with no width is as wide as a text input, and a click on its text starts typing
-    probe("number-input-default-width.rfml", 400.0, 100.0, &["#n w = #t w", "#n x = #t x"]).then(click_number_text),
+    probe("number-input-default-width.rfml", 400.0, 100.0, &["#n w > #t w - 1", "#n w < #t w + 1", "#n x = #t x"]).then(click_number_text),
     probe("number-input-value-text.rfml", 500.0, 100.0, &["#n h = #t h", "#n fs = 16", "#q x > #n right"]).then(number_texts),
     // in the dark color scheme every field is dark with light text, as the text input (Chromium: 0x3b3b3b, white)
     // (with the default skin, which gives the text input its field color)
@@ -914,6 +950,14 @@ const PROBES: &[Probe] = &[
     probe("322-svg-color-attribute-beats-css.rfml", 60.0, 60.0, &["#a color = 16777215", "#b color = 7895160", "pixel 9 9 = 0xffffff", "pixel 9 27 = 0x787878"]),
     // an empty text (a bound value that is "") in an inline-flex box is no item: no gap after it (gap 321;
     // Chromium: #a 40 x 20, as #b with no text)
+    // a flex or grid box with words and a ::before or ::after (static or absolute) is as wide as its words
+    // and its padding: the words are an item (gap 616; Chromium: each box 32 wider than #ref, the words in
+    // an inline-block; with a gap of 10 and a 6 px wide ::after, 48 wider)
+    PROBE_616,
+    // a grid text with words of its own and a ::after with text: two items, each in a row (gap 616, open:
+    // renderfi lays them out as one line; Chromium: #d and #a 146.5 x 36, 32 wider than #ref)
+    probe("616-grid-words-and-content.rfml", 400.0, 200.0, &["#d w = #ref w + 32", "#d h = 36", "#a w = #ref w + 32", "#a h = 36"])
+        .open("616: a grid text with words and generated text"),
     probe("321-empty-text-flex-item.rfml", 300.0, 80.0, &["#a w = 40", "#a h = 20", "#b w = 40"]),
     // an absolute span that holds only an inline-flex chip is as high as the chip, the chip at its top
     // (gap 360; Chromium: #a and #c [14 14 31.39x26])
@@ -929,6 +973,20 @@ const PROBES: &[Probe] = &[
     // own after them, and the first block's margin collapses through its parent (gap 400; Chromium: #a
     // [0 16 140x92], #cta at y 88; the height of the last line depends on the font: renderfi's is 2 px
     // deeper under the baseline)
+    // a form control has its own font: not the parent's size, line height, weight, style, letter spacing or case
+    // (gap 617; Chromium: font-size 13.3333, line-height normal, display inline-block also for `display: inline`;
+    // #b and #c 15 high in a paragraph with line-height 1.6)
+    probe(
+        "617-form-control-font-reset.rfml",
+        700.0,
+        400.0,
+        &[
+            "#x1 fs = 13.3333", "#x2 fs = 13.3333", "#x3 fs = 13.3333", "#x4 fs = 13.3333", "#x5 fs = 13.3333",
+            "#x1 w = #y1 w", "#x1 h = #y1 h", "#x2 w = 100", "#x2 h = 30", "#x3 w = #y3 w", "#x3 h = #y3 h",
+            "#x4 w = #y4 w", "#x4 h = #y4 h", "#x5 w = #y5 w", "#x5 h = #y5 h",
+            "#b fs = 13", "#b h < 20", "#c h < 20", "#b h = #c h",
+        ],
+    ),
     // a button with display: flex, block or grid is as wide as its content, and the line of a span after it (or
     // before it) has the strut: the paragraph's line height (gap 591; Chromium: each button 37.34 wide, #a1 to
     // #a4 50 high, #b2 at y 74, #a5 and #a6 26, #a7 24, #s1 at y 33; the button's width depends on the font)

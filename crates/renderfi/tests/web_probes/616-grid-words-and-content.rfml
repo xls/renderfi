@@ -1,0 +1,15 @@
+<!-- Gap 616, still open: a grid text (an <a>, a <span>) with words of its own and a ::after with text.
+     CSS makes two grid items, the words and the ::after, each in a row of its own. renderfi lays the
+     words and the ::after out as one line of text: the box is as wide as both. A <div> is right: its
+     words are an anonymous text, an item of its own.
+     Chromium (the same page as HTML): #ref 114.5 x 16; #d and #a 146.5 x 36 (32 wider than #ref). -->
+<link rel="preset" href="html" bindings>
+<style>
+.l { padding: 0 16px; min-height: 36px; display: inline-grid }
+.x::after { content: "x" }
+</style>
+<body style="margin: 0; font-size: 14px">
+<div><span id="ref" style="display: inline-block">See tonight's contest</span></div>
+<div><div id="d" class="l x">See tonight's contest</div></div>
+<div><a id="a" class="l x" href="#">See tonight's contest</a></div>
+</body>

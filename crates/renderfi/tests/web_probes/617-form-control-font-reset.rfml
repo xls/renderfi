@@ -1,0 +1,21 @@
+<!-- Gap 617: a button (and an input, select, textarea) inherited the font of its parent. A browser's own style
+     gives a form control its own font (Chromium: `font: -webkit-small-control`, 13.3333px; `line-height: normal`;
+     family, weight, style as the system's; `letter-spacing`, `word-spacing`, `text-transform` and `text-indent`
+     reset too), and `display: inline` of a button, input, select or textarea computes to `inline-block`.
+     Where: the Litty port (sign-in: `.terms-text { line-height: 1.6 }` with `button.terms-link { display: inline }`).
+     Chromium (617-form-control-font-reset.html), controls in a parent with font-size 20px, line-height 1.6, bold,
+     italic, letter-spacing 2px, uppercase: every one has line-height normal, font-size 13.3333px, weight 400,
+     style normal, letter-spacing normal, text-transform none, display inline-block (also the ones with `display:
+     inline`). Boxes (Arial): button 33.78x21, input 185x21, select 44x19, textarea 181x42 (monospace).
+     The sizes depend on the font: here each control is as big as the same control in a plain parent.
+     #x1 to #x5 are in the styled parent, #y1 to #y5 in a plain one. -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<div style="font-size: 20px; line-height: 1.6; font-weight: bold; font-style: italic; letter-spacing: 2px; text-transform: uppercase; width: 600px">
+  <button id="x1">Go</button><button id="x2" style="display: inline; width: 100px; height: 30px">Go</button><input id="x3" value="Go"><select id="x4"><option value="a" text="Go"/></select><textarea id="x5">Go</textarea>
+</div>
+<div>
+  <button id="y1">Go</button><button id="y2" style="display: inline; width: 100px; height: 30px">Go</button><input id="y3" value="Go"><select id="y4"><option value="a" text="Go"/></select><textarea id="y5">Go</textarea>
+</div>
+<p style="width: 372px; font-size: 13px; line-height: 1.6; margin: 0">By logging in you agree to the <button id="b" type="button" style="display: inline; background: none; border: none; padding: 0; font-size: 13px">terms</button> and the <button id="c" type="button" style="background: none; border: none; padding: 0; font-size: 13px">privacy policy</button>.</p>
+</body>

@@ -111,7 +111,18 @@ impl Ui {
         {
             return Some(Value::Atom(self.ctx.lookup_atom("inline")?));
         }
-        self.computed_in(node, prop, &decls)
+        let v = self.computed_in(node, prop, &decls)?;
+        // a button, input, select or textarea is never `inline`: it
+        // computes to `inline-block`, as in a browser
+        if prop == "display"
+            && matches!(&v, Value::Atom(a) if self.ctx.atom_name(*a).as_deref() == Some("inline"))
+            && self.html_preset()
+            && let Some(name) = self.ctx.type_info(node).and_then(|t| self.ctx.atom_name(t.name))
+            && matches!(&*name, "button" | "input" | "select" | "textarea" | "number-field" | "combo-box" | "date-picker" | "time-picker" | "file-input")
+        {
+            return Some(Value::Atom(self.ctx.lookup_atom("inline-block")?));
+        }
+        Some(v)
     }
 
     /// The value of `prop` at `node` as getComputedStyle writes it in a

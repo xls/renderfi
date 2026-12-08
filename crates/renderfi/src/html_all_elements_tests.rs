@@ -285,3 +285,29 @@ fn wbr_lets_a_long_word_break() {
     assert_eq!(lines("with"), 2);
     assert_eq!(lines("without"), 1, "no break without it (overflow-wrap: normal)");
 }
+
+/// Gap 617: a form control has its own font (Chromium's `font:
+/// -webkit-small-control`), not its parent's, and `display: inline` of a
+/// button, input, select or textarea computes to `inline-block`.
+#[test]
+fn form_controls_have_their_own_font_and_never_display_inline() {
+    let ui = load(
+        "<link rel=\"preset\" href=\"html\">
+<body>
+  <div style=\"font-size: 20px; line-height: 1.6; font-weight: bold; font-style: italic; letter-spacing: 2px; text-transform: uppercase\">
+    <button id=\"button\" style=\"display: inline\">Go</button><input id=\"input\" style=\"display: inline\" value=\"Go\"><textarea id=\"textarea\" style=\"display: inline\">Go</textarea>
+  </div>
+</body>",
+        400.0,
+    );
+    for name in ["button", "input", "textarea"] {
+        assert_eq!(computed(&ui, name, "line-height"), Value::Float(-1.0), "{name}");
+        assert_eq!(computed(&ui, name, "font-weight"), Value::from("normal"), "{name}");
+        assert_eq!(computed(&ui, name, "font-style"), Value::from("normal"), "{name}");
+        assert_eq!(computed(&ui, name, "text-transform"), Value::from("none"), "{name}");
+        assert_eq!(computed(&ui, name, "display"), Value::from("inline-block"), "{name}");
+        let l = ui.layout(id(&ui, name)).unwrap();
+        assert!((l.style.text.font_size - 13.3333).abs() < 0.001, "{name}: {}", l.style.text.font_size);
+    }
+    assert_eq!(computed(&ui, "textarea", "font-family"), Value::from("mono"));
+}
