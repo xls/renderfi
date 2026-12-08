@@ -6237,13 +6237,21 @@ impl<'a> Adapter<'a> {
         self.finishing(child).map(|(size, _)| size)
     }
 
+    /// What the percentages of `child`, an absolute or fixed box in the
+    /// text being finished, are of: [`Adapter::holder_of`], or the window
+    /// for a fixed box.
+    fn out_base(&self, child: NodeId) -> Option<(f32, f32)> {
+        let size = self.holder_of(child)?;
+        let fixed = self.computed(child).is_some_and(|cs| cs.layout.position == L::Position::Fixed);
+        Some(if fixed { (self.window.width, self.window.height) } else { size })
+    }
+
     /// The height that the percentage heights of `child`, a box in the flow
     /// of the text being finished, are of: none while it is not definite,
     /// or for a box out of the flow, or one with no height in percent.
     fn percent_base(&self, child: NodeId) -> Option<f32> {
         let l = &self.computed(child)?.layout;
-        let pct = |d: L::Dimension| matches!(d, L::Dimension::Percent(_) | L::Dimension::Expr(_)) || matches!(d, L::Dimension::Calc(p, _) if p != 0.0);
-        if l.position.out_of_flow() || !(pct(l.size.height) || pct(l.min_size.height) || pct(l.max_size.height)) {
+        if l.position.out_of_flow() || ![l.size.height, l.min_size.height, l.max_size.height].iter().any(|d| d.has_percent()) {
             return None;
         }
         self.finishing(child)?.1
@@ -6303,9 +6311,11 @@ impl<'a> Adapter<'a> {
         }
         let replaced = L::LayoutTree::is_replaced(&self, child);
         let len = inset_len;
+        // (margins in percent: of the width, on both axes)
+        let margin = |d: L::Dimension| len(d, w).unwrap_or(0.0);
         let axis = |a: L::Dimension, b: L::Dimension, size: L::Dimension, m: (L::Dimension, L::Dimension), of: f32, own: L::AlignSelf| match (len(a, of), len(b, of)) {
             _ if replaced && own == L::AlignSelf::Auto => None,
-            (Some(a), Some(b)) if size == L::Dimension::Auto => Some((of - a - b - px(m.0) - px(m.1)).max(0.0)),
+            (Some(a), Some(b)) if size == L::Dimension::Auto => Some((of - a - b - margin(m.0) - margin(m.1)).max(0.0)),
             _ => None,
         };
         (
@@ -6328,22 +6338,24 @@ impl<'a> Adapter<'a> {
             return c;
         }
         let mut fill = self.fill_of(child);
-        // an absolute box with a size in percent (or a calc with one): of
-        // the box it is placed against, as when it is no piece of a line
-        // (CSS: its containing block); not of nothing, which gives a
-        // picture its own size
+        // an absolute box with a size, a min or a max size in percent (or
+        // a calc(), min(), max() or clamp() with one): of the box it is
+        // placed against, as when it is no piece of a line (CSS: its
+        // containing block); not of nothing, which gives a picture its own
+        // size and `max(100%, 44px)` no size (gap 619)
         if out
-            && let Some((w, h)) = self.holder_of(child)
+            && let Some((w, h)) = self.out_base(child)
             && let Some(cs) = self.computed(child)
         {
-            let pct = |d: L::Dimension| matches!(d, L::Dimension::Percent(_) | L::Dimension::Calc(..));
+            let l = &cs.layout;
+            let pct = |d: [L::Dimension; 3]| d.iter().any(|d| d.has_percent());
             let tree = self;
             let parent = L::Size { width: Some(w), height: Some(h) };
             let avail = L::Size { width: L::AvailableSpace::Definite(w), height: L::AvailableSpace::Definite(h) };
-            if fill.0.is_none() && pct(cs.layout.size.width) {
+            if fill.0.is_none() && pct([l.size.width, l.min_size.width, l.max_size.width]) {
                 fill.0 = Some(self.side(|cache| L::measure_node_known(&tree, child, L::Size { width: None, height: fill.1 }, parent, avail, cache)).width);
             }
-            if fill.1.is_none() && pct(cs.layout.size.height) {
+            if fill.1.is_none() && pct([l.size.height, l.min_size.height, l.max_size.height]) {
                 fill.1 = Some(self.side(|cache| L::measure_node_known(&tree, child, L::Size { width: fill.0, height: None }, parent, avail, cache)).height);
             }
         }
@@ -6352,7 +6364,7 @@ impl<'a> Adapter<'a> {
         // containing block), not of nothing
         if fill.0.is_none()
             && let Some(r) = room
-            && self.computed(child).is_some_and(|cs| !cs.layout.position.out_of_flow() && matches!(cs.layout.size.width, L::Dimension::Percent(_) | L::Dimension::Calc(..)))
+            && self.computed(child).is_some_and(|cs| !cs.layout.position.out_of_flow() && cs.layout.size.width.has_percent())
         {
             let tree = self;
             let known = L::Size { width: None, height: None };
@@ -6393,13 +6405,14 @@ impl<'a> Adapter<'a> {
             // width in percent: that size, the other from its content
             // (an absolute box's percentages are of what it is placed against)
             let out = self.computed(child).is_some_and(|cs| cs.layout.position.out_of_flow());
-            let parent = self.holder_of(child).filter(|_| out).map_or(L::Size { width: None, height: base }, |(w, h)| L::Size { width: Some(w), height: Some(h) });
+            let parent = self.out_base(child).filter(|_| out).map_or(L::Size { width: None, height: base }, |(w, h)| L::Size { width: Some(w), height: Some(h) });
             let room = L::Size { width, height };
             let w = fill.0.unwrap_or_else(|| self.side(|cache| L::measure_node_known(&tree, child, L::Size { width: None, height: fill.1 }, parent, room, cache)).width);
             let h = fill.1.unwrap_or_else(|| self.side(|cache| L::measure_node_known(&tree, child, L::Size { width: Some(w), height: None }, parent, room, cache)).height);
             self.side(|cache| L::compute_layout_sized(&mut tree, child, L::Size { width: w, height: h }, parent, self.window, cache));
         } else {
-            self.side(|cache| L::compute_layout_cached(&mut tree, child, L::Size { width, height }, cache));
+            // (a fixed box in it: placed against the window)
+            self.side(|cache| L::compute_layout_in_window(&mut tree, child, L::Size { width, height }, self.window, cache));
         }
         let r = self.rect(child).unwrap_or_default();
         let (m, align) = match self.computed(child) {
@@ -6453,9 +6466,8 @@ impl<'a> Adapter<'a> {
     /// replaced elements: the percentage is of 0).
     fn inline_min(&self, child: NodeId, em: f32) -> f32 {
         let c = self.inline_child(child, None, em);
-        let pct = |d: L::Dimension| matches!(d, L::Dimension::Percent(_) | L::Dimension::Calc(..));
         match self.computed(child) {
-            Some(cs) if (pct(cs.layout.size.width) || pct(cs.layout.max_size.width)) && L::LayoutTree::is_compressible(&self, child) => {
+            Some(cs) if (cs.layout.size.width.has_percent() || cs.layout.max_size.width.has_percent()) && L::LayoutTree::is_compressible(&self, child) => {
                 let l = &cs.layout;
                 let min = match l.min_size.width {
                     L::Dimension::Px(v) => v,
@@ -12009,6 +12021,8 @@ impl FrameState {
             None => padding_box(text.0, text.1),
         };
         let len = inset_len;
+        // (margins in percent: of the width, on both axes)
+        let px = |d: L::Dimension| len(d, cb.width).unwrap_or(0.0);
         // both insets and an auto margin: the margin takes the room left
         // (both: half each; with too little room, across the start keeps
         // its margin, CSS 2 10.3.7; down both stay equal, 10.6.4)

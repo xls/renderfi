@@ -84,6 +84,11 @@ impl Dimension {
     pub fn is_intrinsic(self) -> bool {
         matches!(self, Dimension::MinContent | Dimension::MaxContent | Dimension::FitContent)
     }
+    /// A percentage, a `calc()` with one, or a `min()`, `max()` or
+    /// `clamp()` with one: the length depends on the percentage base.
+    pub fn has_percent(self) -> bool {
+        matches!(self, Dimension::Percent(_) | Dimension::Calc(..) | Dimension::Expr(_))
+    }
     /// The simplest dimension for percent + px.
     pub fn from_linear(percent: f32, px: f32) -> Dimension {
         match (percent == 0.0, px == 0.0) {
@@ -1035,7 +1040,25 @@ pub fn compute_layout_cached<T: LayoutTree>(
     available: Size<AvailableSpace>,
     cache: &mut LayoutCache<T::NodeId>,
 ) {
-    algo::compute_root(tree, root, available, cache)
+    let viewport = |a: AvailableSpace| match a {
+        AvailableSpace::Definite(v) => v,
+        _ => 0.0,
+    };
+    let fixed = Size { width: viewport(available.width), height: viewport(available.height) };
+    algo::compute_root(tree, root, available, fixed, cache)
+}
+
+/// [`compute_layout_cached`] for a subtree that is laid out on its own
+/// (a box in a line of text): `Position::Fixed` nodes below are placed
+/// against `fixed`, the space of the window, not against `available`.
+pub fn compute_layout_in_window<T: LayoutTree>(
+    tree: &mut T,
+    root: T::NodeId,
+    available: Size<AvailableSpace>,
+    fixed: Size<f32>,
+    cache: &mut LayoutCache<T::NodeId>,
+) {
+    algo::compute_root(tree, root, available, fixed, cache)
 }
 
 pub use algo::{LayoutCache, LayoutCounters, transformed_bounds};

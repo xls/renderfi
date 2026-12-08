@@ -247,7 +247,7 @@ impl FrameState {
         // rf-layout sized the box in the parent: a size that is a percent,
         // or one as large as the content between both insets, is measured
         // again in the containing block (CSS: a percent is of the block)
-        let of_block = |size: L::Dimension, min: L::Dimension, max: L::Dimension| [size, min, max].iter().any(|d| matches!(d, L::Dimension::Percent(_) | L::Dimension::Calc(..) | L::Dimension::Expr(_)));
+        let of_block = |size: L::Dimension, min: L::Dimension, max: L::Dimension| [size, min, max].iter().any(|d| d.has_percent());
         let fits = |k: Option<f32>, size: L::Dimension| k.is_some() && size == L::Dimension::Auto;
         let measure_w = of_block(lay.size.width, lay.min_size.width, lay.max_size.width) || fits(kx, lay.size.width);
         let measure_h = of_block(lay.size.height, lay.min_size.height, lay.max_size.height) || fits(ky, lay.size.height);

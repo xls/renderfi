@@ -1,0 +1,74 @@
+<!-- Gap 619: min(), max(), clamp() and calc() with a percentage on an absolute box whose containing block
+     is sized by its content (inline-flex, inline-block, a flex item, a grid item, a block with
+     `width: fit-content`, the width a `display: table` box takes). The
+     percentage is of the containing block's padding box, which is known once the parent is laid out.
+     renderfi gave such a box 0 x 0. The parents are 132 x 36 (a 100 x 20 child, 16 px padding at each
+     side, min-height 36). The static boxes at the end are in a shrink-to-fit parent: for the parent's
+     width a cyclic percentage counts as auto, then it resolves against that width (CSS Sizing 3).
+     Chromium (headless, getBoundingClientRect, relative to the parent): see the checks in
+     web_probes.rs. -->
+<link rel="preset" href="html">
+<style>
+body { margin: 0; font-size: 14px; }
+.row { height: 60px; }
+.p { position: relative; padding: 0 16px; min-height: 36px; }
+.p > b { display: block; width: 100px; height: 20px; }
+.f { display: inline-flex; }
+.ib { display: inline-block; }
+.tb { width: fit-content; }
+.t::after { content: ""; position: absolute; top: 0; left: 0; width: max(100%, 44px); height: max(100%, 44px); }
+.tc::after { content: ""; position: absolute; top: 50%; left: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }
+.tb4::before { content: ""; position: absolute; top: 0; left: 0; width: max(100%, 44px); height: max(100%, 44px); }
+.c::after { content: ""; position: absolute; top: 0; left: 0; width: calc(100% + 2px); height: calc(50% + 2px); }
+.cl::after { content: ""; position: absolute; top: 0; left: 0; width: clamp(44px, 50%, 200px); height: clamp(44px, 100%, 60px); }
+.mn::after { content: ""; position: absolute; top: 0; left: 0; width: 0; height: 0; min-width: max(100%, 44px); min-height: max(100%, 44px); }
+.mx::after { content: ""; position: absolute; top: 0; left: 0; width: 1000px; height: 1000px; max-width: min(50%, 300px); max-height: min(50%, 300px); }
+.in::after { content: ""; position: absolute; left: max(25%, 1px); top: min(50%, 100px); width: 10px; height: 10px; }
+.rb::after { content: ""; position: absolute; right: max(25%, 1px); bottom: min(50%, 100px); width: 10px; height: 10px; }
+.st::after { content: ""; position: absolute; left: max(10%, 1px); right: max(10%, 1px); top: min(25%, 100px); bottom: min(25%, 100px); }
+.mg::after { content: ""; position: absolute; left: 0; top: 0; width: 10px; height: 10px; margin-left: max(25%, 1px); margin-top: min(25%, 100px); }
+.fx::after { content: ""; position: fixed; top: 0; left: 0; width: max(50%, 10px); height: max(10%, 5px); }
+.fx2::after { content: ""; position: fixed; top: 0; left: 0; width: 50%; height: calc(10% + 0px); }
+.tap { position: absolute; top: 0; left: 0; width: max(100%, 44px); height: max(100%, 44px); }
+.s1 { display: block; width: max(100%, 44px); height: 4px; }
+.s2 { display: block; width: max(50%, 150px); height: 4px; }
+.s3 { display: block; width: calc(50% + 10px); height: 4px; }
+</style>
+<body>
+<div style="width: 400px">
+  <div class="row"><span id="f" class="p f t"><b></b></span></div>
+  <div class="row"><span id="b" class="p ib t"><b></b></span></div>
+  <div class="row" style="display: flex; align-items: flex-start"><div id="fi" class="p t"><b></b></div></div>
+  <div class="row" style="display: grid; justify-items: start; align-items: start"><div id="gi" class="p t"><b></b></div></div>
+  <div class="row"><div id="tb" class="p tb t"><b></b></div></div>
+  <div class="row"><span id="ce" class="p f tc"><b></b></span></div>
+  <div class="row"><span id="bf" class="p f tb4"><b></b></span></div>
+  <div class="row"><span id="ch" class="p f"><b></b><i id="chi" class="tap"></i></span></div>
+  <div class="row"><span id="c" class="p f c"><b></b></span></div>
+  <div class="row"><span id="cl" class="p ib cl"><b></b></span></div>
+  <div class="row"><span id="mn" class="p f mn"><b></b></span></div>
+  <div class="row"><span id="mx" class="p ib mx"><b></b></span></div>
+  <div class="row"><span id="in" class="p f in"><b></b></span></div>
+  <div class="row"><span id="rb" class="p f rb"><b></b></span></div>
+  <div class="row"><span id="st" class="p ib st"><b></b></span></div>
+  <div class="row"><span id="mg" class="p f mg"><b></b></span></div>
+  <div class="row"><span id="fx" class="p f fx"><b></b></span></div>
+  <div class="row"><span id="fx2" class="p f fx2"><b></b></span></div>
+  <div class="row"><div id="fx3" class="p fx"><b></b></div></div>
+  <div class="row"><span id="w" class="p f t">See tonight's contest</span></div>
+  <div class="row"><span id="w2" class="p f c">See tonight's contest</span></div>
+  <div class="row"><span id="w3" class="p ib t">See tonight's contest</span></div>
+  <div class="row"><span id="w4" class="p f t">See <i>tonight's</i> contest</span></div>
+  <div class="row"><span id="w5" class="p f mx">See tonight's contest</span></div>
+  <div class="row"><span id="w6" class="p ib mn">See tonight's contest</span></div>
+  <div class="row"><span id="w7" class="p f cl">See tonight's contest</span></div>
+  <div class="row"><span id="w8" class="p f st">See tonight's contest</span></div>
+  <div class="row"><span id="w9" class="p f mg">See tonight's contest</span></div>
+  <div class="row"><span id="w10" class="p f rb">See tonight's contest</span></div>
+  <div class="row"><span id="w11" class="p f fx">See tonight's contest</span></div>
+  <div class="row"><span id="w12" class="p f"><i id="w12i" class="tap"></i>See tonight's contest</span></div>
+  <div class="row"><span id="w13" class="p ib tc">See tonight's contest</span></div>
+  <div class="row"><span id="s" class="p ib"><b></b><i id="s1" class="s1"></i><i id="s2" class="s2"></i><i id="s3" class="s3"></i></span></div>
+  <div class="row" style="display: flex; align-items: flex-start"><div id="sf" class="p"><b></b><i id="sf1" class="s1"></i><i id="sf2" class="s2"></i></div></div>
+</div>
+</body>

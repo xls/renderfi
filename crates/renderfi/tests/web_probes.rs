@@ -11,7 +11,7 @@
 //!   node) is a number, within 0.05 px.
 //! - `#a x = #b right`, `#a w = #b w + 10`: the left side is one value,
 //!   the right side a number, or a value of a node with `+`, `-` or `*`
-//!   and a number.
+//!   and a number; such terms add up (`#a x = #b x + #b w * 0.25`).
 //! - `<`, `>` in place of `=`: smaller or larger.
 //! - A number may be a color, `0xRRGGBB` (for `color` and `bg`).
 //! - `#a rect = 0 0 187 20`: the layout box (x y w h).
@@ -318,6 +318,51 @@ fn probe_files(ui: &mut Ui) {
     let png = ui.image_codecs().encode(&image, "png", &Default::default()).unwrap();
     ui.set_assets(ProbeFiles(png));
 }
+
+/// Gap 619: min(), max(), clamp() and calc() with a percentage on absolute and fixed boxes whose
+/// containing block is sized by its content, and static boxes in a shrink-to-fit parent. The parents
+/// #f to #mg are 132 x 36 (Chromium); #w to #w13 are as wide as their words (a text with the box as a
+/// child). Fixed boxes are of the 400 x 2100 window.
+const PROBE_619: Probe = probe(
+    "abs-math-percent-shrink.rfml",
+    400.0,
+    2100.0,
+    &[
+        "#f w = 132", "#f h = 36", "#f::after x = #f x", "#f::after y = #f y", "#f::after w = 132", "#f::after h = 44",
+        "#b w = 132", "#b::after x = #b x", "#b::after y = #b y", "#b::after w = 132", "#b::after h = 44",
+        "#fi w = 132", "#fi::after w = 132", "#fi::after h = 44",
+        "#gi w = 132", "#gi::after w = 132", "#gi::after h = 44",
+        "#tb w = 132", "#tb::after w = 132", "#tb::after h = 44",
+        "#ce::after x = #ce x + 66", "#ce::after y = #ce y + 18", "#ce::after w = 132", "#ce::after h = 44",
+        "#bf::before w = 132", "#bf::before h = 44",
+        "#chi x = #ch x", "#chi w = 132", "#chi h = 44",
+        "#c::after w = 134", "#c::after h = 20",
+        "#cl::after w = 66", "#cl::after h = 44",
+        "#mn::after w = 132", "#mn::after h = 44",
+        "#mx::after w = 66", "#mx::after h = 18",
+        "#in::after x = #in x + 33", "#in::after y = #in y + 18",
+        "#rb::after x = #rb x + 89", "#rb::after y = #rb y + 8",
+        "#st::after x = #st x + 13.2", "#st::after y = #st y + 9", "#st::after w = 105.6", "#st::after h = 18",
+        "#mg::after x = #mg x + 33", "#mg::after y = #mg y + 33",
+        "#fx::after x = 0", "#fx::after y = 0", "#fx::after w = 200", "#fx::after h = 210",
+        "#fx2::after w = 200", "#fx2::after h = 210", "#fx3::after w = 200", "#fx3::after h = 210",
+        "#w w > 100", "#w::after x = #w x", "#w::after w = #w w", "#w::after h = 44",
+        "#w2::after w = #w2 w + 2", "#w2::after h = 20",
+        "#w3::after w = #w3 w", "#w3::after h = 44",
+        "#w4::after w = #w4 w", "#w4::after h = 44",
+        "#w5::after w = #w5 w * 0.5", "#w5::after h = 18",
+        "#w6::after w = #w6 w", "#w6::after h = 44",
+        "#w7::after w = #w7 w * 0.5", "#w7::after h = 44",
+        "#w8::after x = #w8 x + #w8 w * 0.1", "#w8::after w = #w8 w * 0.8", "#w8::after y = #w8 y + 9", "#w8::after h = 18",
+        "#w9::after x = #w9 x + #w9 w * 0.25", "#w9::after y = #w9 y + #w9 w * 0.25",
+        "#w10::after right = #w10 right - #w10 w * 0.25", "#w10::after y = #w10 y + 8",
+        "#w11::after w = 200", "#w11::after h = 210",
+        "#w12i x = #w12 x", "#w12i w = #w12 w", "#w12i h = 44",
+        "#w13::after x = #w13 x + #w13 w * 0.5", "#w13::after y = #w13 y + 18", "#w13::after w = #w13 w", "#w13::after h = 44",
+        "#s w = 132", "#s1 w = 100", "#s2 w = 150", "#s3 w = 60",
+        "#sf w = 132", "#sf1 w = 100", "#sf2 w = 150",
+    ],
+);
 
 /// Gap 616: five tags, four displays (f: flex, if: inline-flex, g: grid, ig: inline-grid), four kinds of
 /// generated content (::before, ::after, both also absolute), and an inline-flex box with a gap.
@@ -1275,6 +1320,7 @@ const PROBES: &[Probe] = &[
         400.0,
         &["#a rect = 140 190 40 20", "#b rect = 20 40 150 10", "#c rect = 270 70 30 10", "#d rect = 270 260 40 20", "#e rect = 10 220 75 50", "pixel 160 200 = 0xff0000", "top 160 200 = #a", "pixel 100 45 = 0x0000ff"],
     ),
+    PROBE_619,
     probe("svg-filter-liquid-glass.rfml", 440.0, 200.0, &["no warnings", "pixel 10 10 = 0x1040a0", "pixel 30 100 = 0xf0c020", "pixel 50 100 = 0xf0c020", "pixel 70 100 = 0xf0c020", "pixel 90 100 = 0x1040a0", "pixel 100 100 = 0xf0c020", "pixel 110 100 = 0xf0c020", "pixel 130 100 = 0x1040a0", "pixel 150 100 = 0x1040a0", "pixel 170 100 = 0x1040a0", "pixel 175 100 = 0x1040a0", "mean 20 40 160 120 ~ 0x7d7e62 4", "mean 240 40 160 120 ~ 0x949674 4", "mean 250 50 60 40 ~ 0x949572 6", "mean 330 110 60 40 ~ 0x788581 6"]),
 ];
 
@@ -1587,7 +1633,8 @@ fn value(ui: &Ui, sel: &str, prop: &str) -> Result<f32, String> {
     })
 }
 
-/// The right side: a number, or `<sel> <prop> [+|-|* <number>]`.
+/// The right side: a number, or `<sel> <prop> [+|-|* <number>]`, or
+/// `<sel> <prop> +|- <right side>` (`#b x + #b w * 0.25`).
 fn rhs(ui: &Ui, words: &[&str]) -> Result<f32, String> {
     match words {
         // (a color as 0xRRGGBB)
@@ -1602,6 +1649,10 @@ fn rhs(ui: &Ui, words: &[&str]) -> Result<f32, String> {
                 "*" => Ok(v * n),
                 _ => Err(format!("unknown operator {op}")),
             }
+        }
+        [sel, prop, op @ ("+" | "-"), rest @ ..] if rest.len() > 1 => {
+            let (v, r) = (value(ui, sel, prop)?, rhs(ui, rest)?);
+            Ok(if *op == "+" { v + r } else { v - r })
         }
         _ => Err("cannot read the right side".into()),
     }

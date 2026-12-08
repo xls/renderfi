@@ -416,7 +416,7 @@ fn item_cross_avail(row: bool, cross_avail: AvailableSpace, margins: f32) -> Ava
 /// Which containing-block axes a node's own style resolves percentages against
 /// (size/min/max per axis; padding always against the width).
 fn percent_bases(style: &Style) -> (bool, bool) {
-    let p = |d: Dimension| matches!(d, Dimension::Percent(_) | Dimension::Calc(..) | Dimension::Expr(_));
+    let p = Dimension::has_percent;
     let pad = &style.padding;
     let w = p(style.size.width)
         || p(style.min_size.width)
@@ -892,10 +892,11 @@ pub(crate) fn compute_root<T: LayoutTree>(
     tree: &mut T,
     root: T::NodeId,
     available: Size<AvailableSpace>,
+    fixed: Size<f32>,
     cache: &mut LayoutCache<T::NodeId>,
 ) {
     cache.trim();
-    cache.set_viewport(Size { width: definite(available.width).unwrap_or(0.0), height: definite(available.height).unwrap_or(0.0) });
+    cache.set_viewport(Size { width: san(fixed.width).max(0.0), height: san(fixed.height).max(0.0) });
     run(tree, cache, |ctx| {
         // first the nodes that may have kept their sizes: where one did,
         // nothing above it is looked at
@@ -1726,10 +1727,9 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         // a replaced element with a percentage width or max-width, in a
         // box whose width is not known yet: for the min-content size the
         // percentage is of 0 (CSS Sizing 3, compressible replaced elements)
-        let pct = |d: Dimension| matches!(d, Dimension::Percent(_) | Dimension::Calc(..));
         let compress = inp.parent.width.is_none()
             && inp.avail.width == MinContent
-            && (pct(style.size.width) || pct(style.max_size.width))
+            && (style.size.width.has_percent() || style.max_size.width.has_percent())
             && self.tree.is_compressible(node);
         let parent = if compress { Size { width: Some(0.0), height: inp.parent.height } } else { inp.parent };
         let mut s = node_sizes(style, inp.known, parent, pb, inp.ignore_size, limits.as_ref());
