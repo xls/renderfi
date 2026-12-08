@@ -531,6 +531,65 @@ fn a_query_fills_a_store_collection() {
 
 Keep the mutations in rf-query (optimistic updates with `set_query_data` reach the store through the same `show`), and do not write the same collection from other code, or a refetch takes those records out.
 
+### 10. Reads that a CDN keeps
+
+"Optimistic update, then `invalidateQueries` on settled" assumes that the refetch reads the server's state after the write. When the reads are cached by a CDN or a proxy (`Cache-Control: s-maxage=..`), the refetch can get the list from before the write, and the new row goes away again, until the cache expires. The web app has the same bug; a port is the time to fix it.
+
+`client.keep_row(key, row, max_age)` keeps a row in the list of a query until a fetch brings a row with the same key field (`id`, or the query's `row_key`), or until `max_age` passes. The row is put at the start of the list now and into each fetched answer that does not have it yet. Call it in `on_success` with the server's row. The list is the data itself, the field `.items(..)` of the data, or for an infinite query that field of the first page.
+
+```rust
+// from: crates/rf-query/tests/query.rs#keep-row
+#[test]
+fn a_new_row_stays_until_the_cached_list_has_it() {
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    // the list as a CDN serves it (s-maxage): it lags behind the writes
+    let cdn = Rc::new(RefCell::new(vec![Json::obj([("id", Json::from(1)), ("title", Json::from("Milk"))])]));
+    let c = cdn.clone();
+    let h = client.use_query(
+        "todos",
+        Query::new("todos", move |_| {
+            let rows = Json::Arr(c.borrow().clone());
+            async move { Ok(rows) }
+        }),
+    );
+    // the server answers the post with the new row
+    let add = Mutation::new(|todo: Json| async move {
+        let mut row = todo;
+        row.set("id", 2);
+        Ok(row)
+    })
+    .on_success(|qc, row, _todo, _ctx| qc.keep_row("todos", row.clone(), Duration::from_secs(60)))
+    .on_settled(|qc, _, _, _, _| qc.invalidate_queries("todos"));
+    let add = client.use_mutation("add", add);
+    client.settle(&mut ui);
+    client.mutate(add, Json::obj([("title", Json::from("Tea"))]));
+    client.settle(&mut ui);
+    // the refetch came from the CDN's old copy, and the new row stays
+    assert_eq!(ui.list_keys("todos.data"), ["2", "1"]);
+    // the CDN catches up: its row takes the place of the kept one
+    cdn.borrow_mut().insert(0, Json::obj([("id", Json::from(2)), ("title", Json::from("Tea!"))]));
+    client.invalidate_queries("todos");
+    client.settle(&mut ui);
+    assert_eq!(text(&ui, "todos.data.2.title"), "Tea!");
+    // it is not kept any more: a list without it is shown as it is
+    cdn.borrow_mut().remove(0);
+    client.refetch(h);
+    client.settle(&mut ui);
+    assert_eq!(ui.list_keys("todos.data"), ["1"]);
+    // a kept row goes after its max age too
+    client.keep_row("todos", Json::obj([("id", Json::from(3)), ("title", Json::from("Rice"))]), Duration::from_secs(60));
+    client.poll(&mut ui);
+    assert_eq!(ui.list_keys("todos.data"), ["3", "1"]);
+    ui.set_time(61.0);
+    client.refetch(h);
+    client.settle(&mut ui);
+    assert_eq!(ui.list_keys("todos.data"), ["1"]);
+}
+```
+
+Another way: no refetch at all after a write. Put the server's answer into the cache with `set_query_data` (the web app's comments do that), and invalidate only the reads that the CDN does not keep.
+
 ## React Query → rf-query
 
 | React Query | rf-query |
@@ -577,6 +636,7 @@ Keep the mutations in rf-query (optimistic updates with `set_query_data` reach t
 | `queryClient.getQueryState(key).isInvalidated`, `isStale` | `client.is_stale(&key)` |
 | a limit of fetches at once, sections on the screen first (no React Query option) | `Defaults { max_fetches: Some(n), .. }`, `.priority(Priority::NEAR)`, `client.set_priority(h, p)`; `isQueued` |
 | cancel on unmount (`signal` read in the `queryFn`) | waiting fetches are always dropped; `.cancel_on_unmount(true)` or `Defaults::cancel_on_unmount` for running ones |
+| a list read through a CDN that lags behind a write (no React Query option) | `qc.keep_row(key, server_row, max_age)` in `on_success`, step 10 |
 | a local store fed by the server data (rf-store) | `.show(to_store(store.writer(), "todos", &["title"], ""))`, step 9 |
 | `persistQueryClient`, `PersistQueryClientProvider` | `client.persist(Persister::new(storage))` |
 | `createSyncStoragePersister({ storage, key, throttleTime })`, `createAsyncStoragePersister` | `Persister::new(rf_net::Storage::open("app")?).key(k).throttle(d)` |

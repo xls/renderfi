@@ -462,6 +462,9 @@ impl Query {
     /// The items of all pages are written as one list, `<path>.items`, for
     /// `<repeat each={path.items}>` (the web's
     /// `data.pages.flatMap(p => p.items)`). `""`: each page is an array.
+    /// For a plain query it names the list in the data for
+    /// [`QueryClient::keep_row`](crate::QueryClient::keep_row) (the data is
+    /// written at `<path>.data` as always).
     pub fn items(mut self, field: &str) -> Query {
         self.items = Some(field.into());
         self

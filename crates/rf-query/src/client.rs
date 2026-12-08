@@ -230,6 +230,11 @@ pub(crate) struct Entry {
     /// The priority of a fetch with no use (a prefetch).
     priority: Priority,
     cancel_on_unmount: bool,
+    /// Rows written here that a fetch may not have yet (`keep_row`), with
+    /// the UI time they go at.
+    kept: Vec<(Json, f64)>,
+    row_key: String,
+    items: String,
 }
 
 impl Entry {
@@ -259,6 +264,9 @@ impl Entry {
             waiters: Vec::new(),
             priority: Priority::VISIBLE,
             cancel_on_unmount: d.cancel_on_unmount,
+            kept: Vec::new(),
+            row_key: "id".into(),
+            items: String::new(),
         }
     }
 
@@ -273,6 +281,22 @@ impl Entry {
         self.network_mode = q.network_mode.unwrap_or(d.network_mode);
         self.priority = q.priority;
         self.cancel_on_unmount = q.cancel_on_unmount.unwrap_or(d.cancel_on_unmount);
+        self.row_key = q.row_key.clone();
+        self.items = q.items.clone().unwrap_or_default();
+    }
+
+    /// Fetched data with the kept rows that it does not have yet, at the
+    /// start of the list. A kept row that the fetch has, or whose time
+    /// passed, is let go.
+    fn with_kept(&mut self, mut data: Json, now: f64) -> Json {
+        if self.kept.is_empty() {
+            return data;
+        }
+        let (key, items) = (self.row_key.clone(), self.items.clone());
+        let has: Vec<Json> = list_rows(&data, &items).iter().map(|r| r.get(&key).clone()).collect();
+        self.kept.retain(|(row, until)| *until > now && !has.contains(row.get(&key)));
+        merge_rows(&mut data, &self.kept, &key, &items);
+        data
     }
 
     fn is_stale(&self, stale_time: f64, now: f64) -> bool {
@@ -861,6 +885,7 @@ impl QueryClient {
                 for w in e.waiters.drain(..) {
                     w.resolve(Ok(new.clone()));
                 }
+                let new = e.with_kept(new, now);
                 if e.data.as_ref() != Some(&new) {
                     e.data = Some(new);
                 }
@@ -944,6 +969,35 @@ impl QueryClient {
         self.touch(&hash);
         self.persist_touch();
         Some(new)
+    }
+
+    /// Keep `row` in the list of the query `key` until a fetch brings a row
+    /// with its key field (`id`, or the query's [`Query::row_key`]), or
+    /// until `max_age` passes. It is put at the start of the list now, and
+    /// again into each fetched answer that does not have it yet.
+    ///
+    /// For reads that a CDN keeps (`s-maxage`): "optimistic update, then
+    /// invalidate on settled" refetches, and the CDN can answer with the
+    /// list from before the write, so the new row would go away. Call this
+    /// in `on_success` with the server's row: it stays until the CDN's copy
+    /// has it. The list is the data itself, the field [`Query::items`] of
+    /// it, or for an infinite query that field of the first page.
+    pub fn keep_row(&mut self, key: impl Into<QueryKey>, row: Json, max_age: Duration) {
+        let key = key.into();
+        let hash = key.hash();
+        let now = self.now;
+        let Some(e) = self.entries.get_mut(&hash) else { return };
+        let id = row.get(&e.row_key).clone();
+        e.kept.retain(|(r, _)| r.get(&e.row_key) != &id);
+        e.kept.push((row, now + secs(max_age)));
+        if let Some(data) = e.data.take() {
+            let mut data = data;
+            let (k, items) = (e.row_key.clone(), e.items.clone());
+            merge_rows(&mut data, &e.kept, &k, &items);
+            e.data = Some(data);
+        }
+        self.touch(&hash);
+        self.persist_touch();
     }
 
     /// `queryClient.setQueriesData(filters, updater)`: the updater runs for
@@ -1666,4 +1720,39 @@ fn merge_page(data: Option<&Json>, param: Json, page: Json, previous: bool, max:
 fn all_items(data: &Json, field: &str) -> Json {
     let pages = data.get("pages").items();
     Json::Arr(pages.iter().flat_map(|p| if field.is_empty() { p.items() } else { p.get(field).items() }).cloned().collect())
+}
+
+/// The rows of the list in `data` (all pages of an infinite query).
+fn list_rows<'a>(data: &'a Json, items: &str) -> Vec<&'a Json> {
+    let pick = |p: &'a Json| if items.is_empty() { p.items() } else { p.get(items).items() };
+    match data.get("pages") {
+        Json::Arr(pages) => pages.iter().flat_map(pick).collect(),
+        _ => pick(data).iter().collect(),
+    }
+}
+
+/// Put `rows` at the start of the list in `data` (the first page of an
+/// infinite query), each in the place of a row with the same key.
+fn merge_rows(data: &mut Json, rows: &[(Json, f64)], key: &str, items: &str) {
+    fn list<'a>(v: &'a mut Json, items: &str) -> Option<&'a mut Vec<Json>> {
+        let v = if items.is_empty() {
+            v
+        } else {
+            let Json::Obj(fields) = v else { return None };
+            &mut fields.iter_mut().find(|(k, _)| k == items)?.1
+        };
+        if let Json::Arr(a) = v { Some(a) } else { None }
+    }
+    let target = if let Json::Obj(fields) = data
+        && let Some((_, Json::Arr(pages))) = fields.iter_mut().find(|(k, _)| k == "pages")
+    {
+        pages.first_mut().and_then(|p| list(p, items))
+    } else {
+        list(data, items)
+    };
+    let Some(list) = target else { return };
+    for (row, _) in rows {
+        list.retain(|r| r.get(key) != row.get(key));
+        list.insert(0, row.clone());
+    }
 }

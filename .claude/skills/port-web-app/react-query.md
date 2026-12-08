@@ -15,5 +15,6 @@ Traps:
 
 - A component whose `queryKey` reads a prop: when the prop changes, call `client.set_options(h, new_query)` (the fetcher holds the old values); `set_key` only when the fetcher reads `ctx.key`.
 - `onMutate` without `qc.cancel_queries(key)` first: an older answer can overwrite the optimistic row.
+- `onSettled: invalidateQueries` after a post, with reads cached by a CDN (`s-maxage`): the refetch can bring the list from before the post and the new row goes away. Use `qc.keep_row(key, row, max_age)` in `on_success` (guide step 10), or put the server's answer in with `set_query_data` and do not refetch that list.
 - Nothing moves without `poll`: answers wait and signals stay. Calls between polls use the time of the last poll.
 - Write a gap to `PORTING_GAPS.md` for what rf-query does not have (the list is at the end of the guide page): Suspense, callbacks per `mutate` call, the devtools.
