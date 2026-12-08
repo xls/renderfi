@@ -1,0 +1,75 @@
+<!-- Gap 616: a flex or grid box with words of its own and a ::before or ::after. The Litty port's
+     buttons that are links (ui.css `.btn` is inline-flex, `.btn-slim::after` is a 44 px tap area,
+     absolute): an <a> with display: inline-flex and any ::after, even `content: ""`, was as wide as its
+     padding (32 x 36, Chromium 160.6 x 36): its words had no box. A grid text was also as wide as its
+     padding, with or without generated content.
+     Each case: a tag (a, span, div, button, label), a display (f: flex with width: fit-content,
+     if: inline-flex, g: grid with width: fit-content, ig: inline-grid), and a ::before or ::after,
+     static or absolute. The last row: an inline-flex box with a gap of 10 px and a 6 px wide ::after.
+     Chromium (the same page as HTML): every box is 146.5 x 36, 32 wider than #ref (114.5, the words in
+     an inline-block); the boxes with the gap are 162.5 wide (48 wider). -->
+<link rel="preset" href="html" bindings>
+<style>
+.l { padding: 0 16px; min-height: 36px; margin: 0; border: 0; background: none; font: inherit; color: inherit; }
+.f { display: flex; width: fit-content }
+.if { display: inline-flex }
+.g { display: grid; width: fit-content }
+.ig { display: inline-grid }
+.before::before { content: "" }
+.after::after { content: "" }
+.abs { position: relative }
+.abs.before::before, .abs.after::after { position: absolute; inset: -4px }
+.gap { gap: 10px }
+.gap::after { content: ""; width: 6px; height: 6px }
+.ref { display: inline-block }
+</style>
+<body style="margin: 0; font-size: 14px">
+<div style="width: 400px">
+  <div><span id="ref" class="ref">See tonight's contest</span></div>
+  <div><a id="a-f-before" class="l f before" href="#">See tonight's contest</a><a id="a-f-after" class="l f after" href="#">See tonight's contest</a></div>
+  <div><a id="a-f-abs-before" class="l f abs before" href="#">See tonight's contest</a><a id="a-f-abs-after" class="l f abs after" href="#">See tonight's contest</a></div>
+  <div><a id="a-if-before" class="l if before" href="#">See tonight's contest</a><a id="a-if-after" class="l if after" href="#">See tonight's contest</a></div>
+  <div><a id="a-if-abs-before" class="l if abs before" href="#">See tonight's contest</a><a id="a-if-abs-after" class="l if abs after" href="#">See tonight's contest</a></div>
+  <div><a id="a-g-before" class="l g before" href="#">See tonight's contest</a><a id="a-g-after" class="l g after" href="#">See tonight's contest</a></div>
+  <div><a id="a-g-abs-before" class="l g abs before" href="#">See tonight's contest</a><a id="a-g-abs-after" class="l g abs after" href="#">See tonight's contest</a></div>
+  <div><a id="a-ig-before" class="l ig before" href="#">See tonight's contest</a><a id="a-ig-after" class="l ig after" href="#">See tonight's contest</a></div>
+  <div><a id="a-ig-abs-before" class="l ig abs before" href="#">See tonight's contest</a><a id="a-ig-abs-after" class="l ig abs after" href="#">See tonight's contest</a></div>
+  <div><span id="span-f-before" class="l f before">See tonight's contest</span><span id="span-f-after" class="l f after">See tonight's contest</span></div>
+  <div><span id="span-f-abs-before" class="l f abs before">See tonight's contest</span><span id="span-f-abs-after" class="l f abs after">See tonight's contest</span></div>
+  <div><span id="span-if-before" class="l if before">See tonight's contest</span><span id="span-if-after" class="l if after">See tonight's contest</span></div>
+  <div><span id="span-if-abs-before" class="l if abs before">See tonight's contest</span><span id="span-if-abs-after" class="l if abs after">See tonight's contest</span></div>
+  <div><span id="span-g-before" class="l g before">See tonight's contest</span><span id="span-g-after" class="l g after">See tonight's contest</span></div>
+  <div><span id="span-g-abs-before" class="l g abs before">See tonight's contest</span><span id="span-g-abs-after" class="l g abs after">See tonight's contest</span></div>
+  <div><span id="span-ig-before" class="l ig before">See tonight's contest</span><span id="span-ig-after" class="l ig after">See tonight's contest</span></div>
+  <div><span id="span-ig-abs-before" class="l ig abs before">See tonight's contest</span><span id="span-ig-abs-after" class="l ig abs after">See tonight's contest</span></div>
+  <div><div id="div-f-before" class="l f before">See tonight's contest</div><div id="div-f-after" class="l f after">See tonight's contest</div></div>
+  <div><div id="div-f-abs-before" class="l f abs before">See tonight's contest</div><div id="div-f-abs-after" class="l f abs after">See tonight's contest</div></div>
+  <div><div id="div-if-before" class="l if before">See tonight's contest</div><div id="div-if-after" class="l if after">See tonight's contest</div></div>
+  <div><div id="div-if-abs-before" class="l if abs before">See tonight's contest</div><div id="div-if-abs-after" class="l if abs after">See tonight's contest</div></div>
+  <div><div id="div-g-before" class="l g before">See tonight's contest</div><div id="div-g-after" class="l g after">See tonight's contest</div></div>
+  <div><div id="div-g-abs-before" class="l g abs before">See tonight's contest</div><div id="div-g-abs-after" class="l g abs after">See tonight's contest</div></div>
+  <div><div id="div-ig-before" class="l ig before">See tonight's contest</div><div id="div-ig-after" class="l ig after">See tonight's contest</div></div>
+  <div><div id="div-ig-abs-before" class="l ig abs before">See tonight's contest</div><div id="div-ig-abs-after" class="l ig abs after">See tonight's contest</div></div>
+  <div><button id="button-f-before" class="l f before">See tonight's contest</button><button id="button-f-after" class="l f after">See tonight's contest</button></div>
+  <div><button id="button-f-abs-before" class="l f abs before">See tonight's contest</button><button id="button-f-abs-after" class="l f abs after">See tonight's contest</button></div>
+  <div><button id="button-if-before" class="l if before">See tonight's contest</button><button id="button-if-after" class="l if after">See tonight's contest</button></div>
+  <div><button id="button-if-abs-before" class="l if abs before">See tonight's contest</button><button id="button-if-abs-after" class="l if abs after">See tonight's contest</button></div>
+  <div><button id="button-g-before" class="l g before">See tonight's contest</button><button id="button-g-after" class="l g after">See tonight's contest</button></div>
+  <div><button id="button-g-abs-before" class="l g abs before">See tonight's contest</button><button id="button-g-abs-after" class="l g abs after">See tonight's contest</button></div>
+  <div><button id="button-ig-before" class="l ig before">See tonight's contest</button><button id="button-ig-after" class="l ig after">See tonight's contest</button></div>
+  <div><button id="button-ig-abs-before" class="l ig abs before">See tonight's contest</button><button id="button-ig-abs-after" class="l ig abs after">See tonight's contest</button></div>
+  <div><label id="label-f-before" class="l f before">See tonight's contest</label><label id="label-f-after" class="l f after">See tonight's contest</label></div>
+  <div><label id="label-f-abs-before" class="l f abs before">See tonight's contest</label><label id="label-f-abs-after" class="l f abs after">See tonight's contest</label></div>
+  <div><label id="label-if-before" class="l if before">See tonight's contest</label><label id="label-if-after" class="l if after">See tonight's contest</label></div>
+  <div><label id="label-if-abs-before" class="l if abs before">See tonight's contest</label><label id="label-if-abs-after" class="l if abs after">See tonight's contest</label></div>
+  <div><label id="label-g-before" class="l g before">See tonight's contest</label><label id="label-g-after" class="l g after">See tonight's contest</label></div>
+  <div><label id="label-g-abs-before" class="l g abs before">See tonight's contest</label><label id="label-g-abs-after" class="l g abs after">See tonight's contest</label></div>
+  <div><label id="label-ig-before" class="l ig before">See tonight's contest</label><label id="label-ig-after" class="l ig after">See tonight's contest</label></div>
+  <div><label id="label-ig-abs-before" class="l ig abs before">See tonight's contest</label><label id="label-ig-abs-after" class="l ig abs after">See tonight's contest</label></div>
+  <div><a id="a-gap" class="l if gap" href="#">See tonight's contest</a></div>
+  <div><span id="span-gap" class="l if gap">See tonight's contest</span></div>
+  <div><div id="div-gap" class="l if gap">See tonight's contest</div></div>
+  <div><button id="button-gap" class="l if gap">See tonight's contest</button></div>
+  <div><label id="label-gap" class="l if gap">See tonight's contest</label></div>
+</div>
+</body>

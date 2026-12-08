@@ -319,6 +319,42 @@ fn probe_files(ui: &mut Ui) {
     ui.set_assets(ProbeFiles(png));
 }
 
+/// Gap 616: five tags, four displays (f: flex, if: inline-flex, g: grid, ig: inline-grid), four kinds of
+/// generated content (::before, ::after, both also absolute), and an inline-flex box with a gap.
+const PROBE_616: Probe = probe(
+    "616-generated-content-items.rfml",
+    400.0,
+    2500.0,
+    &[
+        "#a-f-before w = #ref w + 32", "#a-f-before h = 36", "#a-f-after w = #ref w + 32", "#a-f-after h = 36", "#a-f-abs-before w = #ref w + 32", "#a-f-abs-before h = 36", "#a-f-abs-after w = #ref w + 32", "#a-f-abs-after h = 36",
+        "#a-if-before w = #ref w + 32", "#a-if-before h = 36", "#a-if-after w = #ref w + 32", "#a-if-after h = 36", "#a-if-abs-before w = #ref w + 32", "#a-if-abs-before h = 36", "#a-if-abs-after w = #ref w + 32", "#a-if-abs-after h = 36",
+        "#a-g-before w = #ref w + 32", "#a-g-before h = 36", "#a-g-after w = #ref w + 32", "#a-g-after h = 36", "#a-g-abs-before w = #ref w + 32", "#a-g-abs-before h = 36", "#a-g-abs-after w = #ref w + 32", "#a-g-abs-after h = 36",
+        "#a-ig-before w = #ref w + 32", "#a-ig-before h = 36", "#a-ig-after w = #ref w + 32", "#a-ig-after h = 36", "#a-ig-abs-before w = #ref w + 32", "#a-ig-abs-before h = 36", "#a-ig-abs-after w = #ref w + 32", "#a-ig-abs-after h = 36",
+        "#a-gap w = #ref w + 48",
+        "#span-f-before w = #ref w + 32", "#span-f-before h = 36", "#span-f-after w = #ref w + 32", "#span-f-after h = 36", "#span-f-abs-before w = #ref w + 32", "#span-f-abs-before h = 36", "#span-f-abs-after w = #ref w + 32", "#span-f-abs-after h = 36",
+        "#span-if-before w = #ref w + 32", "#span-if-before h = 36", "#span-if-after w = #ref w + 32", "#span-if-after h = 36", "#span-if-abs-before w = #ref w + 32", "#span-if-abs-before h = 36", "#span-if-abs-after w = #ref w + 32", "#span-if-abs-after h = 36",
+        "#span-g-before w = #ref w + 32", "#span-g-before h = 36", "#span-g-after w = #ref w + 32", "#span-g-after h = 36", "#span-g-abs-before w = #ref w + 32", "#span-g-abs-before h = 36", "#span-g-abs-after w = #ref w + 32", "#span-g-abs-after h = 36",
+        "#span-ig-before w = #ref w + 32", "#span-ig-before h = 36", "#span-ig-after w = #ref w + 32", "#span-ig-after h = 36", "#span-ig-abs-before w = #ref w + 32", "#span-ig-abs-before h = 36", "#span-ig-abs-after w = #ref w + 32", "#span-ig-abs-after h = 36",
+        "#span-gap w = #ref w + 48",
+        "#div-f-before w = #ref w + 32", "#div-f-before h = 36", "#div-f-after w = #ref w + 32", "#div-f-after h = 36", "#div-f-abs-before w = #ref w + 32", "#div-f-abs-before h = 36", "#div-f-abs-after w = #ref w + 32", "#div-f-abs-after h = 36",
+        "#div-if-before w = #ref w + 32", "#div-if-before h = 36", "#div-if-after w = #ref w + 32", "#div-if-after h = 36", "#div-if-abs-before w = #ref w + 32", "#div-if-abs-before h = 36", "#div-if-abs-after w = #ref w + 32", "#div-if-abs-after h = 36",
+        "#div-g-before w = #ref w + 32", "#div-g-before h = 36", "#div-g-after w = #ref w + 32", "#div-g-after h = 36", "#div-g-abs-before w = #ref w + 32", "#div-g-abs-before h = 36", "#div-g-abs-after w = #ref w + 32", "#div-g-abs-after h = 36",
+        "#div-ig-before w = #ref w + 32", "#div-ig-before h = 36", "#div-ig-after w = #ref w + 32", "#div-ig-after h = 36", "#div-ig-abs-before w = #ref w + 32", "#div-ig-abs-before h = 36", "#div-ig-abs-after w = #ref w + 32", "#div-ig-abs-after h = 36",
+        "#div-gap w = #ref w + 48",
+        "#button-f-before w = #ref w + 32", "#button-f-before h = 36", "#button-f-after w = #ref w + 32", "#button-f-after h = 36", "#button-f-abs-before w = #ref w + 32", "#button-f-abs-before h = 36", "#button-f-abs-after w = #ref w + 32", "#button-f-abs-after h = 36",
+        "#button-if-before w = #ref w + 32", "#button-if-before h = 36", "#button-if-after w = #ref w + 32", "#button-if-after h = 36", "#button-if-abs-before w = #ref w + 32", "#button-if-abs-before h = 36", "#button-if-abs-after w = #ref w + 32", "#button-if-abs-after h = 36",
+        "#button-g-before w = #ref w + 32", "#button-g-before h = 36", "#button-g-after w = #ref w + 32", "#button-g-after h = 36", "#button-g-abs-before w = #ref w + 32", "#button-g-abs-before h = 36", "#button-g-abs-after w = #ref w + 32", "#button-g-abs-after h = 36",
+        "#button-ig-before w = #ref w + 32", "#button-ig-before h = 36", "#button-ig-after w = #ref w + 32", "#button-ig-after h = 36", "#button-ig-abs-before w = #ref w + 32", "#button-ig-abs-before h = 36", "#button-ig-abs-after w = #ref w + 32", "#button-ig-abs-after h = 36",
+        "#button-gap w = #ref w + 48",
+        "#label-f-before w = #ref w + 32", "#label-f-before h = 36", "#label-f-after w = #ref w + 32", "#label-f-after h = 36", "#label-f-abs-before w = #ref w + 32", "#label-f-abs-before h = 36", "#label-f-abs-after w = #ref w + 32", "#label-f-abs-after h = 36",
+        "#label-if-before w = #ref w + 32", "#label-if-before h = 36", "#label-if-after w = #ref w + 32", "#label-if-after h = 36", "#label-if-abs-before w = #ref w + 32", "#label-if-abs-before h = 36", "#label-if-abs-after w = #ref w + 32", "#label-if-abs-after h = 36",
+        "#label-g-before w = #ref w + 32", "#label-g-before h = 36", "#label-g-after w = #ref w + 32", "#label-g-after h = 36", "#label-g-abs-before w = #ref w + 32", "#label-g-abs-before h = 36", "#label-g-abs-after w = #ref w + 32", "#label-g-abs-after h = 36",
+        "#label-ig-before w = #ref w + 32", "#label-ig-before h = 36", "#label-ig-after w = #ref w + 32", "#label-ig-after h = 36", "#label-ig-abs-before w = #ref w + 32", "#label-ig-abs-before h = 36", "#label-ig-abs-after w = #ref w + 32", "#label-ig-abs-after h = 36",
+        "#label-gap w = #ref w + 48",
+    ],
+);
+
+
 const PROBES: &[Probe] = &[
     // the Subgrid demo of the showcase on a phone: the tracks share the room, a card's column is as
     // wide as its widest part (wider than the card, as in Chromium), the ::before of an item is in its
@@ -914,6 +950,14 @@ const PROBES: &[Probe] = &[
     probe("322-svg-color-attribute-beats-css.rfml", 60.0, 60.0, &["#a color = 16777215", "#b color = 7895160", "pixel 9 9 = 0xffffff", "pixel 9 27 = 0x787878"]),
     // an empty text (a bound value that is "") in an inline-flex box is no item: no gap after it (gap 321;
     // Chromium: #a 40 x 20, as #b with no text)
+    // a flex or grid box with words and a ::before or ::after (static or absolute) is as wide as its words
+    // and its padding: the words are an item (gap 616; Chromium: each box 32 wider than #ref, the words in
+    // an inline-block; with a gap of 10 and a 6 px wide ::after, 48 wider)
+    PROBE_616,
+    // a grid text with words of its own and a ::after with text: two items, each in a row (gap 616, open:
+    // renderfi lays them out as one line; Chromium: #d and #a 146.5 x 36, 32 wider than #ref)
+    probe("616-grid-words-and-content.rfml", 400.0, 200.0, &["#d w = #ref w + 32", "#d h = 36", "#a w = #ref w + 32", "#a h = 36"])
+        .open("616: a grid text with words and generated text"),
     probe("321-empty-text-flex-item.rfml", 300.0, 80.0, &["#a w = 40", "#a h = 20", "#b w = 40"]),
     // an absolute span that holds only an inline-flex chip is as high as the chip, the chip at its top
     // (gap 360; Chromium: #a and #c [14 14 31.39x26])

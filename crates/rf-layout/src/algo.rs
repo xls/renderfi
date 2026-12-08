@@ -1392,8 +1392,12 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         uses_h |= self.tree.style(node).oriented.as_ref().is_some_and(|o| o.inner.is_some());
         inp.parent.width = inp.parent.width.and_then(finite).filter(|_| uses_w);
         inp.parent.height = inp.parent.height.and_then(finite).filter(|_| uses_h);
-        // A grid with explicit tracks has a size even without children.
-        let leaf = self.tree.child_count(node) == 0 && style.display != Display::Grid;
+        // A grid with explicit tracks has a size even without children; a
+        // grid without them and with content of its own (a text: its words
+        // are one anonymous item) is measured as a leaf, else it was as
+        // wide as its padding.
+        let tracks = || style.grid.as_ref().is_some_and(|g| !g.columns.is_empty() || !g.rows.is_empty() || g.extra.is_some());
+        let leaf = self.tree.child_count(node) == 0 && (style.display != Display::Grid || (!tracks() && self.tree.has_content(node)));
         // A container whose children are left out for now is laid out as a
         // leaf, but asked as a container: its constraints are not made
         // simpler, so they are the ones it gets with its children back.
