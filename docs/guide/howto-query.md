@@ -618,6 +618,50 @@ fn a_new_row_stays_until_the_cached_list_has_it() {
 
 Another way: no refetch at all after a write. Put the server's answer into the cache with `set_query_data` (the web app's comments do that), and invalidate only the reads that the CDN does not keep.
 
+### 11. One idempotency key per write
+
+A web app that sends an `Idempotency-Key` with its writes keeps one key per intent (a hook like `useIntentKey`): a second press, or a retry after no answer, of the same write sends the same key, so the server does the write once and replays its first answer. `rf_query::IntentKey` is that: `intent.key(&input)` in the mutation's fetcher gives the same key for the same input until the write settles, and `intent.settle(err)` in `on_settled` lets the key go after a success or a refusal. After an answer that was lost (no answer, a timeout, 408, a 5xx, a 409 `IN_PROGRESS`: `rf_query::answer_lost`) it keeps the key, so the retry cannot write twice:
+
+```rust
+// from: crates/rf-query/tests/query.rs#intent
+#[test]
+fn a_write_keeps_its_idempotency_key_until_its_answer_is_known() {
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    let gate = Gate::new();
+    // what the server saw: the Idempotency-Key header of each post
+    let sent = Rc::new(RefCell::new(Vec::<String>::new()));
+    let answers = Rc::new(RefCell::new(vec![Err(QueryError::status(503, "busy")), Ok(Json::from("posted")), Err(QueryError::status(400, "too long")), Ok(Json::from("posted"))]));
+    // const intent = useIntentKey(); useMutation({ mutationFn: body => post(body, intent.header(body)), onSettled: (_, e) => intent.settle(e) })
+    let intent = rf_query::IntentKey::new();
+    let (i, s, a) = (intent.clone(), sent.clone(), answers.clone());
+    let post = Mutation::new(gate.mutation("post", move |body: Json| {
+        s.borrow_mut().push(i.key(&body)); // .header("Idempotency-Key", &key) on the request
+        let answer = a.borrow_mut().remove(0);
+        async move { answer }
+    }))
+    .on_settled({
+        let intent = intent.clone();
+        move |_qc, _data, err, _body, _ctx| intent.settle(err)
+    });
+    let post = client.use_mutation("post", post);
+    let mut send = |body: &str| {
+        client.mutate(post, Json::obj([("body", Json::from(body))]));
+        gate.release_all();
+        client.settle(&mut ui);
+    };
+    send("Nice!"); // 503: the answer was lost, the post may have landed
+    send("Nice!"); // the retry sends the same key: the server replays its answer
+    send("Too long text"); // a refusal: the key goes
+    send("Too long text"); // so the next try is a new write
+    let sent = sent.borrow();
+    assert_eq!(sent[0], sent[1]);
+    assert_ne!(sent[1], sent[2]);
+    assert_ne!(sent[2], sent[3]);
+    assert!(!intent.is_held());
+}
+```
+
 ## React Query → rf-query
 
 | React Query | rf-query |
@@ -667,6 +711,7 @@ Another way: no refetch at all after a write. Put the server's answer into the c
 | cancel on unmount (`signal` read in the `queryFn`) | waiting fetches are always dropped; `.cancel_on_unmount(true)` or `Defaults::cancel_on_unmount` for running ones |
 | a list read through a CDN that lags behind a write (no React Query option) | `qc.keep_row(key, server_row, max_age)` in `on_success`, step 10 |
 | a local store fed by the server data (rf-store) | `.show(to_store(store.writer(), "todos", &["title"], ""))`, step 9 |
+| an `Idempotency-Key` per intent (`useIntentKey` of the app) | `let intent = IntentKey::new()`; `intent.key(&vars)` in the fetcher, `intent.settle(err)` in `on_settled`; `answer_lost(err)`, `new_key()` |
 | `persistQueryClient`, `PersistQueryClientProvider` | `client.persist(Persister::new(storage))` |
 | `createSyncStoragePersister({ storage, key, throttleTime })`, `createAsyncStoragePersister` | `Persister::new(rf_net::Storage::open("app")?).key(k).throttle(d)` |
 | `maxAge`, `buster`, `dehydrateOptions.shouldDehydrateQuery` | `.max_age(d)`, `.buster(s)`, `.should_persist(\|key\| ..)` |

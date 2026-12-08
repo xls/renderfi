@@ -799,3 +799,42 @@ fn a_blocking_api_call_runs_on_a_worker_thread() {
     assert_eq!(client.result(h).data, Some(Json::from(42)));
 }
 // endregion
+
+// region: intent
+#[test]
+fn a_write_keeps_its_idempotency_key_until_its_answer_is_known() {
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    let gate = Gate::new();
+    // what the server saw: the Idempotency-Key header of each post
+    let sent = Rc::new(RefCell::new(Vec::<String>::new()));
+    let answers = Rc::new(RefCell::new(vec![Err(QueryError::status(503, "busy")), Ok(Json::from("posted")), Err(QueryError::status(400, "too long")), Ok(Json::from("posted"))]));
+    // const intent = useIntentKey(); useMutation({ mutationFn: body => post(body, intent.header(body)), onSettled: (_, e) => intent.settle(e) })
+    let intent = rf_query::IntentKey::new();
+    let (i, s, a) = (intent.clone(), sent.clone(), answers.clone());
+    let post = Mutation::new(gate.mutation("post", move |body: Json| {
+        s.borrow_mut().push(i.key(&body)); // .header("Idempotency-Key", &key) on the request
+        let answer = a.borrow_mut().remove(0);
+        async move { answer }
+    }))
+    .on_settled({
+        let intent = intent.clone();
+        move |_qc, _data, err, _body, _ctx| intent.settle(err)
+    });
+    let post = client.use_mutation("post", post);
+    let mut send = |body: &str| {
+        client.mutate(post, Json::obj([("body", Json::from(body))]));
+        gate.release_all();
+        client.settle(&mut ui);
+    };
+    send("Nice!"); // 503: the answer was lost, the post may have landed
+    send("Nice!"); // the retry sends the same key: the server replays its answer
+    send("Too long text"); // a refusal: the key goes
+    send("Too long text"); // so the next try is a new write
+    let sent = sent.borrow();
+    assert_eq!(sent[0], sent[1]);
+    assert_ne!(sent[1], sent[2]);
+    assert_ne!(sent[2], sent[3]);
+    assert!(!intent.is_held());
+}
+// endregion

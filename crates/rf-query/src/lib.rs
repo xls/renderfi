@@ -69,6 +69,7 @@
 pub mod bind;
 mod client;
 mod error;
+mod intent;
 mod key;
 mod net;
 mod options;
@@ -77,6 +78,7 @@ pub mod testing;
 
 pub use client::{FetchStatus, MutationHandle, MutationResult, MutationStatus, QueryClient, QueryHandle, QueryResult, Status};
 pub use error::QueryError;
+pub use intent::{IntentKey, answer_lost, new_key};
 pub use key::{Filter, KeyTest, Kind, QueryKey, RefetchType};
 pub use net::{blocking, fetch_json};
 pub use options::{
