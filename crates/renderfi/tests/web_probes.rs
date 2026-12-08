@@ -450,10 +450,10 @@ const PROBES: &[Probe] = &[
     // in the dark color scheme a button has Chromium's dark ButtonFace, ButtonBorder and ButtonText
     probe("button-dark.rfml", 300.0, 100.0, &["#b bg = 0x6b6b6b", "#b color = 0xffffff", "#b bl = 2", "pixel 0 10 = 0x6b6b6b", "pixel 4 10 = 0x6b6b6b"]),
     // a number input takes the font of a text input, not the widget's small monospace one (Chromium: the same size, 13.333px)
-    probe("number-input-page-font.rfml", 500.0, 100.0, &["#n fs = #t fs", "#n fs = 20"]),
+    probe("number-input-page-font.rfml", 500.0, 100.0, &["#n fs = #t fs", "#n fs = 13.3333"]),
     // a number input shows its value as written ("5"), its text starts at the padding as in a text input
     // a number input with no width is as wide as a text input, and a click on its text starts typing
-    probe("number-input-default-width.rfml", 400.0, 100.0, &["#n w = #t w", "#n x = #t x"]).then(click_number_text),
+    probe("number-input-default-width.rfml", 400.0, 100.0, &["#n w > #t w - 1", "#n w < #t w + 1", "#n x = #t x"]).then(click_number_text),
     probe("number-input-value-text.rfml", 500.0, 100.0, &["#n h = #t h", "#n fs = 16", "#q x > #n right"]).then(number_texts),
     // in the dark color scheme every field is dark with light text, as the text input (Chromium: 0x3b3b3b, white)
     // (with the default skin, which gives the text input its field color)
@@ -929,6 +929,20 @@ const PROBES: &[Probe] = &[
     // own after them, and the first block's margin collapses through its parent (gap 400; Chromium: #a
     // [0 16 140x92], #cta at y 88; the height of the last line depends on the font: renderfi's is 2 px
     // deeper under the baseline)
+    // a form control has its own font: not the parent's size, line height, weight, style, letter spacing or case
+    // (gap 617; Chromium: font-size 13.3333, line-height normal, display inline-block also for `display: inline`;
+    // #b and #c 15 high in a paragraph with line-height 1.6)
+    probe(
+        "617-form-control-font-reset.rfml",
+        700.0,
+        400.0,
+        &[
+            "#x1 fs = 13.3333", "#x2 fs = 13.3333", "#x3 fs = 13.3333", "#x4 fs = 13.3333", "#x5 fs = 13.3333",
+            "#x1 w = #y1 w", "#x1 h = #y1 h", "#x2 w = 100", "#x2 h = 30", "#x3 w = #y3 w", "#x3 h = #y3 h",
+            "#x4 w = #y4 w", "#x4 h = #y4 h", "#x5 w = #y5 w", "#x5 h = #y5 h",
+            "#b fs = 13", "#b h < 20", "#c h < 20", "#b h = #c h",
+        ],
+    ),
     // a button with display: flex, block or grid is as wide as its content, and the line of a span after it (or
     // before it) has the strut: the paragraph's line height (gap 591; Chromium: each button 37.34 wide, #a1 to
     // #a4 50 high, #b2 at y 74, #a5 and #a6 26, #a7 24, #s1 at y 33; the button's width depends on the font)

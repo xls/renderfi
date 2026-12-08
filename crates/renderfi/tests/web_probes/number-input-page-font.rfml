@@ -1,7 +1,7 @@
 <!-- A number input takes the same font as a text input (gap 592 did it for the date field).
      Chromium (the same page): #t and #n have the same font (13.333px sans-serif, the controls' own size).
      renderfi gave the number field its own 11 px monospace font, so its digits were smaller than the text
-     input's. (A page of renderfi gives its fields the page's font size: both 20 px here.) -->
+     input's. (Gap 617: a form control has its own font, not the page's: both 13.333 px here, as in Chromium.) -->
 <link rel="preset" href="html">
 <body style="margin: 0; font: 20px sans-serif">
 <input id="t" value="42">

@@ -448,20 +448,20 @@ fn widgets_on_a_page_keep_their_boxes() {
     assert_eq!(format!("{:?}", boxes_under(&t, "d")), r#"[("div", 0.0, 0.0, 242.0, 42.0)]"#, "a div is a content box");
     // (the boxes before the preset had browser box-sizing)
     let before = [
-        // (a select with padding is its line, the padding and the border high, as in Chromium)
-        ("sel", r#"[("select", 0.0, 42.0, 200.0, 64.0), ("select-text", 21.0, 63.0, 138.0, 22.0), ("svg", 163.0, 66.0, 16.0, 16.0), ("option", 0.0, 42.0, 0.0, 0.0), ("option", 0.0, 42.0, 0.0, 0.0)]"#),
-        ("plain", r#"[("select", 204.0, 62.0, 81.359375, 24.0), ("select-text", 213.0, 63.0, 47.359375, 22.0), ("svg", 264.35938, 66.0, 16.0, 16.0), ("option", 204.0, 62.0, 0.0, 0.0), ("option", 204.0, 62.0, 0.0, 0.0)]"#),
+        // (a select with padding is its line, the padding and the border high, as in Chromium; its own 13.33 px font, gap 617)
+        ("sel", r#"[("select", 0.0, 42.0, 200.0, 60.0), ("select-text", 21.0, 63.0, 140.6667, 18.0), ("svg", 165.6667, 65.33335, 13.3333, 13.3333), ("option", 0.0, 42.0, 0.0, 0.0), ("option", 0.0, 42.0, 0.0, 0.0)]"#),
+        ("plain", r#"[("select", 204.0, 62.0, 70.80205, 20.0), ("select-text", 213.0, 63.0, 39.46875, 18.0), ("svg", 256.46875, 65.33335, 13.3333, 13.3333), ("option", 204.0, 62.0, 0.0, 0.0), ("option", 204.0, 62.0, 0.0, 0.0)]"#),
         // (a checkbox with appearance: auto leaves out the padding and the border, as in Chromium: 200 x 13,
         // with a margin of 3px 3px 3px 4px)
-        ("cb", r#"[("checkbox", 294.0, 67.0, 200.0, 13.0), ("check-box", 294.0, 67.0, 13.0, 13.0), ("svg", 292.5, 65.5, 16.0, 16.0), ("check-label", 294.0, 67.0, 0.0, 0.0)]"#),
+        ("cb", r#"[("checkbox", 283.0, 64.0, 200.0, 13.0), ("check-box", 283.0, 64.0, 13.0, 13.0), ("svg", 281.5, 62.5, 16.0, 16.0), ("check-label", 283.0, 64.0, 0.0, 0.0)]"#),
         // (gap 592: the combo-box and the date picker are their line and border high, and
         // the text of the field starts at the padding, as in a text input)
         // (empty, it sits on the baseline of its line as a field with text does: as the
         // select before it, as in Chromium)
-        ("combo", r#"[("combo-box", 501.0, 62.0, 182.0, 24.0), ("combo-input", 502.0, 63.0, 160.0, 22.0), ("combo-arrow", 662.0, 65.0, 18.0, 18.0), ("option", 501.0, 62.0, 0.0, 0.0)]"#),
-        // (the field has the page's font, as the combo-box has: before gap 592 it was
-        // 12 px monospace, so the placeholder was narrower and the line 17 high)
-        ("date", r#"[("date-picker", 0.0, 106.0, 182.0, 26.0), ("date-input", 1.0, 107.0, 160.0, 24.0), ("date-button", 161.0, 110.0, 18.0, 18.0)]"#),
+        ("combo", r#"[("combo-box", 490.0, 62.0, 156.0, 20.0), ("combo-input", 491.0, 63.0, 134.0, 18.0), ("combo-arrow", 625.0, 63.0, 18.0, 18.0), ("option", 490.0, 62.0, 0.0, 0.0)]"#),
+        // (the field has the control's font, 13.33 px, as the combo-box has (gap 617): before
+        // gap 592 it was 12 px monospace)
+        ("date", r#"[("date-picker", 0.0, 103.0, 156.0, 22.0), ("date-input", 1.0, 104.0, 134.0, 20.0), ("date-button", 135.0, 105.0, 18.0, 18.0)]"#),
     ];
     for (id, want) in before {
         assert_eq!(format!("{:?}", boxes_under(&t, id)), want, "#{id}");
@@ -817,8 +817,8 @@ fn the_focus_of_a_control_is_on_the_control() {
 /// Gap 592: a page's rules for every node (`*`) or for `input` do not
 /// break the inner field of a date field or a combo-box: it keeps its box
 /// and takes typed text. A date field with padding is its line, the
-/// padding and the border high, as a text input (Chromium: 52 and 50 for
-/// 12 px padding, a 1 px border and a 24 px line).
+/// padding and the border high, as a text input (Chromium: 48 and 46 for
+/// 12 px padding, a 1 px border and a 20 px line: the control's own 13.33 px font, gap 617).
 #[test]
 fn page_rules_for_all_nodes_do_not_break_inner_fields() {
     let mut t = Test::open(
@@ -837,8 +837,8 @@ fn page_rules_for_all_nodes_do_not_break_inner_fields() {
     );
     let rect = |t: &Test, sel: &str| t.rect_of(t.ui.select(sel).unwrap()[0]);
     let (d, inner) = (rect(&t, "#d"), rect(&t, "#d date-input"));
-    assert_eq!((d.width, d.height), (280.0, 52.0), "the date field");
-    assert_eq!((inner.x - d.x, inner.y - d.y, inner.height), (13.0, 13.0, 26.0), "its inner field");
+    assert_eq!((d.width, d.height), (280.0, 48.0), "the date field");
+    assert_eq!((inner.x - d.x, inner.y - d.y, inner.height), (13.0, 13.0, 22.0), "its inner field");
     let (c, cin) = (rect(&t, "#c"), rect(&t, "#c combo-input"));
     assert_eq!(c.height, rect(&t, "#t").height, "the combo-box is as tall as the text input");
     assert_eq!(cin.x - c.x, 13.0, "the text of the combo-box starts where the padding ends");

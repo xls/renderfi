@@ -102,6 +102,8 @@ const STYLES: &str = "
   mark { color: black; background-color: yellow }
   button { display: inline-block; padding: 1px 6px; border-width: 2px; border-style: outset; border-color: light-dark(#767676, #6b6b6b); border-radius: 3px; background-color: light-dark(#efefef, #6b6b6b); color: light-dark(black, white); text-align: center; cursor: default; user-select: none }
   input, textarea, select { text-align: start }
+  button, input, select, textarea, option, optgroup, number-field[type=number], combo-box, date-picker, time-picker, file-input { font-family: initial; font-size: 13.3333px; font-weight: normal; font-style: normal; line-height: normal; letter-spacing: normal; word-spacing: normal; text-transform: none; text-indent: 0 }
+  textarea { font-family: mono }
   table { display: grid; grid-auto-columns: minmax(0, 1fr) }
   thead, tbody, tfoot, tr { display: contents-box }
   td, th { padding: 1px }
