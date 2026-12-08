@@ -563,7 +563,12 @@ impl Ui {
     /// list changed after the rows were placed, so the key comes from the
     /// built rows.
     fn virt_anchor(&self, path: &str, node: NodeId, v: &Virt, cfg: &Config, old: bool) -> Option<(String, usize, f64)> {
-        let (_, rel, ..) = self.virt_view(node, cfg.x)?;
+        let (_, rel, _, _, scroll, _) = self.virt_view(node, cfg.x)?;
+        // (at the start of its scroll range a box has no anchor: rows put
+        // in above the view show, as in CSS Scroll Anchoring 2.1, step 2)
+        if scroll <= 0.0 {
+            return None;
+        }
         let line = v.lines.index_at(rel.max(0.0));
         let i = line * v.lanes;
         let key = if old { v.placed.iter().find(|(_, p)| p.index == i).map(|(k, _)| k)? } else { self.list_keys(path).get(i)? };

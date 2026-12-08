@@ -61,15 +61,23 @@ fn cards(ui: &Ui) -> Vec<(String, NodeId)> {
 
 /// A virtual list: the same cards are built, and each is the same inside
 /// (from its own corner). Where they are differs: the sizes the list
-/// measured before stand in for its estimates.
+/// measured before stand in for its estimates, so down the page the
+/// window of built cards can be another: then a card is compared only
+/// when the cards built next to it are the same (rules with `+` and
+/// `:first-child` see the built cards).
 fn differ_cards(a: &Ui, b: &Ui, top: bool) -> Option<String> {
     let (ca, cb) = (cards(a), cards(b));
     let ids = |c: &[(String, NodeId)]| c.iter().map(|c| c.0.clone()).collect::<Vec<_>>().join(" ");
     if top && ids(&ca) != ids(&cb) {
         return Some(format!("the cards built: {} | {}", ids(&ca), ids(&cb)));
     }
-    for (id, x) in &ca {
-        let Some((_, y)) = cb.iter().find(|c| &c.0 == id) else { continue };
+    let around = |c: &[(String, NodeId)], k: usize| (k.checked_sub(1).map(|p| c[p].0.clone()), c.get(k + 1).map(|n| n.0.clone()));
+    for (ka, (id, x)) in ca.iter().enumerate() {
+        let Some(kb) = cb.iter().position(|c| &c.0 == id) else { continue };
+        let y = &cb[kb].1;
+        if around(&ca, ka) != around(&cb, kb) {
+            continue;
+        }
         let corner = |ui: &Ui, n: NodeId| ui.layout(n).map_or((0.0, 0.0), |l| (l.rect.x, l.rect.y));
         let (ba, bb) = (boxes(a, Some(*x), corner(a, *x)), boxes(b, Some(*y), corner(b, *y)));
         if let Some(k) = (0..ba.len().max(bb.len())).find(|&k| ba.get(k).zip(bb.get(k)).is_none_or(|(p, q)| !nearly(p, q))) {
@@ -223,13 +231,10 @@ fn a_spliced_list_of_skipped_cards_is_the_list_built_at_once() {
     run(Form::Skip, env_number("RF_SEED", 0x5911_CE00_0000_0002), env_number("RF_CASES", 12));
 }
 
-/// Open: case 3 of the seed fails (4 rows taken out above a row that comes
-/// into the window: the grid of pictures of card 7 is 14.5 px high, its
-/// pictures 535 px; a full update gives the right height). The bug is older
-/// than this test (master c31b8e69e has it too), and only the virtual form
-/// has it. `cargo test -p renderfi --lib -- --ignored a_spliced_virtual`.
+/// (It found a bug: a virtual row is a box with `position: absolute`, and
+/// the room below such a box squeezed its auto height, so a flex column in
+/// it shrank a grid with `overflow: hidden` to nothing.)
 #[test]
-#[ignore = "virtual lists: a row that comes into the window after a splice can get a wrong grid height"]
 fn a_spliced_virtual_list_is_the_list_built_at_once() {
     run(Form::Virtual, env_number("RF_SEED", 0x5911_CE00_0000_0003), env_number("RF_CASES", 12));
 }
@@ -238,27 +243,47 @@ fn a_spliced_virtual_list_is_the_list_built_at_once() {
 /// `content-visibility: auto` nothing inside the new cards is styled or
 /// laid out; when the page scrolls to them, they are as cards built in
 /// view.
-/// A page of 20 cards that lands under the view: with
-/// `content-visibility: auto` nothing inside the new cards is styled or
-/// laid out; when the page scrolls to them, they are as cards built in
-/// view.
 #[test]
-fn tmp_grid_aspect() {
-    for form in Form::ALL {
-        let ui = feed_of(form, "700px", &[0, 1]);
-        let m = ui.select(".card .media").unwrap()[0];
-        let kids = ui.context().node(m).unwrap().children.clone();
-        let name = |k: NodeId| ui.context().registry().get(ui.context().node(k).unwrap().ty).and_then(|t| ui.context().atom_name(t.name));
-        eprintln!("{form:?}: media {:?} kids {:?}", ui.layout(m).map(|l| l.rect), kids.iter().map(|&k| (name(k), ui.layout(k).map(|l| l.rect))).collect::<Vec<_>>());
+fn a_virtual_feed_anchors_only_away_from_the_top() {
+    let ids: Vec<usize> = (0..30).collect();
+    let mut ui = feed_of(Form::Virtual, "700px", &ids);
+    let root = ui.context().root().unwrap();
+    splice(&mut ui, 0, 0, &[1000, 1001, 1002]);
+    for _ in 0..3 {
+        frame(&mut ui);
     }
-    for (name, item) in [("aspect", "aspect-ratio: 4 / 3"), ("height", "height: 100px")] { for gs in ["", "overflow:hidden", "overflow:hidden;border-radius:10px"] {
+    assert_eq!(ui.scroll_offset(root).1, 0.0, "at the top the page does not move");
+    assert_eq!(cards(&ui)[0].0, "String(\"c1000\")", "the new cards show at the top");
+    // down the page: the card in view stays where it is on the screen
+    ui.set_scroll_offset(root, 0.0, 3000.0);
+    for _ in 0..3 {
+        frame(&mut ui);
+    }
+    // (a card in view)
+    let card = cards(&ui).into_iter().map(|c| c.1).find(|&c| ui.screen_rect(c).is_some_and(|r| r.y + r.height > 100.0)).expect("a card in view");
+    let seen = ui.screen_rect(card).map(|r| r.y);
+    splice(&mut ui, 0, 0, &[1003, 1004]);
+    for _ in 0..3 {
+        frame(&mut ui);
+    }
+    let now = ui.screen_rect(card).map(|r| r.y);
+    assert!(ui.scroll_offset(root).1 > 3000.0, "the page moves with the cards put in above");
+    assert!(seen.zip(now).is_some_and(|(a, b)| (a - b).abs() < 1.0), "the card in view stays in place: {seen:?} {now:?}");
+}
+
+#[test]
+/// A box with `position: absolute`, `top` and an auto height is as high as
+/// its content, whatever room is below it (CSS 2 10.6.4): a flex column in
+/// it does not shrink its items. Chromium: the grid is 444.6 px high.
+fn an_absolute_box_with_an_auto_height_is_as_high_as_its_content() {
+    for (name, card) in [("static", ""), ("abs", "position:absolute;left:0;right:0;top:0"), ("abs-col", "position:absolute;left:0;right:0;top:0;display:flex;flex-direction:column"), ("abs-col-pad", "position:absolute;left:0;right:0;top:0;display:flex;flex-direction:column;padding:12px;margin:0 8px")] {
         let mut ui = Ui::with_threads(1);
-        let root = ui.load_markup(&format!(r#"<!DOCTYPE html><link rel="preset" href="html"><html><body style="margin:0"><div style="display:flex;flex-direction:column;width:353px"><div id="g" style="display:grid;grid-template-columns:1fr 1fr;gap:4px;{gs}"><figure id="f" style="margin:0;position:relative;{item}"></figure><figure style="margin:0;position:relative;{item}"></figure></div></div></body></html>"#)).unwrap();
+        let root = ui.load_markup(&format!(r#"<!DOCTYPE html><link rel="preset" href="html"><html><body style="margin:0"><div style="position:relative;width:393px;height:100px"><article style="{card}"><div id="g" style="display:grid;grid-template-columns:1fr 1fr;gap:4px;overflow:hidden"><figure style="margin:0;position:relative;aspect-ratio:4/3;grid-column:span 2"><figcaption style="position:absolute;left:6px;bottom:6px">Pic</figcaption></figure><figure style="margin:0;position:relative;aspect-ratio:4/3"></figure></div></article></div></body></html>"#)).unwrap();
         ui.set_root(root).unwrap();
-        ui.update(400.0, 800.0);
+        ui.update(393.0, 852.0);
         let g = ui.find("g").unwrap();
-        let f = ui.find("f").unwrap();
-        eprintln!("{name} {gs}: grid {:?} item {:?}", ui.layout(g).map(|l| l.rect), ui.layout(f).map(|l| l.rect)); }
+        let want = if name == "abs-col-pad" { 399.625 } else { 444.625 };
+        assert_eq!(ui.layout(g).map(|l| l.rect.height), Some(want), "{name}");
     }
 }
 

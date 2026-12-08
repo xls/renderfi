@@ -3301,9 +3301,16 @@ Not done:
 - The display list of a plain feed grows with its cards (0.2 ms with 20,
   1.5 ms with 100): each card has positioned parts, so every card is on
   the path to a lifted node.
-- A virtual list that changes can lay out a row that comes into its
-  window with a wrong grid height (`list_splice_tests`, ignored; older
-  than this work).
+
+Found by the virtual form of `list_splice_tests`, and fixed after: a box
+with `position: absolute`, `top` and an auto height was measured with
+the room below it as a definite height. A flex column in it (a card of a
+virtual list is such a box) then shrank its items, and a grid with
+`overflow: hidden` (whose least height is 0) came out 0 or 14.5 px high
+instead of 535 px, by the order of the updates. An auto height is now
+the height of the content (CSS 2, 10.6.4), as in Chromium. A virtual
+list also keeps no anchor at the start of its scroll range (CSS Scroll
+Anchoring, 2.1 step 2): rows put in above the view show there.
 
 Tests: `src/list_splice_tests.rs` (random splices, moves and field
 changes against the list built at once: boxes and display lists, at the
