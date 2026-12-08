@@ -142,6 +142,8 @@ This page lists every variable. The list is made from one table in the code (`rf
 | `RF_COSTS_ROUNDS` | a number | 1 | none | The frame cost measurement of rf-vulkan measures each variant this many times and prints its best time. |
 | `RF_DRIVER_LOG` | `1` or `0` | 0 | none | The app driver of `rf_app::testing` prints why each loop turn happens. |
 | `RF_DUMP` | `1` or `0` | 0 | none | The modeler example of renderfi prints its node tree. |
+| `RF_FEED_SAMPLED` | `1` or `0` | 0 | none | The feed benchmark of renderfi (feed_bench) lets a sampler that is not its parent read its stacks (Linux: eu-stack -p). |
+| `RF_FEED_ZONES` | `1` or `0` | 0 | none | The feed benchmark of renderfi (feed_bench) prints every trace zone and the frame report of each case. |
 | `RF_FRAMES` | text | all | none | The guard against hidden work of renderfi looks at these kinds of frames alone: their numbers, with commas (`2,4`). |
 | `RF_FULL` | `1` or `0` | 0 | none | The template equivalence test of renderfi also prints the failing case as it was before the reduction. |
 | `RF_FUZZ_DUMP` | `1` or `0` | 0 | none | The document fuzz test of renderfi prints the document of each case. |

@@ -3716,6 +3716,8 @@ typedef RfResult (RF_CALL *PFN_rfSetWindowVisible)(RfWindow window, RfBool32 vis
 typedef RfResult (RF_CALL *PFN_rfFocusWindow)(RfWindow window);
 typedef RfResult (RF_CALL *PFN_rfSetWindowFullscreen)(RfWindow window, RfBool32 fullscreen);
 typedef RfResult (RF_CALL *PFN_rfSetWindowMaximized)(RfWindow window, RfBool32 maximized);
+typedef RfResult (RF_CALL *PFN_rfSetWindowZoom)(RfWindow window, float zoom);
+typedef RfResult (RF_CALL *PFN_rfGetWindowZoom)(RfWindow window, float* pZoom);
 typedef RfResult (RF_CALL *PFN_rfPlayHaptic)(RfApp app, const RfHapticInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfPrepareHaptic)(RfApp app, RfHaptic haptic);
 typedef RfResult (RF_CALL *PFN_rfSetPreventQuit)(RfApp app, RfBool32 prevent);
@@ -5029,6 +5031,14 @@ RF_API RfResult RF_CALL rfSetWindowFullscreen(RfWindow window, RfBool32 fullscre
 
 /* Make the window as large as the screen allows, with its frame, or go back to its normal size. RF_APP_EVENT_RESIZED follows. The web ignores it. [thread: owner] */
 RF_API RfResult RF_CALL rfSetWindowMaximized(RfWindow window, RfBool32 maximized);
+
+/* Make the window's content larger or smaller, as a browser's zoom: 1 is 100 %, 1.5 is 150 %. Taken in 0.25 to 5. The layout gets the window's size divided by the zoom, in CSS px (@media (width) follows), the frame is drawn at the window's scale times the zoom (@media (resolution) follows), and text is rasterized again at that scale, so it stays sharp. Input positions, the input method's caret and the screen reader's boxes are converted on the way. The focused node, or else the content at the top of the scroll container in the middle of the window, keeps its place. The app gives the keys (Ctrl +, Ctrl -, Ctrl 0) and keeps the zoom for the next start if it wants. The positions of RF_APP_EVENT_FILE_DROP stay in window units. [thread: owner] */
+RF_API RfResult RF_CALL rfSetWindowZoom(RfWindow window, float zoom);
+
+/* The zoom of the window's content (rfSetWindowZoom): 1 is 100 %. [thread: owner, read]
+ * pZoom (out)
+ */
+RF_API RfResult RF_CALL rfGetWindowZoom(RfWindow window, float* pZoom);
 
 /* Play a haptic on the device, now or after a delay: iOS (the taptic engine), Android (performHapticFeedback), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change, or with delayNs for a set time (with a sound). RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see. [thread: owner] [may return RF_EMPTY] */
 RF_API RfResult RF_CALL rfPlayHaptic(RfApp app, const RfHapticInfo* pInfo);

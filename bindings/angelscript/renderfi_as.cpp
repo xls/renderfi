@@ -7255,6 +7255,21 @@ void g_rfSetWindowMaximized(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfSetWindowMaximized", r); return; }
 }
 
+void g_rfSetWindowZoom(asIScriptGeneric* gen) {
+    RfWindow self = static_cast<RfWindow>(gen->GetObject());
+    float v0 = (float)gen->GetArgFloat(0);
+    RfResult r = rfSetWindowZoom(self, v0);
+    if (r < 0) { fail("rfSetWindowZoom", r); return; }
+}
+
+void g_rfGetWindowZoom(asIScriptGeneric* gen) {
+    RfWindow self = static_cast<RfWindow>(gen->GetObject());
+    float o1{};
+    RfResult r = rfGetWindowZoom(self, &o1);
+    if (r < 0) { fail("rfGetWindowZoom", r); return; }
+    gen->SetReturnFloat((float)(o1));
+}
+
 void g_rfPlayHaptic(asIScriptGeneric* gen) {
     RfApp self = static_cast<RfApp>(gen->GetObject());
     Scratch s;
@@ -11642,6 +11657,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Window", nullptr, "void focus()", g_rfFocusWindow, 0},
         {"Window", nullptr, "void setFullscreen(bool fullscreen)", g_rfSetWindowFullscreen, 0},
         {"Window", nullptr, "void setMaximized(bool maximized)", g_rfSetWindowMaximized, 0},
+        {"Window", nullptr, "void setZoom(float zoom)", g_rfSetWindowZoom, 0},
+        {"Window", nullptr, "float getZoom()", g_rfGetWindowZoom, 0},
         {"App", nullptr, "bool playHaptic(const HapticInfo &in info)", g_rfPlayHaptic, 0},
         {"App", nullptr, "bool prepareHaptic(Haptic haptic)", g_rfPrepareHaptic, 0},
         {"App", nullptr, "void setPreventQuit(bool prevent)", g_rfSetPreventQuit, 0},
@@ -14575,6 +14592,7 @@ const DocEntry kDocs[] = {
     {"Window", "A native window that shows one context. Owned by the app's thread. [own: caller, destroy: rfDestroyWindow]"},
     {"Window::focus", "Bring the window to the front and give it the keyboard. The system may refuse (Wayland always does); RF_APP_EVENT_FOCUS_CHANGED says when it happened."},
     {"Window::getState", "Size, scale, place, visibility, focus and fullscreen of a window."},
+    {"Window::getZoom", "The zoom of the window's content (rfSetWindowZoom): 1 is 100 %."},
     {"Window::render", "Update the window's context and draw it when its picture changed. RF_EMPTY when nothing had to be drawn (an idle window costs nothing)."},
     {"Window::requestClipboardText", "Ask for the clipboard's text. It comes later as RF_APP_EVENT_CLIPBOARD_TEXT (other apps may take a moment to send it)."},
     {"Window::setClipboardText", "Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields and the code editor copy, cut and paste by themselves (see rfSetClipboardKeys)."},
@@ -14585,6 +14603,7 @@ const DocEntry kDocs[] = {
     {"Window::setPosition", "Move the window, in the units RfWindowState gives (X11 and Windows: device pixels from the top left of the screen; macOS: points from the bottom left). Wayland does not let apps place windows: there it does nothing."},
     {"Window::setSize", "Ask for a new logical size. RF_APP_EVENT_RESIZED comes when the window system agrees (a tiling window manager may not)."},
     {"Window::setVisible", "Show or hide a window. Wayland cannot hide a window: there it is minimized."},
+    {"Window::setZoom", "Make the window's content larger or smaller, as a browser's zoom: 1 is 100 %, 1.5 is 150 %. Taken in 0.25 to 5. The layout gets the window's size divided by the zoom, in CSS px (@media (width) follows), the frame is drawn at the window's scale times the zoom (@media (resolution) follows), and text is rasterized again at that scale, so it stays sharp. Input positions, the input method's caret and the screen reader's boxes are converted on the way. The focused node, or else the content at the top of the scroll container in the middle of the window, keeps its place. The app gives the keys (Ctrl +, Ctrl -, Ctrl 0) and keeps the zoom for the next start if it wants. The positions of RF_APP_EVENT_FILE_DROP stay in window units."},
     {"WindowCreateInfo", "Parameters for rfCreateWindow."},
     {"WindowCreateInfo::acceptFileDrops", "Files dropped where no node takes them come as RF_APP_EVENT_FILE_DROP."},
     {"WindowCreateInfo::anchor", "Popups: a rectangle in the parent (logical pixels). The popup's top left corner goes to its bottom left corner."},

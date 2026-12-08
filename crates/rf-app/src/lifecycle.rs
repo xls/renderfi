@@ -103,7 +103,8 @@ impl<U: WindowUi> AppWindow<U> {
         rf_trace::zone!("app.hidden");
         self.life.stats.hidden_turns += 1;
         let (w, h, _) = self.window.size();
-        self.ui.ui_mut().update(w as f32, h as f32);
+        let zoom = self.zoom();
+        self.ui.ui_mut().update(w as f32 / zoom, h as f32 / zoom);
         self.ui.after_update();
         self.clipboard.serve(&mut self.window, self.ui.ui_mut());
         // no motion sensor while nothing is seen (battery)

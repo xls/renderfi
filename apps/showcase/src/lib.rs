@@ -92,6 +92,9 @@ pub enum Effect {
     /// A selection tap of the device (a phone's haptic engine, a Force
     /// Touch trackpad): a switch of the bar changed.
     Haptic,
+    /// The zoom of the window's content (1: 100 %), as a browser's
+    /// (`rf_app::AppWindow::set_zoom`).
+    Zoom(f32),
 }
 
 /// Which code editor an edit came from.
@@ -175,6 +178,8 @@ pub struct Showcase {
     gated: bool,
     filter: String,
     speed: f64,
+    /// The zoom of the window (`Effect::Zoom`).
+    zoom: f32,
     clock: Option<Clock>,
     reduced: bool,
     pub skin: Skin,
@@ -308,6 +313,7 @@ pub fn load_named(ui: &mut Ui, skin_name: &str, scheme: Scheme) -> Showcase {
         gated: false,
         filter: String::new(),
         speed: 1.0,
+        zoom: 1.0,
         clock: None,
         reduced: false,
         skin,
@@ -336,6 +342,7 @@ pub fn load_named(ui: &mut Ui, skin_name: &str, scheme: Scheme) -> Showcase {
         }
     }
     ui.set_data("speed.text", "1.0x");
+    ui.set_data("zoom.text", "100%");
     // the controls of the Liquid Glass demo start at the glass's defaults
     // (before its markup binds them)
     for (path, value) in [("lg.angle", -45.0), ("lg.elevation", 45.0), ("lg.size", 72.0)] {
@@ -746,6 +753,23 @@ impl Showcase {
         ui.set_data("speed.text", format!("{speed:.1}x"));
     }
 
+    /// The zoom of the window (1: 100 %): the toolbar shows it, the window
+    /// takes it (`Effect::Zoom`).
+    pub fn set_zoom(&mut self, ui: &mut Ui, zoom: f32) {
+        let zoom = zoom.clamp(rf_app::zoom::STEPS[0], rf_app::zoom::STEPS[rf_app::zoom::STEPS.len() - 1]);
+        if zoom == self.zoom {
+            return;
+        }
+        self.zoom = zoom;
+        ui.set_data("zoom.text", format!("{:.0}%", zoom * 100.0));
+        self.effects.push(Effect::Zoom(zoom));
+    }
+
+    /// The zoom of the window (1: 100 %).
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
+
     /// The window loop calls this before each turn: the UI clock runs at
     /// the speed of the slider. At 1x (and before the slider moved) it is
     /// the real clock, with the frame clock's present times.
@@ -845,6 +869,13 @@ impl Showcase {
     /// One input event; the showcase's own actions are handled here, the
     /// rest come back.
     pub fn input(&mut self, ui: &mut Ui, event: Input) -> Vec<Action> {
+        // region: zoom-keys
+        // Ctrl + (or Ctrl =), Ctrl - and Ctrl 0, also in a text field
+        if let Some(key) = rf_app::zoom::shortcut(&event) {
+            self.set_zoom(ui, key.apply(self.zoom));
+            return Vec::new();
+        }
+        // endregion
         let actions = self.widgets.input(ui, event);
         self.take(ui, actions)
     }
@@ -955,6 +986,9 @@ impl Showcase {
                 let v = slider::value(ui, a.node);
                 self.set_speed(ui, v);
             }
+            ("app.zoom-out", "click") => self.set_zoom(ui, rf_app::zoom::step_out(self.zoom)),
+            ("app.zoom-in", "click") => self.set_zoom(ui, rf_app::zoom::step_in(self.zoom)),
+            ("app.zoom-reset", "click") => self.set_zoom(ui, 1.0),
             ("app.stress", "change") => {
                 self.effects.push(Effect::Haptic);
                 self.count = radio::value(ui, a.node).parse().unwrap_or(1).max(1);

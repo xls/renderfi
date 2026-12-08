@@ -21,7 +21,7 @@ Virtual lists are the renderfi Cargo feature `virtual-lists` (on by default; see
 - The `repeat` is as long as all its rows together, so its scroll container scrolls as if every row were there, and the scroll bar is right.
 - Only the rows in view and `overscan` lines beyond each end (4 by default) have nodes. Each row is placed with `position: absolute` at its offset. A scroll step that stays inside the overscan builds nothing.
 - With `item-size` every row has that height and nothing is measured. With `virtual` each row is laid out and measured when it is built; rows not built yet count as `estimate-size` (0: the height of the first row measured). The scroll bar grows more exact as the user scrolls.
-- The list keeps what the user looks at in place: when rows above the view get another height (they were measured, or their data changed), or rows are put in or taken out above it, the scroll offset moves with them. This is the CSS `overflow-anchor` behavior; `overflow-anchor: none` on the scroll container turns it off.
+- The list keeps what the user looks at in place: when rows above the view get another height (they were measured, or their data changed), or rows are put in or taken out above it, the scroll offset moves with them. This is the CSS `overflow-anchor` behavior; `overflow-anchor: none` on the scroll container turns it off. As in a browser, a list at the very top (offset 0) keeps no anchor: rows put in above show. A list with `stick-to-end` (a chat) keeps its anchor there too.
 - A list with signals costs only its visible rows: `set_list`, `splice_list`, `move_list_row` and `patch_row` touch only the rows that are built. A splice in the middle of 100 000 rows builds nothing unless the view shows it.
 - Put the `repeat` in a node with `overflow: scroll` (with `axis="x"`: one that scrolls across). Without one, the window is the view. Do not give the `repeat` padding: pad the scroll container.
 
@@ -111,7 +111,7 @@ const CHAT: &str = r##"
 ```
 
 - `stick-to-end` follows the end while the view is at the end. When the user scrolls up to read, it stops; when the user scrolls back to the end, it follows again.
-- Older messages go in at the start with `splice_list(path, 0, 0, rows)`. Scroll anchoring keeps the message the user reads in place, also at the very top (a browser keeps no anchor at offset 0; a virtual list does, so loading older messages never jumps).
+- Older messages go in at the start with `splice_list(path, 0, 0, rows)`. Scroll anchoring keeps the message the user reads in place, also at the very top (a browser keeps no anchor at offset 0; a list with `stick-to-end` does, so loading older messages never jumps).
 - A chat with few messages starts at the top. To keep them at the bottom, put the scroll container in a column and give the `repeat` `margin-top: auto`, or use `justify-content: flex-end` on the scroll container.
 
 ## A grid
@@ -234,7 +234,7 @@ Most of the first frame and of the heap of a virtual list is `set_list`: the fie
 | `onItemsRendered`, `rangeChanged` | `on-range` |
 | react-virtuoso `endReached`, `startReached` | `on-end-reached`, `on-start-reached` |
 | react-virtuoso `followOutput`, `initialTopMostItemIndex={last}` | `stick-to-end` |
-| react-virtuoso `firstItemIndex` (prepend without a jump) | nothing to do: scroll anchoring keeps the view |
+| react-virtuoso `firstItemIndex` (prepend without a jump) | nothing to do away from the top: scroll anchoring keeps the view; at the top with `stick-to-end` |
 | `GroupedVirtuoso`, sticky group headers | `sticky-field` |
 | `itemKey`, `getItemKey` | the row key of the list signal |
 | `content-visibility: auto` | the same, or a virtual list for a list from data |

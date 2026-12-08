@@ -1554,6 +1554,8 @@ fn rfSetWindowVisible(RfWindow, RfBool32) -> RfResult
 fn rfFocusWindow(RfWindow) -> RfResult
 fn rfSetWindowFullscreen(RfWindow, RfBool32) -> RfResult
 fn rfSetWindowMaximized(RfWindow, RfBool32) -> RfResult
+fn rfSetWindowZoom(RfWindow, float) -> RfResult
+fn rfGetWindowZoom(RfWindow, float*) -> RfResult
 enum RfHaptic
   RF_HAPTIC_SELECTION 0
   RF_HAPTIC_LIGHT 1

@@ -3792,6 +3792,8 @@ _SIGNATURES = {
     "rfFocusWindow": (RfResult, [RfWindow]),
     "rfSetWindowFullscreen": (RfResult, [RfWindow, RfBool32]),
     "rfSetWindowMaximized": (RfResult, [RfWindow, RfBool32]),
+    "rfSetWindowZoom": (RfResult, [RfWindow, ctypes.c_float]),
+    "rfGetWindowZoom": (RfResult, [RfWindow, ctypes.POINTER(ctypes.c_float)]),
     "rfPlayHaptic": (RfResult, [RfApp, ctypes.POINTER(RfHapticInfo)]),
     "rfPrepareHaptic": (RfResult, [RfApp, RfHaptic]),
     "rfSetPreventQuit": (RfResult, [RfApp, RfBool32]),
@@ -7860,6 +7862,20 @@ class Window:
         pass
         lib = self.lib
         return _ok(lib, None, lib.rfSetWindowMaximized(self.handle, maximized), "rfSetWindowMaximized")
+
+    def set_zoom(self, zoom):
+        """Make the window's content larger or smaller, as a browser's zoom: 1 is 100 %, 1.5 is 150 %. Taken in 0.25 to 5. The layout gets the window's size divided by the zoom, in CSS px (@media (width) follows), the frame is drawn at the window's scale times the zoom (@media (resolution) follows), and text is rasterized again at that scale, so it stays sharp. Input positions, the input method's caret and the screen reader's boxes are converted on the way. The focused node, or else the content at the top of the scroll container in the middle of the window, keeps its place. The app gives the keys (Ctrl +, Ctrl -, Ctrl 0) and keeps the zoom for the next start if it wants. The positions of RF_APP_EVENT_FILE_DROP stay in window units. (rfSetWindowZoom)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfSetWindowZoom(self.handle, zoom), "rfSetWindowZoom")
+
+    def get_zoom(self):
+        """The zoom of the window's content (rfSetWindowZoom): 1 is 100 %. (rfGetWindowZoom)"""
+        pass
+        lib = self.lib
+        pZoom = ctypes.c_float()
+        _ok(lib, None, lib.rfGetWindowZoom(self.handle, ctypes.byref(pZoom)), "rfGetWindowZoom")
+        return pZoom.value
 
     def set_material(self, material):
         """Ask the OS for a material behind a transparent window. The system gives the closest one it has, or none: RfWindowState.material says which. A window that is not transparent shows none. A root node with the CSS property window-material asks too; its wish goes to the window when it changes. (rfSetWindowMaterial)"""

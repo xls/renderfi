@@ -508,6 +508,44 @@ timeout = clock.timeout()  a timer only when nothing paces the window (see below
 
 There is no timer for animations. The display wakes the loop: see the next section.
 
+## Zoom: Ctrl +, Ctrl -, Ctrl 0
+
+`AppWindow::set_zoom(z)` makes the whole content of a window larger or smaller, as the zoom of a browser does. 1 is 100 %, 1.5 is 150 %. `AppWindow::zoom()` gives it back. In C it is `rfSetWindowZoom(window, zoom)` and `rfGetWindowZoom`.
+
+- **Layout.** The UI is laid out at the window's size divided by the zoom, in CSS px. At 150 % a window 1200 units wide is 800 CSS px wide, so `@media (max-width: ...)` rules see 800.
+- **Drawing.** The frame is drawn at the window's scale times the zoom (`AppWindow::css_scale()`), and `@media (resolution)` sees that scale. Text is laid out and rasterized again at the new scale: it stays sharp. It is not a stretched picture.
+- **Input.** Pointer, touch, wheel, pinch and drop positions are divided by the zoom before the UI sees them. The input method's caret, the boxes of autofill fields and the screen reader's boxes are multiplied by it before they go to the window. `AppWindow::to_window(x, y)` and `AppWindow::to_css(x, y)` convert points for your own code, for example the anchor of a popup window at a node.
+- **Scroll position.** The focused node, or else the content at the top of the scroll container in the middle of the window, stays where it was, as in a browser.
+- **Developer tools.** The tools over the app and the frame rate line zoom with it. Tools in their own windows do not.
+
+The zoom is taken in `rf_app::zoom::RANGE` (25 % to 500 %). `rf_app::zoom` also has the steps of the browsers (`STEPS`: 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200 %, with `step_in` and `step_out`) and their keys (`shortcut`). rf-app takes no keys for the zoom itself: the app decides. The showcase takes them before its widgets, so they also work in a text field:
+
+```rust
+// from: apps/showcase/src/lib.rs#zoom-keys
+        // Ctrl + (or Ctrl =), Ctrl - and Ctrl 0, also in a text field
+        if let Some(key) = rf_app::zoom::shortcut(&event) {
+            self.set_zoom(ui, key.apply(self.zoom));
+            return Vec::new();
+        }
+```
+
+and gives the zoom to its window:
+
+```rust
+// from: apps/showcase/src/app.rs#zoom-effect
+        // the window's content larger or smaller (the toolbar's - 100% +
+        // and the Ctrl keys): layout, text and input follow. The zoom is
+        // kept for the next start, next to the window's place.
+        if let Some(zoom) = zoom_to {
+            win.set_zoom(zoom);
+            if let Some(saved) = win.ui.show.saved() {
+                saved.set("zoom", &zoom.to_string());
+            }
+        }
+```
+
+rf-app does not keep the zoom for the next start: the showcase keeps it itself, with `SavedState::set`, and gives it back at the start. Tests: `crates/rf-app/tests/zoom.rs` and `apps/showcase/tests/zoom.rs`.
+
 ## The frame clock
 
 A window draws in step with its display. `rf_app::FrameClock` does it (one per window; `AppWindow` has one inside, and `rfRun` and `rfRenderWindow` of the C API use that):

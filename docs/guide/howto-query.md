@@ -72,11 +72,39 @@ fn a_query_fetches_once_and_shares_its_data() {
 ```
 
 - **Mount and unmount.** `use_query` is the mount of the component. The decision to fetch is made at the next poll. Keep the handle and call `client.unmount(handle)` when the screen goes, or give the query an owner token: `.owner(&ui.scope(node))` or `.owner(&router.signal())`. A query that nothing uses stays in the cache for its `gc_time`, then goes.
+- **A blocking API client.** An app whose API client blocks (it waits for its answer) wraps the call in `rf_query::blocking(&ctx.signal, move |_| api.call())`: the call runs on a worker thread, the UI thread goes on, and a test's `settle` waits for the thread:
+
+```rust
+// from: crates/rf-query/tests/query.rs#blocking
+#[test]
+fn a_blocking_api_call_runs_on_a_worker_thread() {
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    // an API client of the app that blocks until its answer comes
+    let (answer, inbox) = std::sync::mpsc::channel::<i64>();
+    let inbox = std::sync::Arc::new(std::sync::Mutex::new(inbox));
+    let count = Query::new("count", move |ctx: rf_query::QueryContext| {
+        let inbox = inbox.clone();
+        rf_query::blocking(&ctx.signal, move |_signal| {
+            let n = inbox.lock().unwrap().recv().map_err(|_| QueryError::new("no answer"))?;
+            Ok(Json::from(n))
+        })
+    });
+    let h = client.use_query("count", count);
+    client.poll(&mut ui);
+    // the UI thread goes on while the call waits
+    assert!(client.result(h).is_loading());
+    answer.send(42).unwrap();
+    assert!(client.settle(&mut ui));
+    assert_eq!(client.result(h).data, Some(Json::from(42)));
+}
+```
+
 - **Props that change.** A render with other options is `client.set_options(handle, query)`: a new key moves the use to that query. `client.set_enabled(handle, bool)` is `enabled: !!id`.
 
 ### 3. The markup reads the result
 
-A use at the path `todos` writes these signals: `todos.status` (`"pending"`, `"error"`, `"success"`), `todos.fetchStatus`, `todos.isPending`, `todos.isLoading`, `todos.isFetching`, `todos.isRefetching`, `todos.isSuccess`, `todos.isError`, `todos.isPaused`, `todos.isPlaceholderData`, `todos.isFetched`, `todos.failureCount`, `todos.dataUpdatedAt`, `todos.error.message`, `todos.error.status`, and the data:
+A use at the path `todos` writes these signals: `todos.status` (`"pending"`, `"error"`, `"success"`), `todos.fetchStatus`, `todos.isPending`, `todos.isLoading`, `todos.isFetching`, `todos.isRefetching`, `todos.isSuccess`, `todos.isError`, `todos.isPaused`, `todos.isQueued`, `todos.isPlaceholderData`, `todos.isFetched`, `todos.failureCount`, `todos.dataUpdatedAt`, `todos.error.message`, `todos.error.status`, and the data:
 
 - an object is a path for each field: `{user.data.name}`;
 - an array is a list for `<repeat>`. A row's key is the item's `id` (`.row_key("uuid")` for another field), its fields are the item's fields. A nested object is fields with dots (`{item.author.name}`), an array in an item is its length (`{item.tags.length}`);
@@ -211,6 +239,66 @@ fn settle(app: &mut TestApp<TodoScreen>) {
 
 The test in the same file (`a_screen_lists_pages_posts_optimistically_rolls_back_and_refreshes`) holds the mock server's answers to see the row before the answer, then lets them go and checks the rollback, the toast and the refresh.
 
+**Test each step alone.** A fake fetcher that answers at once ends in the same poll as the press: the mutation's answer, the rollback of `on_error` and the refetch of `on_settled` all land there. The optimistic row then never reaches the signals, and a test of a screen with no rollback at all passes too. `rf_query::testing::Gate` holds each answer until the test releases it by key: wrap the fetchers with `gate.query(..)` and `gate.mutation("name", ..)`, then see the optimistic row, release the mutation and see the rollback alone, release the refetch and see the end:
+
+```rust
+// from: crates/rf-query/tests/query.rs#optimistic-gate
+#[test]
+fn an_optimistic_row_and_its_rollback_each_reach_the_signals() {
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    // A gate holds each answer until the test lets it go. With fake fetchers
+    // that answer at once, the mutation's answer, its rollback and the
+    // refetch of on_settled all land in one poll: the optimistic row never
+    // reaches the signals, and a test without a rollback passes too.
+    let gate = Gate::new();
+    let server = Rc::new(RefCell::new(vec![Json::obj([("id", Json::from(1)), ("title", Json::from("Milk"))])]));
+    let s = server.clone();
+    let list = gate.query(move |_| {
+        let rows = Json::Arr(s.borrow().clone());
+        async move { Ok(rows) }
+    });
+    client.use_query("todos", Query::new("todos", list));
+    let add = Mutation::new(gate.mutation("add", |_todo| async { Err::<Json, _>(QueryError::status(500, "The server said no")) }))
+        .on_mutate(|qc, todo| {
+            qc.cancel_queries("todos");
+            let before = qc.get_query_data(&"todos".into()).cloned().unwrap_or_default();
+            let mut row = todo.clone();
+            row.set("id", "new");
+            qc.set_query_data("todos", |old| old.map(|d| Json::Arr([vec![row], d.items().to_vec()].concat())));
+            before
+        })
+        .on_error(|qc, _err, _todo, before| {
+            qc.set_query_data("todos", |_| Some(before.clone()));
+        })
+        .on_settled(|qc, _, _, _, _| qc.invalidate_queries("todos"));
+    let add = client.use_mutation("add", add);
+    client.poll(&mut ui);
+    gate.release("todos");
+    assert!(client.settle(&mut ui));
+    assert_eq!(ui.list_keys("todos.data"), ["1"]);
+
+    // 1. the press: the optimistic row is in the signals, the post waits
+    client.mutate(add, Json::obj([("title", Json::from("Tea"))]));
+    client.poll(&mut ui);
+    assert_eq!(ui.list_keys("todos.data"), ["new", "1"]);
+    assert_eq!(text(&ui, "todos.data.new.title"), "Tea");
+    assert_eq!(ui.data("add.isPending"), Some(&Value::Bool(true)));
+
+    // 2. the refusal: the rollback alone (the refetch of on_settled waits)
+    gate.release("add");
+    client.poll(&mut ui);
+    assert_eq!(ui.list_keys("todos.data"), ["1"]); // fails without on_error
+    assert_eq!(text(&ui, "add.error.message"), "The server said no");
+    assert_eq!(names(gate.waiting()), ["todos"]);
+
+    // 3. the refetch
+    gate.release("todos");
+    assert!(client.settle(&mut ui));
+    assert_eq!(ui.list_keys("todos.data"), ["1"]);
+}
+```
+
 ### 5. A `useInfiniteQuery` is a query with pages
 
 `Query::new(key, fetcher).infinite(initialPageParam, getNextPageParam)`. The fetcher reads the page from `ctx.page_param`. The data is `{ "pages": [...], "pageParams": [...] }`, as on the web, so `setQueryData` code that maps `old.pages` ports as it is. `fetch_next_page` while a fetch of the query is on its way does nothing, so a "load more" that fires twice loads one page. An invalidated infinite query reads all its pages again, in order:
@@ -252,6 +340,48 @@ fn an_infinite_query_pages_and_refetches_every_page() {
     assert_eq!(ui.data("feed.pageCount"), Some(&Value::Int(3)));
     assert_eq!(ui.data("feed.items.5.v"), Some(&Value::Int(2)));
     assert_eq!(client.get_query_data(&"feed".into()).unwrap().get("pageParams"), &Json::arr([0, 1, 2]));
+}
+
+// region: first-page
+#[test]
+fn a_field_of_the_first_page_is_a_signal() {
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    // each page says how many comments the thread has: data?.pages[0]?.total
+    let thread = Query::new("thread", |ctx: rf_query::QueryContext| {
+        let n = ctx.page_param.as_i64().unwrap_or(0);
+        async move { Ok(Json::obj([("items", Json::arr([n])), ("total", Json::from(12)), ("next", Json::from(n + 1))])) }
+    })
+    .infinite(0, |last, _, _| Some(last.get("next").clone()))
+    .items("items")
+    .first_page_field("total");
+    let h = client.use_infinite_query("thread", thread);
+    client.settle(&mut ui);
+    assert_eq!(ui.data("thread.total"), Some(&Value::Int(12)));
+    assert_eq!(client.result(h).first_page().map(|p| p.get("total")), Some(&Json::from(12)));
+}
+```
+
+A field of the first page (`data?.pages[0]?.total`) is `.first_page_field("total")`: the signal `<path>.total`. In code, `client.result(h).first_page()`.
+
+```rust
+// from: crates/rf-query/tests/query.rs#first-page
+#[test]
+fn a_field_of_the_first_page_is_a_signal() {
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    // each page says how many comments the thread has: data?.pages[0]?.total
+    let thread = Query::new("thread", |ctx: rf_query::QueryContext| {
+        let n = ctx.page_param.as_i64().unwrap_or(0);
+        async move { Ok(Json::obj([("items", Json::arr([n])), ("total", Json::from(12)), ("next", Json::from(n + 1))])) }
+    })
+    .infinite(0, |last, _, _| Some(last.get("next").clone()))
+    .items("items")
+    .first_page_field("total");
+    let h = client.use_infinite_query("thread", thread);
+    client.settle(&mut ui);
+    assert_eq!(ui.data("thread.total"), Some(&Value::Int(12)));
+    assert_eq!(client.result(h).first_page().map(|p| p.get("total")), Some(&Json::from(12)));
 }
 ```
 
@@ -311,6 +441,269 @@ fn the_cache_is_saved_and_restored_with_a_max_age_and_a_buster() {
 
 Only queries with data are saved; `.should_persist(|key| ...)` is `dehydrateOptions.shouldDehydrateQuery`. The saved text has the web's shape (`buster`, `timestamp`, `clientState.queries`). Call `client.save_now()` when the app quits, and `client.remove_persisted()` with `client.clear()` at a sign-out.
 
+### 7. Fetch what is on the screen first
+
+React Query starts every fetch at once. An app with many sections (a home screen of rails) may want a limit, and the sections on the screen first. `Defaults { max_fetches: Some(4), .. }` lets at most four query fetches run at once; the others wait (`isQueued` is true, and they count as fetching) and start by their `Priority`: the largest first, the oldest first among equals. `Priority::VISIBLE` (the default), `Priority::NEAR` and `Priority::LATER` are named; any number works (`Priority(5)`). A query's priority is the largest of its uses, and `client.set_priority(handle, p)` changes it while the fetch waits. Mutations never wait.
+
+Give each section's use its priority from an observer: `on-intersect="news.near"` with `intersect-margin="800px"` on the section ([observers](observers.md)), and the action calls `client.set_priority(news, Priority::NEAR)`; when it is in view, `Priority::VISIBLE`.
+
+```rust
+// from: crates/rf-query/tests/query.rs#priority
+#[test]
+fn fetches_wait_for_a_slot_and_start_by_priority() {
+    let mut ui = ui();
+    // at most one fetch at once
+    let mut client = QueryClient::with_defaults(Defaults { max_fetches: Some(1), ..Defaults::default() });
+    let gate = Gate::new();
+    let _rail = client.use_query("rail", held(&gate, "rail").priority(Priority::LATER));
+    let _news = client.use_query("news", held(&gate, "news").priority(Priority::NEAR));
+    let shows = client.use_query("shows", held(&gate, "shows").priority(Priority::LATER));
+    client.poll(&mut ui);
+    // the most urgent starts; the others wait in the queue, and say so
+    assert_eq!(names(gate.started()), ["news"]);
+    assert!(client.result(shows).is_queued && client.result(shows).is_fetching());
+    assert_eq!(ui.data("shows.isQueued"), Some(&Value::Bool(true)));
+    // the shows section scrolls into view while it waits (on-intersect)
+    client.set_priority(shows, Priority::VISIBLE);
+    gate.release("news");
+    client.poll(&mut ui);
+    assert_eq!(names(gate.started()), ["news", "shows"]);
+    gate.release("shows");
+    client.poll(&mut ui);
+    assert_eq!(names(gate.started()), ["news", "shows", "rail"]);
+    gate.release("rail");
+    assert!(client.settle(&mut ui));
+}
+```
+
+### 8. A screen that closes stops its fetches
+
+When the last use of a query unmounts (`client.unmount`, an owner token that ends, `set_options` with another key), a fetch of it that waits (for a slot, a retry or the network) is dropped, as React Query stops its retries. A fetch that runs goes on and fills the cache, unless `.cancel_on_unmount(true)` (or `Defaults::cancel_on_unmount`): then its future is dropped, its `ctx.signal` ends and its rf-net request stops, as React Query cancels a query function that read its `signal`. A fetch that a `fetch_query` promise waits for is kept.
+
+```rust
+// from: crates/rf-query/tests/query.rs#unmount
+#[test]
+fn a_screen_that_closes_drops_its_waiting_fetches_and_may_cancel_running_ones() {
+    let mut ui = ui();
+    let mut client = QueryClient::with_defaults(Defaults { max_fetches: Some(1), ..Defaults::default() });
+    let gate = Gate::new();
+    let feed = client.use_query("feed", held(&gate, "feed").cancel_on_unmount(true));
+    let more = client.use_query("more", held(&gate, "more"));
+    client.poll(&mut ui);
+    assert_eq!(names(gate.started()), ["feed"]);
+    // the screen closes: the waiting fetch goes, and the running one is
+    // cancelled (its signal ends, its rf-net request stops)
+    client.unmount(more);
+    client.unmount(feed);
+    assert!(gate.signal("feed").unwrap().is_cancelled());
+    assert_eq!(client.is_fetching(Filter::all()), 0);
+    client.poll(&mut ui);
+    assert_eq!(names(gate.started()), ["feed"]);
+    assert!(client.settle(&mut ui));
+    // without cancel_on_unmount a running fetch goes on and fills the cache
+    let other = client.use_query("other", held(&gate, "other"));
+    client.poll(&mut ui);
+    client.unmount(other);
+    assert!(!gate.signal("other").unwrap().is_cancelled());
+    gate.release("other");
+    client.poll(&mut ui);
+    assert_eq!(client.get_query_data(&"other".into()), Some(&Json::from("other")));
+    // a retry that waits is dropped too
+    let tries = Rc::new(Cell::new(0));
+    let t = tries.clone();
+    let broken = client.use_query("broken", Query::new("broken", move |_| {
+        t.set(t.get() + 1);
+        async { Err::<Json, _>(QueryError::new("down")) }
+    }));
+    client.poll(&mut ui);
+    assert_eq!(client.wake_at(), Some(1.0));
+    client.unmount(broken);
+    ui.set_time(1.0);
+    client.poll(&mut ui);
+    assert_eq!((tries.get(), client.wake_at()), (1, None));
+}
+```
+
+### 9. Results into an rf-store collection
+
+The signals of a use are the usual way to show a query. An app whose screens read a local [rf-store](data-store.md) (live queries with their own filters and sort, the data grid, a store that the old data layer filled) can keep it: give the query a `show` function that puts the result into a collection. `show` takes the place of the `<path>.data` signals; the status signals (`isPending`, `error.message` ...) are written as always. The writes go through the store's `Writer`, so they apply at the next `store.apply()` as one transaction. The function is small and belongs to the app, because it knows the collection's fields:
+
+```rust
+// from: crates/rf-query/tests/store.rs#to-store
+/// A `show` function for a query: each new result puts its items into a
+/// collection of the store, with the fields the collection has, and takes
+/// out the records that are not in the result any more. `items` names the
+/// array in the data ("" for data that is the array; for an infinite query
+/// the field of each page). The writes go through the store's `Writer`, so
+/// they apply at the next `store.apply()`, as one transaction.
+fn to_store(writer: rf_store::Writer, collection: &str, fields: &[&str], items: &str) -> impl Fn(&mut Ui, &str, &QueryResult) + 'static {
+    let (collection, items) = (collection.to_string(), items.to_string());
+    let fields: Vec<String> = fields.iter().map(|f| f.to_string()).collect();
+    let written: RefCell<HashSet<Key>> = RefCell::default();
+    move |_ui, _path, result| {
+        let Some(data) = &result.data else { return };
+        let pages: Vec<&Json> = if data.get("pages").is_null() { vec![data] } else { data.get("pages").items().iter().collect() };
+        let rows: Vec<&Json> = pages.iter().flat_map(|p| if items.is_empty() { p.items() } else { p.get(&items).items() }).collect();
+        let mut now = HashSet::new();
+        writer.write(|tx| {
+            for row in &rows {
+                let key = match row.get("id") {
+                    Json::Int(i) => Key::Int(*i),
+                    Json::Str(s) => Key::from(s.as_str()),
+                    _ => continue,
+                };
+                let values: Vec<(&str, Value)> = fields.iter().map(|f| (f.as_str(), rf_query::bind::value_of(row.get(f)))).collect();
+                tx.put(&collection, key.clone(), values);
+                now.insert(key);
+            }
+            for gone in written.borrow().difference(&now) {
+                tx.delete(&collection, gone.clone());
+            }
+        });
+        *written.borrow_mut() = now;
+    }
+}
+
+#[test]
+fn a_query_fills_a_store_collection() {
+    let mut store = Store::new();
+    store.define(Schema::new("todos").field("title", FieldKind::Text).field("done", FieldKind::Bool)).unwrap();
+    let open = store.live(&rf_store::Query::new("todos").filter(rf_store::Filter::eq("done", false)).sort("title")).unwrap();
+    let server = Rc::new(RefCell::new(Json::parse(r#"[{"id": 1, "title": "Milk", "done": false}, {"id": 2, "title": "Bread", "done": true}, {"id": 3, "title": "Eggs", "done": false}]"#).unwrap()));
+    let s = server.clone();
+    let todos = Query::new(query_key!["todos"], move |_| {
+        let answer = s.borrow().clone();
+        async move { Ok(answer) }
+    })
+    .show(to_store(store.writer(), "todos", &["title", "done"], ""));
+    let mut ui = Ui::new();
+    ui.set_time(0.0);
+    let mut client = QueryClient::new();
+    client.use_query("todos", todos);
+    // the app's loop: the client's poll, then the store's apply
+    client.settle(&mut ui);
+    store.apply();
+    assert_eq!(open.len(), 2);
+    // the status signals are written as always; the data is in the store
+    assert_eq!(ui.data("todos.isSuccess"), Some(&Value::Bool(true)));
+    assert_eq!(ui.data("todos.data"), None);
+    // the server changes: a refetch puts, patches and takes out records
+    *server.borrow_mut() = Json::parse(r#"[{"id": 1, "title": "Milk", "done": true}, {"id": 4, "title": "Tea", "done": false}]"#).unwrap();
+    client.invalidate_queries(query_key!["todos"]);
+    client.settle(&mut ui);
+    store.apply();
+    assert_eq!(store.count("todos"), 2);
+    let title = store.field("todos", "title").unwrap();
+    assert_eq!(open.read().iter().map(|r| r.text(title).to_string()).collect::<Vec<_>>(), ["Tea"]);
+    assert!(store.get("todos", &Key::Int(3)).is_none());
+}
+```
+
+Keep the mutations in rf-query (optimistic updates with `set_query_data` reach the store through the same `show`), and do not write the same collection from other code, or a refetch takes those records out.
+
+### 10. Reads that a CDN keeps
+
+"Optimistic update, then `invalidateQueries` on settled" assumes that the refetch reads the server's state after the write. When the reads are cached by a CDN or a proxy (`Cache-Control: s-maxage=..`), the refetch can get the list from before the write, and the new row goes away again, until the cache expires. The web app has the same bug; a port is the time to fix it.
+
+`client.keep_row(key, row, max_age)` keeps a row in the list of a query until a fetch brings a row with the same key field (`id`, or the query's `row_key`), or until `max_age` passes. The row is put at the start of the list now and into each fetched answer that does not have it yet. Call it in `on_success` with the server's row. The list is the data itself, the field `.items(..)` of the data, or for an infinite query that field of the first page.
+
+```rust
+// from: crates/rf-query/tests/query.rs#keep-row
+#[test]
+fn a_new_row_stays_until_the_cached_list_has_it() {
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    // the list as a CDN serves it (s-maxage): it lags behind the writes
+    let cdn = Rc::new(RefCell::new(vec![Json::obj([("id", Json::from(1)), ("title", Json::from("Milk"))])]));
+    let c = cdn.clone();
+    let h = client.use_query(
+        "todos",
+        Query::new("todos", move |_| {
+            let rows = Json::Arr(c.borrow().clone());
+            async move { Ok(rows) }
+        }),
+    );
+    // the server answers the post with the new row
+    let add = Mutation::new(|todo: Json| async move {
+        let mut row = todo;
+        row.set("id", 2);
+        Ok(row)
+    })
+    .on_success(|qc, row, _todo, _ctx| qc.keep_row("todos", row.clone(), Duration::from_secs(60)))
+    .on_settled(|qc, _, _, _, _| qc.invalidate_queries("todos"));
+    let add = client.use_mutation("add", add);
+    client.settle(&mut ui);
+    client.mutate(add, Json::obj([("title", Json::from("Tea"))]));
+    client.settle(&mut ui);
+    // the refetch came from the CDN's old copy, and the new row stays
+    assert_eq!(ui.list_keys("todos.data"), ["2", "1"]);
+    // the CDN catches up: its row takes the place of the kept one
+    cdn.borrow_mut().insert(0, Json::obj([("id", Json::from(2)), ("title", Json::from("Tea!"))]));
+    client.invalidate_queries("todos");
+    client.settle(&mut ui);
+    assert_eq!(text(&ui, "todos.data.2.title"), "Tea!");
+    // it is not kept any more: a list without it is shown as it is
+    cdn.borrow_mut().remove(0);
+    client.refetch(h);
+    client.settle(&mut ui);
+    assert_eq!(ui.list_keys("todos.data"), ["1"]);
+    // a kept row goes after its max age too
+    client.keep_row("todos", Json::obj([("id", Json::from(3)), ("title", Json::from("Rice"))]), Duration::from_secs(60));
+    client.poll(&mut ui);
+    assert_eq!(ui.list_keys("todos.data"), ["3", "1"]);
+    ui.set_time(61.0);
+    client.refetch(h);
+    client.settle(&mut ui);
+    assert_eq!(ui.list_keys("todos.data"), ["1"]);
+}
+```
+
+Another way: no refetch at all after a write. Put the server's answer into the cache with `set_query_data` (the web app's comments do that), and invalidate only the reads that the CDN does not keep.
+
+### 11. One idempotency key per write
+
+A web app that sends an `Idempotency-Key` with its writes keeps one key per intent (a hook like `useIntentKey`): a second press, or a retry after no answer, of the same write sends the same key, so the server does the write once and replays its first answer. `rf_query::IntentKey` is that: `intent.key(&input)` in the mutation's fetcher gives the same key for the same input until the write settles, and `intent.settle(err)` in `on_settled` lets the key go after a success or a refusal. After an answer that was lost (no answer, a timeout, 408, a 5xx, a 409 `IN_PROGRESS`: `rf_query::answer_lost`) it keeps the key, so the retry cannot write twice:
+
+```rust
+// from: crates/rf-query/tests/query.rs#intent
+#[test]
+fn a_write_keeps_its_idempotency_key_until_its_answer_is_known() {
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    let gate = Gate::new();
+    // what the server saw: the Idempotency-Key header of each post
+    let sent = Rc::new(RefCell::new(Vec::<String>::new()));
+    let answers = Rc::new(RefCell::new(vec![Err(QueryError::status(503, "busy")), Ok(Json::from("posted")), Err(QueryError::status(400, "too long")), Ok(Json::from("posted"))]));
+    // const intent = useIntentKey(); useMutation({ mutationFn: body => post(body, intent.header(body)), onSettled: (_, e) => intent.settle(e) })
+    let intent = rf_query::IntentKey::new();
+    let (i, s, a) = (intent.clone(), sent.clone(), answers.clone());
+    let post = Mutation::new(gate.mutation("post", move |body: Json| {
+        s.borrow_mut().push(i.key(&body)); // .header("Idempotency-Key", &key) on the request
+        let answer = a.borrow_mut().remove(0);
+        async move { answer }
+    }))
+    .on_settled({
+        let intent = intent.clone();
+        move |_qc, _data, err, _body, _ctx| intent.settle(err)
+    });
+    let post = client.use_mutation("post", post);
+    let mut send = |body: &str| {
+        client.mutate(post, Json::obj([("body", Json::from(body))]));
+        gate.release_all();
+        client.settle(&mut ui);
+    };
+    send("Nice!"); // 503: the answer was lost, the post may have landed
+    send("Nice!"); // the retry sends the same key: the server replays its answer
+    send("Too long text"); // a refusal: the key goes
+    send("Too long text"); // so the next try is a new write
+    let sent = sent.borrow();
+    assert_eq!(sent[0], sent[1]);
+    assert_ne!(sent[1], sent[2]);
+    assert_ne!(sent[2], sent[3]);
+    assert!(!intent.is_held());
+}
+```
+
 ## React Query → rf-query
 
 | React Query | rf-query |
@@ -320,6 +713,7 @@ Only queries with data are saved; `.should_persist(|key| ...)` is `dehydrateOpti
 | `queryKey: ["todos", id, { page }]` | `query_key!["todos", id, Json::obj([("page", Json::from(page))])]`; `"todos".into()` for one part. The order of an object's fields does not count |
 | `useQuery({ queryKey, queryFn })` | `client.use_query("todos", Query::new(key, fetcher))`; unmount: `client.unmount(h)` or `.owner(&token)` |
 | `queryFn: ({ queryKey, signal, pageParam }) => ...` | `move \|ctx: QueryContext\| async move { .. }`: `ctx.key`, `ctx.signal` (a `CancelToken`), `ctx.page_param` |
+| a `queryFn` around an API client that blocks (no web equivalent) | `rf_query::blocking(&ctx.signal, move \|_\| api.call())`: a worker thread |
 | `fetch(url).then(r => r.json())`, axios | `rf_query::fetch_json(&client, Request::get(url))`: a 4xx or 5xx is a `QueryError` with `status`, the body in `data` and its `message` |
 | `staleTime: 30_000`, `staleTime: Infinity` | `.stale_time(Duration::from_millis(30_000))`, `.stale_time(Duration::MAX)` |
 | `gcTime` (`cacheTime` in v4) | `.gc_time(d)` (5 minutes by default) |
@@ -338,6 +732,7 @@ Only queries with data are saved; `.should_persist(|key| ...)` is `dehydrateOpti
 | a key that changes with a prop | `client.set_options(h, query)` (or `client.set_key(h, key)` when the fetcher reads `ctx.key`) |
 | `useQueries({ queries })` | one `use_query` for each |
 | `useInfiniteQuery({ initialPageParam, getNextPageParam, getPreviousPageParam, maxPages })` | `Query::new(..).infinite(initial, \|last, pages, last_param\| ..).previous_page(..).max_pages(n)`, then `client.use_infinite_query(path, q)` |
+| `data?.pages[0]?.total` | `.first_page_field("total")` writes `<path>.total`; `result.first_page()` |
 | `data.pages.flatMap(p => p.items)` | `.items("items")` writes `<path>.items` |
 | `fetchNextPage()`, `fetchPreviousPage()`, `hasNextPage`, `isFetchingNextPage` | `client.fetch_next_page(h)`, `client.fetch_previous_page(h)`; the signals `hasNextPage`, `isFetchingNextPage` ... |
 | `useMutation({ mutationFn, mutationKey })` | `client.use_mutation("path", Mutation::new(\|vars\| ..).key(k))` |
@@ -355,6 +750,11 @@ Only queries with data are saved; `.should_persist(|key| ...)` is `dehydrateOpti
 | `queryClient.prefetchQuery`, `fetchQuery`, `ensureQueryData` | `client.prefetch_query(q)`, `client.fetch_query(q)` and `client.ensure_query_data(q)` (a `Promise`) |
 | `useIsFetching()`, `useIsMutating()` | `client.is_fetching(filter)`, `client.is_mutating(key)`; as signals: `client.status_signals("net")` writes `net.isFetching` and `net.isMutating` |
 | `queryClient.getQueryState(key).isInvalidated`, `isStale` | `client.is_stale(&key)` |
+| a limit of fetches at once, sections on the screen first (no React Query option) | `Defaults { max_fetches: Some(n), .. }`, `.priority(Priority::NEAR)`, `client.set_priority(h, p)`; `isQueued` |
+| cancel on unmount (`signal` read in the `queryFn`) | waiting fetches are always dropped; `.cancel_on_unmount(true)` or `Defaults::cancel_on_unmount` for running ones |
+| a list read through a CDN that lags behind a write (no React Query option) | `qc.keep_row(key, server_row, max_age)` in `on_success`, step 10 |
+| a local store fed by the server data (rf-store) | `.show(to_store(store.writer(), "todos", &["title"], ""))`, step 9 |
+| an `Idempotency-Key` per intent (`useIntentKey` of the app) | `let intent = IntentKey::new()`; `intent.key(&vars)` in the fetcher, `intent.settle(err)` in `on_settled`; `answer_lost(err)`, `new_key()` |
 | `persistQueryClient`, `PersistQueryClientProvider` | `client.persist(Persister::new(storage))` |
 | `createSyncStoragePersister({ storage, key, throttleTime })`, `createAsyncStoragePersister` | `Persister::new(rf_net::Storage::open("app")?).key(k).throttle(d)` |
 | `maxAge`, `buster`, `dehydrateOptions.shouldDehydrateQuery` | `.max_age(d)`, `.buster(s)`, `.should_persist(\|key\| ..)` |
@@ -397,7 +797,7 @@ fn a_failed_fetch_is_tried_again_with_backoff_on_the_ui_clock() {
 ```
 
 - With rf-testkit, put the client in your `Driver`: `frame` calls `client.poll(ui)`, `wake_at` returns `client.wake_at()`. After an action, call `client.settle(&mut app.ui)` and then `app.frame()` (the `settle` function of the screen above).
-- To see the state between a press and the answer, hold the answer: a mock handler that waits for the test (the `Server::hold` of `crates/rf-query/tests/screen.rs`), or a fetcher that returns a `Promise` the test resolves. Such a fetcher never settles by itself: use `client.poll` there.
+- To see the state between a press and the answer, hold the answer: wrap the fake fetchers with a `rf_query::testing::Gate` (step 4), or let a mock handler wait for the test (the `Server::hold` of `crates/rf-query/tests/screen.rs`). A held answer never settles by itself: release it before `client.settle`, or use `client.poll`. `gate.started()` lists the fetches in the order they started, `gate.waiting()` the ones held.
 - Run the tests: `cargo test --release -p rf-query`.
 
 ## Common mistakes

@@ -3,8 +3,9 @@
 
 use renderfi::{PageState, Ui, Value};
 use rf_query::{
-    Defaults, Filter, MemoryStorage, Mutation, NetworkMode, Persister, Query, QueryClient, QueryError, QueryKey, Refetch, Retry, keep_previous_data, query_key,
+    Defaults, Filter, MemoryStorage, Mutation, NetworkMode, Persister, Priority, Query, QueryClient, QueryError, QueryKey, Refetch, Retry, keep_previous_data, query_key,
 };
+use rf_query::testing::Gate;
 use rf_util::Json;
 use rf_util::promise::Promise;
 use std::cell::{Cell, RefCell};
@@ -444,6 +445,26 @@ fn an_infinite_query_pages_and_refetches_every_page() {
     assert_eq!(ui.data("feed.items.5.v"), Some(&Value::Int(2)));
     assert_eq!(client.get_query_data(&"feed".into()).unwrap().get("pageParams"), &Json::arr([0, 1, 2]));
 }
+
+// region: first-page
+#[test]
+fn a_field_of_the_first_page_is_a_signal() {
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    // each page says how many comments the thread has: data?.pages[0]?.total
+    let thread = Query::new("thread", |ctx: rf_query::QueryContext| {
+        let n = ctx.page_param.as_i64().unwrap_or(0);
+        async move { Ok(Json::obj([("items", Json::arr([n])), ("total", Json::from(12)), ("next", Json::from(n + 1))])) }
+    })
+    .infinite(0, |last, _, _| Some(last.get("next").clone()))
+    .items("items")
+    .first_page_field("total");
+    let h = client.use_infinite_query("thread", thread);
+    client.settle(&mut ui);
+    assert_eq!(ui.data("thread.total"), Some(&Value::Int(12)));
+    assert_eq!(client.result(h).first_page().map(|p| p.get("total")), Some(&Json::from(12)));
+}
+// endregion
 // endregion
 
 #[test]
@@ -580,3 +601,260 @@ impl ItemText for MemoryStorage {
         rf_query::PersistStorage::get_item(self, key).unwrap_or_default()
     }
 }
+
+/// A fetcher held by the gate that answers with its key's name.
+fn held(gate: &Gate, name: &str) -> Query {
+    Query::new(
+        name,
+        gate.query(|ctx: rf_query::QueryContext| {
+            let name = ctx.key.parts()[0].clone();
+            async move { Ok(name) }
+        }),
+    )
+}
+
+fn names(keys: Vec<QueryKey>) -> Vec<String> {
+    keys.iter().map(|k| k.parts()[0].as_str().unwrap_or("").to_string()).collect()
+}
+
+// region: priority
+#[test]
+fn fetches_wait_for_a_slot_and_start_by_priority() {
+    let mut ui = ui();
+    // at most one fetch at once
+    let mut client = QueryClient::with_defaults(Defaults { max_fetches: Some(1), ..Defaults::default() });
+    let gate = Gate::new();
+    let _rail = client.use_query("rail", held(&gate, "rail").priority(Priority::LATER));
+    let _news = client.use_query("news", held(&gate, "news").priority(Priority::NEAR));
+    let shows = client.use_query("shows", held(&gate, "shows").priority(Priority::LATER));
+    client.poll(&mut ui);
+    // the most urgent starts; the others wait in the queue, and say so
+    assert_eq!(names(gate.started()), ["news"]);
+    assert!(client.result(shows).is_queued && client.result(shows).is_fetching());
+    assert_eq!(ui.data("shows.isQueued"), Some(&Value::Bool(true)));
+    // the shows section scrolls into view while it waits (on-intersect)
+    client.set_priority(shows, Priority::VISIBLE);
+    gate.release("news");
+    client.poll(&mut ui);
+    assert_eq!(names(gate.started()), ["news", "shows"]);
+    gate.release("shows");
+    client.poll(&mut ui);
+    assert_eq!(names(gate.started()), ["news", "shows", "rail"]);
+    gate.release("rail");
+    assert!(client.settle(&mut ui));
+}
+// endregion
+
+// region: unmount
+#[test]
+fn a_screen_that_closes_drops_its_waiting_fetches_and_may_cancel_running_ones() {
+    let mut ui = ui();
+    let mut client = QueryClient::with_defaults(Defaults { max_fetches: Some(1), ..Defaults::default() });
+    let gate = Gate::new();
+    let feed = client.use_query("feed", held(&gate, "feed").cancel_on_unmount(true));
+    let more = client.use_query("more", held(&gate, "more"));
+    client.poll(&mut ui);
+    assert_eq!(names(gate.started()), ["feed"]);
+    // the screen closes: the waiting fetch goes, and the running one is
+    // cancelled (its signal ends, its rf-net request stops)
+    client.unmount(more);
+    client.unmount(feed);
+    assert!(gate.signal("feed").unwrap().is_cancelled());
+    assert_eq!(client.is_fetching(Filter::all()), 0);
+    client.poll(&mut ui);
+    assert_eq!(names(gate.started()), ["feed"]);
+    assert!(client.settle(&mut ui));
+    // without cancel_on_unmount a running fetch goes on and fills the cache
+    let other = client.use_query("other", held(&gate, "other"));
+    client.poll(&mut ui);
+    client.unmount(other);
+    assert!(!gate.signal("other").unwrap().is_cancelled());
+    gate.release("other");
+    client.poll(&mut ui);
+    assert_eq!(client.get_query_data(&"other".into()), Some(&Json::from("other")));
+    // a retry that waits is dropped too
+    let tries = Rc::new(Cell::new(0));
+    let t = tries.clone();
+    let broken = client.use_query("broken", Query::new("broken", move |_| {
+        t.set(t.get() + 1);
+        async { Err::<Json, _>(QueryError::new("down")) }
+    }));
+    client.poll(&mut ui);
+    assert_eq!(client.wake_at(), Some(1.0));
+    client.unmount(broken);
+    ui.set_time(1.0);
+    client.poll(&mut ui);
+    assert_eq!((tries.get(), client.wake_at()), (1, None));
+}
+// endregion
+
+// region: optimistic-gate
+#[test]
+fn an_optimistic_row_and_its_rollback_each_reach_the_signals() {
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    // A gate holds each answer until the test lets it go. With fake fetchers
+    // that answer at once, the mutation's answer, its rollback and the
+    // refetch of on_settled all land in one poll: the optimistic row never
+    // reaches the signals, and a test without a rollback passes too.
+    let gate = Gate::new();
+    let server = Rc::new(RefCell::new(vec![Json::obj([("id", Json::from(1)), ("title", Json::from("Milk"))])]));
+    let s = server.clone();
+    let list = gate.query(move |_| {
+        let rows = Json::Arr(s.borrow().clone());
+        async move { Ok(rows) }
+    });
+    client.use_query("todos", Query::new("todos", list));
+    let add = Mutation::new(gate.mutation("add", |_todo| async { Err::<Json, _>(QueryError::status(500, "The server said no")) }))
+        .on_mutate(|qc, todo| {
+            qc.cancel_queries("todos");
+            let before = qc.get_query_data(&"todos".into()).cloned().unwrap_or_default();
+            let mut row = todo.clone();
+            row.set("id", "new");
+            qc.set_query_data("todos", |old| old.map(|d| Json::Arr([vec![row], d.items().to_vec()].concat())));
+            before
+        })
+        .on_error(|qc, _err, _todo, before| {
+            qc.set_query_data("todos", |_| Some(before.clone()));
+        })
+        .on_settled(|qc, _, _, _, _| qc.invalidate_queries("todos"));
+    let add = client.use_mutation("add", add);
+    client.poll(&mut ui);
+    gate.release("todos");
+    assert!(client.settle(&mut ui));
+    assert_eq!(ui.list_keys("todos.data"), ["1"]);
+
+    // 1. the press: the optimistic row is in the signals, the post waits
+    client.mutate(add, Json::obj([("title", Json::from("Tea"))]));
+    client.poll(&mut ui);
+    assert_eq!(ui.list_keys("todos.data"), ["new", "1"]);
+    assert_eq!(text(&ui, "todos.data.new.title"), "Tea");
+    assert_eq!(ui.data("add.isPending"), Some(&Value::Bool(true)));
+
+    // 2. the refusal: the rollback alone (the refetch of on_settled waits)
+    gate.release("add");
+    client.poll(&mut ui);
+    assert_eq!(ui.list_keys("todos.data"), ["1"]); // fails without on_error
+    assert_eq!(text(&ui, "add.error.message"), "The server said no");
+    assert_eq!(names(gate.waiting()), ["todos"]);
+
+    // 3. the refetch
+    gate.release("todos");
+    assert!(client.settle(&mut ui));
+    assert_eq!(ui.list_keys("todos.data"), ["1"]);
+}
+// endregion
+
+// region: keep-row
+#[test]
+fn a_new_row_stays_until_the_cached_list_has_it() {
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    // the list as a CDN serves it (s-maxage): it lags behind the writes
+    let cdn = Rc::new(RefCell::new(vec![Json::obj([("id", Json::from(1)), ("title", Json::from("Milk"))])]));
+    let c = cdn.clone();
+    let h = client.use_query(
+        "todos",
+        Query::new("todos", move |_| {
+            let rows = Json::Arr(c.borrow().clone());
+            async move { Ok(rows) }
+        }),
+    );
+    // the server answers the post with the new row
+    let add = Mutation::new(|todo: Json| async move {
+        let mut row = todo;
+        row.set("id", 2);
+        Ok(row)
+    })
+    .on_success(|qc, row, _todo, _ctx| qc.keep_row("todos", row.clone(), Duration::from_secs(60)))
+    .on_settled(|qc, _, _, _, _| qc.invalidate_queries("todos"));
+    let add = client.use_mutation("add", add);
+    client.settle(&mut ui);
+    client.mutate(add, Json::obj([("title", Json::from("Tea"))]));
+    client.settle(&mut ui);
+    // the refetch came from the CDN's old copy, and the new row stays
+    assert_eq!(ui.list_keys("todos.data"), ["2", "1"]);
+    // the CDN catches up: its row takes the place of the kept one
+    cdn.borrow_mut().insert(0, Json::obj([("id", Json::from(2)), ("title", Json::from("Tea!"))]));
+    client.invalidate_queries("todos");
+    client.settle(&mut ui);
+    assert_eq!(text(&ui, "todos.data.2.title"), "Tea!");
+    // it is not kept any more: a list without it is shown as it is
+    cdn.borrow_mut().remove(0);
+    client.refetch(h);
+    client.settle(&mut ui);
+    assert_eq!(ui.list_keys("todos.data"), ["1"]);
+    // a kept row goes after its max age too
+    client.keep_row("todos", Json::obj([("id", Json::from(3)), ("title", Json::from("Rice"))]), Duration::from_secs(60));
+    client.poll(&mut ui);
+    assert_eq!(ui.list_keys("todos.data"), ["3", "1"]);
+    ui.set_time(61.0);
+    client.refetch(h);
+    client.settle(&mut ui);
+    assert_eq!(ui.list_keys("todos.data"), ["1"]);
+}
+// endregion
+
+// region: blocking
+#[test]
+fn a_blocking_api_call_runs_on_a_worker_thread() {
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    // an API client of the app that blocks until its answer comes
+    let (answer, inbox) = std::sync::mpsc::channel::<i64>();
+    let inbox = std::sync::Arc::new(std::sync::Mutex::new(inbox));
+    let count = Query::new("count", move |ctx: rf_query::QueryContext| {
+        let inbox = inbox.clone();
+        rf_query::blocking(&ctx.signal, move |_signal| {
+            let n = inbox.lock().unwrap().recv().map_err(|_| QueryError::new("no answer"))?;
+            Ok(Json::from(n))
+        })
+    });
+    let h = client.use_query("count", count);
+    client.poll(&mut ui);
+    // the UI thread goes on while the call waits
+    assert!(client.result(h).is_loading());
+    answer.send(42).unwrap();
+    assert!(client.settle(&mut ui));
+    assert_eq!(client.result(h).data, Some(Json::from(42)));
+}
+// endregion
+
+// region: intent
+#[test]
+fn a_write_keeps_its_idempotency_key_until_its_answer_is_known() {
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    let gate = Gate::new();
+    // what the server saw: the Idempotency-Key header of each post
+    let sent = Rc::new(RefCell::new(Vec::<String>::new()));
+    let answers = Rc::new(RefCell::new(vec![Err(QueryError::status(503, "busy")), Ok(Json::from("posted")), Err(QueryError::status(400, "too long")), Ok(Json::from("posted"))]));
+    // const intent = useIntentKey(); useMutation({ mutationFn: body => post(body, intent.header(body)), onSettled: (_, e) => intent.settle(e) })
+    let intent = rf_query::IntentKey::new();
+    let (i, s, a) = (intent.clone(), sent.clone(), answers.clone());
+    let post = Mutation::new(gate.mutation("post", move |body: Json| {
+        s.borrow_mut().push(i.key(&body)); // .header("Idempotency-Key", &key) on the request
+        let answer = a.borrow_mut().remove(0);
+        async move { answer }
+    }))
+    .on_settled({
+        let intent = intent.clone();
+        move |_qc, _data, err, _body, _ctx| intent.settle(err)
+    });
+    let post = client.use_mutation("post", post);
+    let mut send = |body: &str| {
+        client.mutate(post, Json::obj([("body", Json::from(body))]));
+        gate.release_all();
+        client.settle(&mut ui);
+    };
+    send("Nice!"); // 503: the answer was lost, the post may have landed
+    send("Nice!"); // the retry sends the same key: the server replays its answer
+    send("Too long text"); // a refusal: the key goes
+    send("Too long text"); // so the next try is a new write
+    let sent = sent.borrow();
+    assert_eq!(sent[0], sent[1]);
+    assert_ne!(sent[1], sent[2]);
+    assert_ne!(sent[2], sent[3]);
+    assert!(!intent.is_held());
+}
+// endregion

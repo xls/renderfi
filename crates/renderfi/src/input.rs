@@ -991,6 +991,13 @@ impl Ui {
         }
     }
 
+    /// The nearest scroll container (`overflow: scroll` or `auto`) at or
+    /// above `node`, after the last update. `None`: nothing around it
+    /// scrolls.
+    pub fn scroll_container(&self, node: NodeId) -> Option<NodeId> {
+        self.nearest_scroller(node)
+    }
+
     /// The nearest scroll container at or above `node`.
     fn nearest_scroller(&self, node: NodeId) -> Option<NodeId> {
         let mut cur = Some(node);

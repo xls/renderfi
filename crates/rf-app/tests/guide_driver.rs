@@ -88,6 +88,25 @@ fn the_score_comes_after_its_request() {
 // endregion: clock
 
 #[test]
+fn a_pending_state_needs_a_latency() {
+    use rf_util::{CancelToken, promise::spawn_blocking};
+    let mut phone = AppDriver::open(Device::iphone(), sign_in);
+    // region: pending
+    // the default latency is 0: held work runs at the next poll of the loop
+    let mut fast = spawn_blocking(&CancelToken::new(), |_| 42);
+    phone.run_frames(1);
+    assert_eq!(fast.try_take(), Some(Ok(42))); // done: its pending state was never seen
+    // to see a pending state (a spinner, a grey button), give the work a time first
+    phone.set_latency(Duration::from_millis(300));
+    let mut slow = spawn_blocking(&CancelToken::new(), |_| 42);
+    phone.run(0.2);
+    assert!(slow.try_take().is_none()); // still pending at 0.2 s
+    phone.run(0.1);
+    assert_eq!(slow.try_take(), Some(Ok(42)));
+    // endregion: pending
+}
+
+#[test]
 fn a_still_for_the_browser() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("guide-still");
     // region: still
