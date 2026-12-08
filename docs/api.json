@@ -2792,6 +2792,14 @@
       {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "maximized", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
+    {"kind": "function", "name": "rfSetWindowZoom", "group": "window", "method": "setZoom", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Make the window's content larger or smaller, as a browser's zoom: 1 is 100 %, 1.5 is 150 %. Taken in 0.25 to 5. The layout gets the window's size divided by the zoom, in CSS px (@media (width) follows), the frame is drawn at the window's scale times the zoom (@media (resolution) follows), and text is rasterized again at that scale, so it stays sharp. Input positions, the input method's caret and the screen reader's boxes are converted on the way. The focused node, or else the content at the top of the scroll container in the middle of the window, keeps its place. The app gives the keys (Ctrl +, Ctrl -, Ctrl 0) and keeps the zoom for the next start if it wants. The positions of RF_APP_EVENT_FILE_DROP stay in window units.", "params": [
+      {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "zoom", "type": "float", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetWindowZoom", "group": "window", "method": "getZoom", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": null, "doc": "The zoom of the window's content (rfSetWindowZoom): 1 is 100 %.", "params": [
+      {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pZoom", "type": "float*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
     {"kind": "enum", "name": "RfHaptic", "type": "int32_t", "doc": "A short feedback the user feels (rfPlayHaptic). The kinds of iOS; other systems play what is closest.", "values": [
       {"name": "RF_HAPTIC_SELECTION", "value": 0, "doc": "The selection moved to another value: a picker turned, a slider went a step, a toggle switched."},
       {"name": "RF_HAPTIC_LIGHT", "value": 1, "doc": "A light tap: something small snapped into place."},

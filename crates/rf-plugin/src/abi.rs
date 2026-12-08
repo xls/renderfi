@@ -5046,6 +5046,8 @@ pub type PFN_rfSetWindowVisible = unsafe extern "C" fn(RfWindow, RfBool32) -> Rf
 pub type PFN_rfFocusWindow = unsafe extern "C" fn(RfWindow) -> RfResult;
 pub type PFN_rfSetWindowFullscreen = unsafe extern "C" fn(RfWindow, RfBool32) -> RfResult;
 pub type PFN_rfSetWindowMaximized = unsafe extern "C" fn(RfWindow, RfBool32) -> RfResult;
+pub type PFN_rfSetWindowZoom = unsafe extern "C" fn(RfWindow, f32) -> RfResult;
+pub type PFN_rfGetWindowZoom = unsafe extern "C" fn(RfWindow, *mut f32) -> RfResult;
 pub type PFN_rfPlayHaptic = unsafe extern "C" fn(RfApp, *const RfHapticInfo) -> RfResult;
 pub type PFN_rfPrepareHaptic = unsafe extern "C" fn(RfApp, RfHaptic) -> RfResult;
 pub type PFN_rfSetPreventQuit = unsafe extern "C" fn(RfApp, RfBool32) -> RfResult;
@@ -5449,6 +5451,8 @@ pub struct Api {
     pub rfFocusWindow: PFN_rfFocusWindow,
     pub rfSetWindowFullscreen: PFN_rfSetWindowFullscreen,
     pub rfSetWindowMaximized: PFN_rfSetWindowMaximized,
+    pub rfSetWindowZoom: PFN_rfSetWindowZoom,
+    pub rfGetWindowZoom: PFN_rfGetWindowZoom,
     pub rfPlayHaptic: PFN_rfPlayHaptic,
     pub rfPrepareHaptic: PFN_rfPrepareHaptic,
     pub rfSetPreventQuit: PFN_rfSetPreventQuit,
@@ -5862,6 +5866,8 @@ impl Api {
             rfFocusWindow: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFocusWindow>(f("rfFocusWindow")?) },
             rfSetWindowFullscreen: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetWindowFullscreen>(f("rfSetWindowFullscreen")?) },
             rfSetWindowMaximized: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetWindowMaximized>(f("rfSetWindowMaximized")?) },
+            rfSetWindowZoom: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetWindowZoom>(f("rfSetWindowZoom")?) },
+            rfGetWindowZoom: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetWindowZoom>(f("rfGetWindowZoom")?) },
             rfPlayHaptic: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfPlayHaptic>(f("rfPlayHaptic")?) },
             rfPrepareHaptic: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfPrepareHaptic>(f("rfPrepareHaptic")?) },
             rfSetPreventQuit: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetPreventQuit>(f("rfSetPreventQuit")?) },

@@ -285,6 +285,8 @@ typedef struct RfPluginApi {
     PFN_rfFocusWindow rfFocusWindow;
     PFN_rfSetWindowFullscreen rfSetWindowFullscreen;
     PFN_rfSetWindowMaximized rfSetWindowMaximized;
+    PFN_rfSetWindowZoom rfSetWindowZoom;
+    PFN_rfGetWindowZoom rfGetWindowZoom;
     PFN_rfPlayHaptic rfPlayHaptic;
     PFN_rfPrepareHaptic rfPrepareHaptic;
     PFN_rfSetPreventQuit rfSetPreventQuit;
@@ -696,6 +698,8 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfFocusWindow = (PFN_rfFocusWindow)pContext->getProcAddress("rfFocusWindow", 13);
     rf_plugin_api.rfSetWindowFullscreen = (PFN_rfSetWindowFullscreen)pContext->getProcAddress("rfSetWindowFullscreen", 21);
     rf_plugin_api.rfSetWindowMaximized = (PFN_rfSetWindowMaximized)pContext->getProcAddress("rfSetWindowMaximized", 20);
+    rf_plugin_api.rfSetWindowZoom = (PFN_rfSetWindowZoom)pContext->getProcAddress("rfSetWindowZoom", 15);
+    rf_plugin_api.rfGetWindowZoom = (PFN_rfGetWindowZoom)pContext->getProcAddress("rfGetWindowZoom", 15);
     rf_plugin_api.rfPlayHaptic = (PFN_rfPlayHaptic)pContext->getProcAddress("rfPlayHaptic", 12);
     rf_plugin_api.rfPrepareHaptic = (PFN_rfPrepareHaptic)pContext->getProcAddress("rfPrepareHaptic", 15);
     rf_plugin_api.rfSetPreventQuit = (PFN_rfSetPreventQuit)pContext->getProcAddress("rfSetPreventQuit", 16);
@@ -1099,6 +1103,8 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfFocusWindow rf_plugin_api.rfFocusWindow
 #define rfSetWindowFullscreen rf_plugin_api.rfSetWindowFullscreen
 #define rfSetWindowMaximized rf_plugin_api.rfSetWindowMaximized
+#define rfSetWindowZoom rf_plugin_api.rfSetWindowZoom
+#define rfGetWindowZoom rf_plugin_api.rfGetWindowZoom
 #define rfPlayHaptic rf_plugin_api.rfPlayHaptic
 #define rfPrepareHaptic rf_plugin_api.rfPrepareHaptic
 #define rfSetPreventQuit rf_plugin_api.rfSetPreventQuit

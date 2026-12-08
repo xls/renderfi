@@ -1503,6 +1503,30 @@ pub unsafe extern "C" fn rfSetWindowMaximized(window: RfWindow, maximized: RfBoo
     })
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetWindowZoom(window: RfWindow, zoom: f32) -> RfResult {
+    guard(|| {
+        if !zoom.is_finite() || zoom <= 0.0 {
+            return fail(RF_ERROR_INVALID_ARGUMENT, format!("rfSetWindowZoom: the zoom is {zoom}; it must be more than 0"));
+        }
+        with_window(window, |aw, _| {
+            aw.set_zoom(zoom);
+            RF_SUCCESS
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfGetWindowZoom(window: RfWindow, pZoom: *mut f32) -> RfResult {
+    guard(|| {
+        let Some(out) = (unsafe { pZoom.as_mut() }) else { return crate::null_arg("pZoom") };
+        with_window(window, |aw, _| {
+            *out = aw.zoom();
+            RF_SUCCESS
+        })
+    })
+}
+
 /// The platform's haptic of an `RfHaptic`, or `None` for another value.
 fn haptic_of(haptic: RfHaptic) -> Option<pf::Haptic> {
     use pf::Haptic as H;

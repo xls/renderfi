@@ -45,6 +45,8 @@
 //!   the app, in a panel or in its own window, the layout editor, and the
 //!   socket of the inspection protocol (rf-inspect) for outside tools.
 //!   [`ProfilerFiles`] gives the profiler the desktop's file dialogs.
+//! - [`AppWindow::set_zoom`] ([`zoom`]): the window's content larger or
+//!   smaller, as a browser's zoom (Ctrl +, Ctrl -, Ctrl 0).
 //! - [`services`], [`wake_services`], [`parent_window`]: desktop services
 //!   (rf-services: file dialogs, notifications, single instance, opening
 //!   URLs) whose answers wake the event loop.
@@ -87,6 +89,7 @@ pub mod render_thread;
 mod run;
 #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
 mod web_text;
+pub mod zoom;
 #[cfg(target_os = "ios")]
 mod core_text;
 #[cfg(feature = "tools")]
@@ -309,6 +312,11 @@ pub struct AppWindow<U: WindowUi = Ui> {
     /// The last [`AppWindow::draw`] that drew gave the display a frame
     /// (the GPU did not leave it out).
     presented: bool,
+    /// The zoom of the content ([`AppWindow::set_zoom`]).
+    zoom: f32,
+    /// What keeps its place after a change of the zoom, until the next
+    /// layout.
+    anchor: Option<zoom::Anchor>,
 }
 
 /// How a window draws. [`AppOptions::from_env`] reads the environment, so
@@ -416,11 +424,68 @@ impl<U: WindowUi> AppWindow<U> {
             life,
             scheme_given: None,
             presented: false,
+            zoom: 1.0,
+            anchor: None,
         }
     }
 
     pub fn id(&self) -> pf::WindowId {
         self.window.id()
+    }
+
+    /// The zoom of the window's content, as a browser's zoom: 1 is 100 %.
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
+
+    /// Make the window's content larger or smaller, as a browser's zoom
+    /// does (1.5: 150 %). The layout gets the window's size divided by the
+    /// zoom, in CSS px (`@media (width)` follows), the frame is drawn at
+    /// the window's scale times the zoom (`@media (resolution)` follows),
+    /// and text is rasterized again at that scale, so it stays sharp. Input
+    /// positions, the input method's caret, the autofill fields and the
+    /// screen reader's boxes are converted on the way. The focused node,
+    /// or else the content at the top of the scroll container in the middle
+    /// of the window, keeps its place. Taken in [`zoom::RANGE`] (25 % to
+    /// 500 %). Draws again at the next [`AppWindow::draw`].
+    ///
+    /// The developer tools over the app and the frame rate line are part
+    /// of the content: they zoom too. Keeping the zoom for the next start
+    /// is the app's choice ([`SavedState`] can hold it). [`zoom::shortcut`]
+    /// gives the browser's keys, [`zoom::step_in`] and [`zoom::step_out`]
+    /// its steps.
+    pub fn set_zoom(&mut self, zoom: f32) {
+        let zoom = zoom::clamp(zoom);
+        if zoom == self.zoom {
+            return;
+        }
+        if self.anchor.is_none() {
+            let (w, h, _) = self.window.size();
+            self.anchor = zoom::Anchor::capture(self.ui.ui(), (w as f32 / self.zoom, h as f32 / self.zoom));
+        }
+        self.zoom = zoom;
+        self.force = true;
+        self.window.request_redraw();
+    }
+
+    /// A point of the UI (CSS px, as `Ui::screen_rect` gives) in window
+    /// units (logical pixels, as `WindowDesc` and `pf::Popup::anchor` take):
+    /// times the zoom. For a popup window at a node of the UI.
+    pub fn to_window(&self, x: f32, y: f32) -> (f32, f32) {
+        (x * self.zoom, y * self.zoom)
+    }
+
+    /// A point in window units (a position of a window event) in the CSS
+    /// px of the UI: divided by the zoom. [`AppWindow::event`] does this
+    /// for the events it gives the UI.
+    pub fn to_css(&self, x: f32, y: f32) -> (f32, f32) {
+        (x / self.zoom, y / self.zoom)
+    }
+
+    /// The scale the UI is drawn at: device pixels per CSS px, the
+    /// window's scale times the zoom.
+    pub fn css_scale(&self) -> f32 {
+        self.window.scale() * self.zoom
     }
 
     /// Gives one event to the UI and returns its actions: input, drags
@@ -441,6 +506,11 @@ impl<U: WindowUi> AppWindow<U> {
             }
             return Vec::new();
         }
+        // positions in the CSS px of the UI (the zoom): for the UI and for
+        // the add-ins over it, which zoom with it
+        let raw = event;
+        let zoomed = zoom::event(event, self.zoom);
+        let event = &*zoomed;
         // (the frame events of the window are the clock's, and the events
         // the add-ins take)
         if self.clock.event(self.id(), event) || event.window() != self.id() {
@@ -451,7 +521,7 @@ impl<U: WindowUi> AppWindow<U> {
             return self.ui.input(paste);
         }
         let editing = self.ui.ui().editing();
-        let actions = self.ui_event(event);
+        let actions = self.ui_event(event, raw);
         self.clipboard.serve(&mut self.window, self.ui.ui_mut());
         // a tap on a text field: text input goes on at once, not after the
         // next frame, so the web page can show the on-screen keyboard while
@@ -462,12 +532,13 @@ impl<U: WindowUi> AppWindow<U> {
         // field that is edited now.
         let moved = || self.window.takes_autofill() && self.ui.ui().editing() != editing;
         if matches!(event, pf::Event::Pointer { phase: pf::PointerPhase::Up, .. }) || moved() {
-            follow_text_input(self.ui.ui_mut(), &mut self.window);
+            follow_text_input(self.ui.ui_mut(), &mut self.window, self.zoom);
         }
         actions
     }
 
-    fn ui_event(&mut self, event: &pf::Event) -> Vec<Action> {
+    /// `event` with its positions in CSS px; `raw`: as the window gave it.
+    fn ui_event(&mut self, event: &pf::Event, raw: &pf::Event) -> Vec<Action> {
         match event {
             pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => {
                 self.force = true;
@@ -493,7 +564,8 @@ impl<U: WindowUi> AppWindow<U> {
                 // a drag inside the app that leaves the window goes on as a
                 // drag of the system: to the app's other windows, or other
                 // apps. The UI's drag ends with a cancel (its "drag-cancel").
-                if let pf::Event::PointerMoved { x, y, .. } = event
+                // (the window's edges are in window units)
+                if let pf::Event::PointerMoved { x, y, .. } = raw
                     && start_drag_out_of_window(self.ui.ui(), &mut self.window, *x, *y)
                 {
                     actions.extend(self.ui.input(Input::PointerCancel));
@@ -552,10 +624,15 @@ impl<U: WindowUi> AppWindow<U> {
             return false; // the display (or the render thread) is not ready for a frame
         }
         let (pw, ph) = self.window.physical_size();
-        let scale = self.window.scale();
+        // device pixels per CSS px: the window's, times the zoom
+        let scale = self.window.scale() * self.zoom;
+        let (w, h) = (pw as f32 / scale, ph as f32 / scale);
         let ui = self.ui.ui_mut();
         // before asking the UI: a window moved to another screen draws again
         follow_screen(ui, &self.window);
+        // (before the update: `@media (resolution)` sees a new zoom in the
+        // same frame)
+        ui.set_pixel_scale(scale);
         let platform = self.window.platform();
         // env(device-tilt-*): the sensor's last reading (the UI smooths it)
         if let Some(p) = &platform {
@@ -563,7 +640,14 @@ impl<U: WindowUi> AppWindow<U> {
         }
         // what the GPU found behind the glass of the last frames
         follow_glass(ui, &mut self.renderer);
-        let mut changed = ui.needs_render(pw as f32 / scale, ph as f32 / scale);
+        let mut changed = ui.needs_render(w, h);
+        // a new zoom: what was in view stays in view
+        if let Some(anchor) = self.anchor.take()
+            && anchor.restore(ui)
+        {
+            ui.needs_render(w, h);
+            changed = true;
+        }
         // the motion sensor runs only while a style reads the tilt
         if let Some(p) = &platform {
             p.want_device_tilt(self.window.id(), ui.device_tilt_wanted());
@@ -580,7 +664,7 @@ impl<U: WindowUi> AppWindow<U> {
                 note!("render failed: {e}");
             }
             rf_trace::zone!("app.follow");
-            follow_ui(ui, &mut self.window, &mut self.last_cursor);
+            follow_ui(ui, &mut self.window, &mut self.last_cursor, self.zoom);
         }
         self.clock.end(&mut self.window, &mut self.renderer, self.ui.ui(), drew);
         // a frame that the GPU could not show is drawn again, and so is
@@ -652,7 +736,8 @@ impl<U: WindowUi> AppWindow<U> {
         w.set_window(&self.title, self.focused);
         w.set_native(native_window(&self.window));
         if active {
-            w.set_geometry(self.window.screen_position(), self.window.scale());
+            // (the boxes of the tree are in CSS px: at the zoom's scale)
+            w.set_geometry(self.window.screen_position(), self.css_scale());
             w.update(self.ui.ui(), drew);
         }
     }
@@ -682,9 +767,9 @@ pub(crate) fn key_mods(key: &pf::Key, pressed: bool, mods: pf::Modifiers) -> Mod
 /// fills forms in (iOS, Android, the web), the form around the field comes before
 /// that (`Ui::autofill_form`): the system's own field for the edited one
 /// takes the keyboard then.
-fn follow_text_input(ui: &mut Ui, window: &mut pf::Window) {
+fn follow_text_input(ui: &mut Ui, window: &mut pf::Window, zoom: f32) {
     if window.takes_autofill() {
-        window.set_autofill(&ui.autofill_form());
+        window.set_autofill(&zoom::form(ui.autofill_form(), zoom));
     }
     // the UI kept a composition itself (its field lost the focus): the
     // input method drops its own, so it does not commit it a second time
@@ -699,11 +784,12 @@ fn follow_text_input(ui: &mut Ui, window: &mut pf::Window) {
 }
 
 /// After a window was drawn: its input method, cursor and warnings follow
-/// the UI.
-pub(crate) fn follow_ui(ui: &mut Ui, window: &mut pf::Window, last_cursor: &mut pf::CursorIcon) {
-    follow_text_input(ui, window);
+/// the UI. `zoom`: the window's ([`AppWindow::set_zoom`]); the caret's
+/// box goes to the window in window units.
+pub(crate) fn follow_ui(ui: &mut Ui, window: &mut pf::Window, last_cursor: &mut pf::CursorIcon, zoom: f32) {
+    follow_text_input(ui, window, zoom);
     if let Some(r) = ui.ime_area() {
-        window.set_ime_cursor_area(r.x, r.y, r.width, r.height);
+        window.set_ime_cursor_area(r.x * zoom, r.y * zoom, r.width * zoom, r.height * zoom);
     }
     let cursor = cursor_icon(ui);
     if cursor != *last_cursor {
@@ -1277,7 +1363,9 @@ impl Renderer {
     /// Render `ui` at `pw x ph` physical pixels and show it in `window`,
     /// with the pictures of the UI's add-ins ([`add_in`], the developer
     /// tools) on top. For the profiler (rf-trace) this is the end of a
-    /// frame.
+    /// frame. `scale`: device pixels per CSS px, the window's scale (times
+    /// the zoom of the content, [`AppWindow::set_zoom`]); the UI is laid
+    /// out at `pw / scale x ph / scale` CSS px.
     pub fn draw(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
         let drawn = {
             rf_trace::zone!("app.draw");
@@ -1337,7 +1425,11 @@ impl Renderer {
         // same). The tools over the app read the same values, so a banner
         // keeps out from under a phone's status bar.
         let (seconds, curve) = window.keyboard_slide();
-        let env = renderfi::CssEnv { safe_area: window.safe_area(), keyboard: window.keyboard_rect(), keyboard_slide: renderfi::KeyboardSlide { seconds, curve }, ..ui.css_env() };
+        // (window units in the CSS px of a zoomed UI: `scale` is the
+        // window's times the zoom, `AppWindow::set_zoom`)
+        let css = if scale > 0.0 { window.scale() / scale } else { 1.0 };
+        let to_css = |v: [f32; 4]| if css == 1.0 { v } else { v.map(|v| v * css) };
+        let env = renderfi::CssEnv { safe_area: to_css(window.safe_area()), keyboard: window.keyboard_rect().map(to_css), keyboard_slide: renderfi::KeyboardSlide { seconds, curve }, ..ui.css_env() };
         ui.set_css_env(env);
         for o in &mut overlays {
             o.ui.set_css_env(env);

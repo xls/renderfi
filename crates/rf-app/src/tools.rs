@@ -869,7 +869,7 @@ impl ToolWindow {
         if pf::log_enabled() {
             self.log_draw(ui, pw, ph, scale);
         }
-        follow_ui(ui, &mut self.window, &mut self.last_cursor);
+        follow_ui(ui, &mut self.window, &mut self.last_cursor, 1.0);
     }
 
     /// `RF_PLATFORM_LOG=1`: one line per picture of the window, to find
