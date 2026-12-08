@@ -6740,10 +6740,13 @@ pub(crate) enum NoImage {
 }
 
 /// True when `node` is a replaced element for the layout
-/// ([`L::LayoutTree::is_replaced`]): an image, an svg or a canvas.
+/// ([`L::LayoutTree::is_replaced`]): an image, an svg, or a canvas with a
+/// natural size (an HTML canvas: its `width` and `height`). A canvas of
+/// renderfi markup has none: it is a box the app draws in, and an `auto`
+/// size fills its block or its insets as any box's does.
 fn replaced(ctx: &Context, node: NodeId) -> bool {
     let reg = ctx.registry();
-    [reg.find(atoms::SVG), reg.find(atoms::IMAGE), reg.find(atoms::CANVAS)].into_iter().any(|t| is_kind(ctx, node, t))
+    is_kind(ctx, node, reg.find(atoms::SVG)) || is_kind(ctx, node, reg.find(atoms::IMAGE)) || (is_kind(ctx, node, reg.find(atoms::CANVAS)) && ratio_hints(ctx, node).is_some())
 }
 
 /// The `width` and `height` attributes of an HTML img, video or canvas
@@ -7037,18 +7040,19 @@ impl L::LayoutTree for &Adapter<'_> {
         blank && self.computed(node).is_some_and(|cs| cs.text.bits & (TextStyle::PRE_SPACES | TextStyle::BREAK_SPACES) == 0 && (cs.text.rare == 0 || cs.text.rare().text4 & rf_core::style::TextRare::KEEP_BREAKS == 0))
     }
 
-    /// Images, svg pictures and canvases (CSS replaced elements).
+    /// Images, svg pictures and HTML canvases (CSS replaced elements;
+    /// see [`replaced`]).
     fn is_replaced(&self, node: NodeId) -> bool {
         replaced(self.ctx, node)
     }
 
-    /// The replaced elements, and the form controls that are compressible
-    /// as they are (CSS Sizing 3, 5.2.2): text fields, textareas and
-    /// selects. With a percentage width they add nothing to the
+    /// The replaced elements, every canvas, and the form controls that
+    /// are compressible as they are (CSS Sizing 3, 5.2.2): text fields,
+    /// textareas and selects. With a percentage width they add nothing to the
     /// min-content width of their box, as in Chromium (a `width: 100%`
     /// select in a `1fr` grid cell).
     fn is_compressible(&self, node: NodeId) -> bool {
-        replaced(self.ctx, node) || is_kind(self.ctx, node, self.types.input) || is_kind(self.ctx, node, self.types.select)
+        replaced(self.ctx, node) || [self.ctx.registry().find(atoms::CANVAS), self.types.input, self.types.select].into_iter().any(|t| is_kind(self.ctx, node, t))
     }
 
     /// The matrix the node is drawn with (as `space3d::transform_box`):
