@@ -1,0 +1,8 @@
+# The port map: which port files follow which web files (rf-port changes).
+web ../web
+commit 3f2a9c1
+captures captures
+
+src/App.jsx                    ui/app.rfml src/app.rs @app
+src/components/TaskItem.jsx    ui/parts/task-item.rfml @tasks
+src/**/*.css                   ui/web/app.css

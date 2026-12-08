@@ -531,6 +531,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-port"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-widgets",
+]
+
+[[package]]
 name = "rf-profiler"
 version = "0.1.0"
 dependencies = [

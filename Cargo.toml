@@ -57,6 +57,7 @@ members = [
     "tools/rf-inspect",
     "tools/rf-inspect-ui",
     "tools/rf-intl-gen",
+    "tools/rf-port",
     "crates/rf-intl",
     "apps/modeler",
     "apps/modeler/crates/mesh",

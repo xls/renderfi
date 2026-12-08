@@ -1,0 +1,20 @@
+<!-- region: port -->
+<link rel="preset" href="html" bindings>
+<main class="app">
+  <header class="head">
+    <h1>Tasks</h1>
+    <p class="count">{count(tasks, "done")} of {tasks.length} done</p>
+  </header>
+  <form class="add" on-submit="add"><input type="text" placeholder="A new task" text={bind draft}><button>Add</button></form>
+  <show when={tasks.length === 0}>
+    <p class="empty">Nothing to do.</p>
+  </show>
+  <show when={!(tasks.length === 0)}>
+    <ul class="tasks">
+      <repeat each={tasks}>
+        <li class={item.done ? "task done" : "task"}><label><input type="checkbox" checked={bind item.done}><span class="title">{item.title}</span></label><show when={!!item.due}><small class="due">due {item.due}</small></show></li>
+      </repeat>
+    </ul>
+  </show>
+</main>
+<!-- endregion -->

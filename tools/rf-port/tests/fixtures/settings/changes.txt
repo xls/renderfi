@@ -1,0 +1,10 @@
+~ div.settings > section.group:nth(1) > h2.label.type-head  class +type-head  (and 1 more place like it)
+> div.settings > section.group:nth(2) > div.colours  moved to  div.settings > section.group:nth(1) > div.colours
+- div.settings > section.group:nth(2)  removed (5 elements)
+~ div.settings > section.group:nth(2) > button.row.row--go  class +row--go
++ div.settings > section.group:nth(2) > button.row.row--go > span.row-sub  added (1 element)
+      <span class="row-sub">A person on the team</span>
+~ div.settings > p.fine.type-line  class +type-line
++ div.settings > section.group:nth(3)  added (5 elements)
+      <section class="group"><h2 class="label type-head">Privacy</h2><button class="row row--go"><span class="row-label">Blocked people</span><span class="row-valu...
+2 added, 1 removed, 1 moved, 4 changed

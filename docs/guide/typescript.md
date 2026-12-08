@@ -62,6 +62,19 @@ What the numbers say:
   and keep the TypeScript for the logic around it. The port-web-app skill
   says when to do which.
 
+## What not to port to the interpreter
+
+Handlers in TypeScript are cheap: one runs once per event, and its writes cost a fraction of a millisecond (the table above). A React render model is not cheap. React runs a component's function again on each change of its state, builds a new tree of elements, and compares it with the last one. In QuickJS that is an interpreter building and comparing trees of objects on every change: on each key in a field, on each row that comes in, while a list scrolls. Pure computation in QuickJS is about ten times slower than in Rust (the loop in the table), and the objects it makes are work for its garbage collector.
+
+renderfi does that part natively. The markup is the tree, the signals say what changed, and only the nodes that read a changed signal are styled and laid out again. So:
+
+- **Do not run React, Preact or another virtual DOM in the host** to keep the components as they are. Port the JSX to markup and the state to signals ([port-web-app](../../.claude/skills/port-web-app/SKILL.md)); `rf-port rfml` does most of the markup ([Port a web app again when it changes](howto-port-by-diff.md)).
+- **Keep lists native.** A list is a `<repeat>` over a list signal. A script changes the rows that changed (adds, removes, writes a field of a row), and does not build the list again on each change. A long list is a virtual `<repeat>` ([virtual-lists.md](virtual-lists.md)).
+- **Keep derived values native.** What a component computed on each render (`useMemo`, a filter, a count) is an expression in the markup or a computed signal, not script that runs on each change.
+- **Keep per-frame work native.** No script per frame: no animation by hand, no scroll handler that sets styles, no timer at 60 Hz. CSS transitions and animations, motion values and native widgets do that.
+
+What stays TypeScript: the event handlers, reducers, validation, routing decisions, and the fetch calls with their JSON-to-signals code.
+
 ## Build and run
 
 ```sh

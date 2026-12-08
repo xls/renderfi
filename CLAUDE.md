@@ -21,6 +21,7 @@ Its main purpose: AI agents port HTML/CSS (React) web apps to native renderfi ap
 | video | `crates/rf-video` (the `<video>` element as a player; GStreamer on Linux, a built-in format everywhere), [docs/guide/video.md](docs/guide/video.md) |
 | script hosts | `examples/angelscript`, `examples/quickjs` (JavaScript and TypeScript, [docs/guide/typescript.md](docs/guide/typescript.md)), `examples/scripting/live_editor.h` (the live editor that both hosts share, `--live`) |
 | the website (www.renderfi.com) | `site/` (the landing page and the demos page; `site/apps.txt` lists the demos), built by `scripts/build_pages.sh` |
+| porting tools | `tools/rf-port` (`capture.mjs`: a DOM from the running web app in headless Chromium; `rf-port rfml`, `diff`, `changes`), [docs/guide/howto-port-by-diff.md](docs/guide/howto-port-by-diff.md) |
 | plugins | `crates/rf-plugin` (plugins in Rust), `include/renderfi/renderfi_plugin.h` (plugins in C), `examples/plugins`, [docs/guide/plugins.md](docs/guide/plugins.md) |
 
 ## Skills

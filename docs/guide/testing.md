@@ -2,7 +2,7 @@
 
 `rf-testkit` drives a renderfi app in tests the way a user drives it: it finds elements, clicks, types, drags, waits, and checks what the user would see. It is like Playwright, for renderfi.
 
-Everything runs headless. No window opens, nothing touches the desktop, the mouse or the clipboard. Input events go straight to the `Ui`, the clock is fake, and pictures come from the CPU renderer, which gives the same pixels on every machine. A test of a whole form runs in a few milliseconds. Pictures need the CPU renderer, which is off in a default build: rf-testkit turns it on (its default feature `cpu-renderer`), so a crate that has rf-testkit in its `[dev-dependencies]` gets it in its tests.
+Everything runs headless. No window opens, nothing touches the desktop, the mouse or the clipboard. Input events go straight to the `Ui`, the clock is fake, and pictures come from the CPU renderer, which gives the same pixels on every machine. Input that goes straight to the `Ui` skips the window's event path of the app: test the app's own loop as well, as [Through the window's event path](#through-the-windows-event-path) shows. A test of a whole form runs in a few milliseconds. Pictures need the CPU renderer, which is off in a default build: rf-testkit turns it on (its default feature `cpu-renderer`), so a crate that has rf-testkit in its `[dev-dependencies]` gets it in its tests.
 
 ```toml
 [dev-dependencies]
@@ -205,6 +205,128 @@ fn the_counter_counts() {
 ```
 
 `Widgets` and `Dock` are drivers already, and two drivers make one as a tuple: `TestApp<(Widgets, Dock)>`. The modeler's driver (`apps/modeler/tests/app/mod.rs`) adds the timeline; `apps/modeler/tests/smoke.rs` uses it to open a menu, type into a number field and drag a panel tab.
+
+## Through the window's event path
+
+`TestApp` and `Ui::input` give input to the UI and the actions to your code. A real app gets its input as platform events, through rf-app's `AppWindow` and the app's own loop. Some input comes only by that path: on iOS the system types into a field with an autofill name itself, and each key comes as `Event::Autofill`; a paste comes when the clipboard answers; a drag can end outside the window. A port shipped with a Continue button that stayed grey on an iPhone: its loop dropped the actions of that path, and its tests, which called the UI directly, could not see it.
+
+So test each screen of an app the way it runs, too: the app's state and actions in a `WindowUi`, in an `AppWindow` on the headless platform, with the loop of the app's `main`, and input as platform events (`Platform::inject`). Nothing opens: the headless platform has a virtual display.
+
+The UI and the app in one type, so the app takes its actions whatever path the input came by:
+
+```rust
+// from: crates/rf-app/tests/port_loop.rs#stage
+/// The port's state and its actions: what the React component's handlers did.
+#[derive(Default)]
+struct SignIn {
+    sent: Vec<String>,
+}
+
+impl SignIn {
+    /// True: the action was the app's.
+    fn action(&mut self, ui: &mut Ui, a: &Action) -> bool {
+        match &*a.name {
+            "signin.typed" => {
+                let email = ui.data("email").and_then(Value::as_str).unwrap_or("").to_string();
+                ui.set_data("complete", email.contains('@') && email.contains('.'));
+            }
+            "signin.next" => self.sent.push(ui.data("email").and_then(Value::as_str).unwrap_or("").to_string()),
+            _ => return false,
+        }
+        true
+    }
+}
+
+/// The UI and the app in one: the window gives every input to `input`,
+/// and the app takes its actions there, whatever path the input came by
+/// (a key, a tap, a paste, the system's autofill).
+struct Stage {
+    ui: Ui,
+    app: SignIn,
+}
+
+impl WindowUi for Stage {
+    fn ui(&self) -> &Ui {
+        &self.ui
+    }
+    fn ui_mut(&mut self) -> &mut Ui {
+        &mut self.ui
+    }
+    fn input(&mut self, input: Input) -> Vec<Action> {
+        let actions = self.ui.input(input);
+        actions.into_iter().filter(|a| !self.app.action(&mut self.ui, a)).collect()
+    }
+}
+```
+
+The window on the headless platform, and the turns of the loop:
+
+```rust
+// from: crates/rf-app/tests/port_loop.rs#open
+    /// The same window as the app opens, on the headless platform: a
+    /// virtual display (a frame every 8 ms) and a phone's size and scale.
+    fn open() -> Phone {
+        let mut ui = Ui::with_threads(1);
+        ui.set_data("email", "");
+        ui.set_data("complete", false);
+        let root = ui.load_markup(MARKUP).unwrap();
+        ui.set_root(root).unwrap();
+        let mut platform = pf::Platform::headless();
+        platform.set_virtual_clock(FRAME);
+        let desc = pf::WindowDesc { width: 393, height: 852, ..Default::default() };
+        let options = AppOptions { render_thread: false, ..AppOptions::default() };
+        let win = AppWindow::open_with(&mut platform, &desc, Stage { ui, app: SignIn::default() }, None, &options).unwrap();
+        platform.inject(pf::Event::Resized { window: win.id(), width: 393, height: 852, scale: 3.0 });
+        let mut phone = Phone { platform, win };
+        phone.turns(3);
+        phone
+    }
+
+    /// Turns of the app's loop, as its `main` runs them: the events of the
+    /// platform to the window, then a draw, then the next display frame.
+    fn turns(&mut self, n: usize) {
+        for _ in 0..n {
+            for event in self.platform.wait_events(Some(Duration::ZERO)) {
+                self.win.event(&event);
+            }
+            self.win.draw();
+            self.platform.advance_clock(FRAME);
+        }
+    }
+```
+
+Input as the platform gives it: a tap is two `PointerButton` events at the element's place on the screen, and the system's autofill is `Event::Autofill` with the field's whole text:
+
+```rust
+// from: crates/rf-app/tests/port_loop.rs#tap
+    /// A finger on the middle of an element: the platform's events, not `Ui::input`.
+    fn tap(&mut self, id: &str) {
+        let node = self.win.ui.ui.find(id).unwrap();
+        let r = self.win.ui.ui.screen_rect(node).unwrap();
+        let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+        let window = self.win.id();
+        let mods = pf::Modifiers::default();
+        self.platform.inject(pf::Event::PointerButton { window, x, y, button: pf::MouseButton::Left, pressed: true, mods });
+        self.platform.inject(pf::Event::PointerButton { window, x, y, button: pf::MouseButton::Left, pressed: false, mods });
+        self.turns(2);
+    }
+```
+
+```rust
+// from: crates/rf-app/tests/port_loop.rs#autofill
+    // On iOS the system's own field takes the keys of a field with an
+    // autofill name: each key comes as the field's whole text.
+    let window = phone.win.id();
+    let field = phone.win.ui.ui.find("email").unwrap().0;
+    let address = "ada@example.org";
+    for i in 1..=address.len() {
+        phone.platform.inject(pf::Event::Autofill { window, field, text: address[..i].into(), selection: Some((i, i)) });
+        phone.turns(1);
+    }
+    assert!(phone.continue_on(), "Continue stays grey");
+```
+
+The other platform events (`Key`, `Text`, `Pointer` with touch, `Wheel`, `Clipboard`, `Lifecycle`) are injected the same way. `crates/rf-app/tests/autofill.rs` checks what the window tells the system in return (`Window::autofill_log`).
 
 ## Recording a test
 
