@@ -18,7 +18,7 @@
   --rf-selection: #4a8cff55; --rf-selection-fg: #ffffff;
   --rf-tooltip: #2c2f36; --rf-tooltip-fg: #eceef2; --rf-tooltip-line: #ffffff1a;
   --rf-ok: #3fb950; --rf-warn: #d29922; --rf-danger: #e5534b;
-  --rf-radius: 4;
+  /* --rf-radius is not set here: the rules of the default look say `var(--rf-radius, 4)`, so a page that reads the variable with its own fallback keeps it */
   --rf-scrollbar-color: #ffffff66;
   /* the glass of menus, lists that pop up and toasts: a tint over a blur */
   --rf-glass: #26282dd9; --rf-glass-filter: blur(20px) saturate(1.5); --rf-glass-edge: inset 0 1px 0 #ffffff14;
