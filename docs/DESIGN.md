@@ -3719,6 +3719,13 @@ Goal: small text (11 to 13 px at scale 1 to 1.75) as crisp as the system's.
   Sans, 11 to 24 px, regular and bold, 1x and 2x): the ink of light and of
   dark text is within 1% of Chrome's in total. `Ui::set_text_contrast`
   (0 to 1, default 1) scales the correction; 0 is the plain coverage.
+- **Line boxes** (`rf_text` `line_metrics`), as Blink places the
+  baseline: the ascent and the descent are rounded to whole pixels
+  (SimpleFontData), and of the leading (the line height minus both) the
+  part above the text is half, rounded down to a whole pixel
+  (`CalculateLeadingSpace`); the rest goes below. The baseline is a whole
+  number of pixels under the top of its line, on the same row as in
+  Chrome (90 of 90 cases, 10 to 24 px, six line heights).
 - **x-height**: as FreeType's light hinting (`af_latin_metrics_scale_dim`),
   the top of round small letters plus 40/64 pixel is cut to a row, and all
   heights are fitted at the vertical scale that puts it there

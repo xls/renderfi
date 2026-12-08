@@ -468,7 +468,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `text-shadow` | shadows separated by commas (any number): `x y [blur] [color]`, or `none` | none | yes |
 | `font-style` | `normal`, `italic`, `oblique` | `normal` | yes |
 | `font-family` | a list of families: `sans`, `mono`, or names like `"Noto Serif", serif` (see [Fonts, emoji and other scripts](#fonts-emoji-and-other-scripts)) | `sans` | yes |
-| `line-height` | a multiple of `font-size`, like `1.25`, a length (`20px`), or `normal`: the height the font asks for (its ascent, descent and line gap, each rounded to whole pixels, as in browsers) | `1.25` (the HTML preset: `normal`) | yes |
+| `line-height` | a multiple of `font-size`, like `1.25`, a length (`20px`), or `normal`: the height the font asks for (its ascent, descent and line gap, each rounded to whole pixels, as in browsers). As in Chrome, the ascent and descent are whole pixels and the space above the text is half of what the line adds, rounded down to a whole pixel (the rest goes below), so the baseline is a whole number of pixels under the top of the line | `1.25` (the HTML preset: `normal`) | yes |
 | `text-align` | `start`, `center`, `end`, `left`, `right`, `justify`. `start` is left, or right for right-to-left text | `start` | yes |
 | `direction` | `ltr`, `rtl` (see [Right to left](#right-to-left)) | `ltr` | yes |
 | `unicode-bidi` | `normal`, `embed`, `isolate`, `bidi-override`, `plaintext` (for the text of a text node) | `normal` | no |

@@ -3178,11 +3178,14 @@ fn inline_corner(content: Rect, text: &TextStyle, at: &rf_text::InlinePos, b: Op
         false => (at.x + m.0, at.y + m.1),
     };
     // (in an anonymous item that is not on whole pixels, `page_pixels`:
-    // on whole pixels of the page, as an item of its own would be)
+    // on whole pixels of the page, as an item of its own would be. A half
+    // pixel goes down and right, also for a box above or left of the
+    // content box: a negative margin must not round the other way)
+    let whole = |v: f32| (v + 0.5).floor();
     if page_pixels {
-        return ((content.x + x).round(), (content.y + y).round());
+        return (whole(content.x + x), whole(content.y + y));
     }
-    (content.x + x.round(), content.y + y.round())
+    (content.x + whole(x), content.y + whole(y))
 }
 
 /// The box of an atomic inline as the lines of text `text` see it: in
