@@ -343,7 +343,7 @@ tabs.minimize tab-button { max-width: 240px; transition: max-width 400ms var(--r
   glass-refraction: var(--rf-glass-refraction); glass-edge: var(--rf-glass-bezel); glass-dispersion: var(--rf-glass-dispersion);
   glass-highlight: var(--rf-glass-highlight); glass-light-angle: var(--rf-glass-light-angle); glass-light-elevation: var(--rf-glass-light-elevation); glass-shade: var(--rf-glass-shade);
   glass-adapt: var(--rf-glass-adapt); glass-tint: var(--rf-glass-tint-large); glass-shadow: var(--rf-glass-shadow) }
-tooltip { border-radius: 8 }
+tooltip { border-radius: calc(var(--rf-radius, 10) * 8 / 10) }
 
 /* ---- chrome: menus and popovers ----------------------------------------------------
 
@@ -351,12 +351,12 @@ tooltip { border-radius: 8 }
    highlights inset from the edge; the titles of the menu bar light up as
    capsules. Popovers are round glass. */
 
-popup { padding: 6; border-radius: 14 }
-popup-item { height: 24; border-radius: 8 }
+popup { padding: 6; border-radius: calc(var(--rf-radius, 10) * 14 / 10) }
+popup-item { height: 24; border-radius: calc(var(--rf-radius, 10) * 8 / 10) }
 popup-separator { margin: 5 12 }
-menu { border-radius: 11 }
-native-popup, native-popup-details { border-radius: 10 }
-.popover, .command-palette { border-radius: 20 }
+menu { border-radius: calc(var(--rf-radius, 10) * 11 / 10) }
+native-popup, native-popup-details { border-radius: var(--rf-radius, 10) }
+.popover, .command-palette { border-radius: calc(var(--rf-radius, 10) * 2) }
 
 /* ---- chrome: dialogs, alerts and sheets -------------------------------------------
 
@@ -377,7 +377,7 @@ native-popup, native-popup-details { border-radius: 10 }
    radius of the panel is the radius of a button plus the padding, so the
    corners are concentric. */
 
-dialog.modal:has(> dialog-buttons):has(> dialog-message) { display: flex; min-width: 260; padding: 16; gap: 8; border-radius: 30; --rf-icon-size: 16 }
+dialog.modal:has(> dialog-buttons):has(> dialog-message) { display: flex; min-width: 260; padding: 16; gap: 8; border-radius: calc(var(--rf-radius, 10) * 3); --rf-icon-size: 16 }
 dialog.modal:has(> dialog-buttons):has(> dialog-message) > dialog-header { flex-direction: row; height: auto; margin: 0; gap: 0 }
 dialog.modal:has(> dialog-buttons):has(> dialog-message) > dialog-header > dialog-title { padding: 0; text-align: start; font-size: 13; font-weight: bold; line-height: 1.3 }
 dialog.modal:has(> dialog-buttons):has(> dialog-message) > dialog-header > dialog-close { display: none }
@@ -387,12 +387,12 @@ dialog.modal:has(> dialog-buttons):has(> dialog-message) > dialog-header > dialo
 dialog.modal:has(> dialog-buttons):has(> dialog-message) > .dialog-icon { order: -1; width: 64; height: 64; margin: 0 0 4 0; align-self: flex-start }
 dialog.modal:has(> dialog-buttons):has(> dialog-message) > dialog-message { font-size: 11; line-height: 1.35; color: var(--rf-alert-message) }
 /* a window keeps its close button: the larger dot of macOS 26 */
-dialog-close { width: 14; height: 14; border-radius: 7 }
+dialog-close { width: 14; height: 14; border-radius: calc(var(--rf-radius, 10) * 7 / 10) }
 
 dialog-buttons { gap: 8; margin: 8 0 0 0 }
 dialog-buttons > dialog-button { flex: 1 1 0; min-width: 0 }
 dialog-buttons:has(> dialog-button:nth-child(3)) { flex-direction: column-reverse; align-items: stretch }
-dialog-buttons:has(> dialog-button:nth-child(3)) > dialog-button { flex: 0 0 auto; border-radius: 10 }
+dialog-buttons:has(> dialog-button:nth-child(3)) > dialog-button { flex: 0 0 auto; border-radius: var(--rf-radius, 10) }
 dialog-button {
   height: 28; padding: 0 14; border-radius: 14; font-size: 13; line-height: 28px; background-color: var(--rf-alert-button); background-gradient-to: none;
   color: var(--rf-alert-button-fg); box-shadow: var(--rf-alert-button-edge);
@@ -415,7 +415,7 @@ dialog-button.destructive { color: var(--rf-danger) }
 .dialog-input:focus { box-shadow: var(--rf-alert-field-edge), 0 0 0 3px var(--rf-focus-ring) }
 
 /* a sheet: a drawer that is modal floats inset from the window, round */
-drawer.modal { margin: 8; border-radius: 22; max-height: calc(100% - 16px) }
+drawer.modal { margin: 8; border-radius: calc(var(--rf-radius, 10) * 22 / 10); max-height: calc(100% - 16px) }
 drawer.modal[side=top], drawer.modal[side=bottom] { max-width: calc(100% - 16px); max-height: 85% }
 
 /* ==== the rest ================================================================== */
@@ -649,10 +649,10 @@ toast.closing > * { opacity: 0; transition: opacity var(--rf-glass-out) ease-in 
 /* A row is a capsule inside the view: a margin at each side and round
    ends. The twirl is a chevron, as in the sidebars of macOS 26. */
 tree-view { row-height: 24 }
-tree-row { left: 6; right: 6; padding: 0 6 0 4; border-radius: 7 }
+tree-row { left: 6; right: 6; padding: 0 6 0 4; border-radius: calc(var(--rf-radius, 10) * 7 / 10) }
 tree-row:hover { background-color: var(--rf-tree-hover) }
 tree-row.selected, tree-row.active { background-color: var(--rf-selection); color: var(--rf-selection-fg) }
-tree-row.drop-into { border-radius: 7 }
+tree-row.drop-into { border-radius: calc(var(--rf-radius, 10) * 7 / 10) }
 tree-twirl { --rf-icon-size: 12;
   icon: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 L8 6 L4.5 9.5"/></svg>' }
 tree-row.open tree-twirl {
@@ -661,11 +661,11 @@ tree-row.open tree-twirl {
 accordion-arrow, .prop-twirl { --rf-icon-size: 10; icon: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 L6 8 L9.5 4.5"/></svg>' }
 tree-columns { background-color: transparent; box-shadow: inset 0 -0.5px 0 var(--rf-grid-line) }
 tree-column-grip:hover { background-color: var(--rf-line) }
-tree-rename { border-radius: 5 }
+tree-rename { border-radius: calc(var(--rf-radius, 10) * 0.5) }
 /* The sidebar (the class `sidebar`): a pane of glass that floats inside
    the window, its corners rounded to match the window's. In a sidebar the
    selection is a neutral capsule and the icon takes the accent color. */
-.sidebar { margin: 8; border-radius: 18; background-color: if(style(--rf-glass-is-clear: 1): var(--rf-glass-dim); else: var(--rf-sidebar-liquid)); backdrop-filter: var(--rf-sheet-filter);
+.sidebar { margin: 8; border-radius: calc(var(--rf-radius, 10) * 18 / 10); background-color: if(style(--rf-glass-is-clear: 1): var(--rf-glass-dim); else: var(--rf-sidebar-liquid)); backdrop-filter: var(--rf-sheet-filter);
   material: liquid-glass; glass-refraction: var(--rf-glass-refraction); glass-edge: var(--rf-glass-bezel); glass-dispersion: var(--rf-glass-dispersion);
   glass-highlight: var(--rf-glass-highlight); glass-light-angle: var(--rf-glass-light-angle); glass-light-elevation: var(--rf-glass-light-elevation); glass-shade: var(--rf-glass-shade);
   glass-adapt: var(--rf-glass-adapt); glass-tint: var(--rf-glass-tint-large); glass-shadow: var(--rf-glass-shadow) }
@@ -680,21 +680,21 @@ tree-rename { border-radius: 5 }
 /* The data grid paints in code: its look is the variables above (rows of
    24, stripes, no lines between cells, a selection with round corners).
    Its cell editor and the rows of the property grid follow. */
-.grid-editor { border-radius: 6 }
-prop-category { border-radius: 7 }
-prop-row.group { border-radius: 7 }
-accordion-header { border-radius: 7 }
+.grid-editor { border-radius: calc(var(--rf-radius, 10) * 6 / 10) }
+prop-category { border-radius: calc(var(--rf-radius, 10) * 7 / 10) }
+prop-row.group { border-radius: calc(var(--rf-radius, 10) * 7 / 10) }
+accordion-header { border-radius: calc(var(--rf-radius, 10) * 7 / 10) }
 
 /* ---- data and input: popup button, combo box, the lists they open ------------ */
 
 /* The popup button of macOS 26: a rounded box (a capsule only in the
    large sizes) with the up-down chevron in the text color, no colored
    cap. Its list is the glass of menus. */
-select { height: var(--rf-select-height, 22); padding: 0 4 0 10; border-radius: 6 }
+select { height: var(--rf-select-height, 22); padding: 0 4 0 10; border-radius: calc(var(--rf-radius, 10) * 6 / 10) }
 select::part(arrow) { width: 14; height: 14; border-radius: 0; background-color: transparent; background-gradient-to: none; color: var(--rf-muted) }
 [dir=rtl] select { padding: 0 10 0 4 }
 combo-box { padding: 0 4 0 0 }
-combo-box::part(arrow) { border-radius: 5; background-color: transparent; background-gradient-to: none; color: var(--rf-muted) }
+combo-box::part(arrow) { border-radius: calc(var(--rf-radius, 10) * 0.5); background-color: transparent; background-gradient-to: none; color: var(--rf-muted) }
 combo-arrow:hover { background-color: var(--rf-hover); color: var(--rf-fg) }
 
 /* ---- data and input: text fields, search field, stepper ---------------------- */
@@ -703,19 +703,19 @@ combo-arrow:hover { background-color: var(--rf-hover); color: var(--rf-fg) }
    focus ring (Harbor's, 3 points of the accent color) follows the
    corners. In a tool bar the search field is a capsule of glass. */
 combo-box, date-picker, time-picker, number-field, password-field, input, color-hex, prop-search, tree-rename,
-.dialog-input, .prop-input { border-radius: 6 }
-textarea { border-radius: 7; padding: 5 8 }
+.dialog-input, .prop-input { border-radius: calc(var(--rf-radius, 10) * 6 / 10) }
+textarea { border-radius: calc(var(--rf-radius, 10) * 7 / 10); padding: 5 8 }
 input { padding: 3 8 }
-search-field { height: 22; padding: 0 4 0 7; border-radius: 6 }
+search-field { height: 22; padding: 0 4 0 7; border-radius: calc(var(--rf-radius, 10) * 6 / 10) }
 toolbar search-field { height: 28; border-radius: 14; backdrop-filter: var(--rf-bar-filter); background-color: if(style(--rf-glass-is-clear: 1): var(--rf-glass-dim); else: var(--rf-bar-liquid));
   material: liquid-glass; glass-refraction: var(--rf-glass-refraction); glass-edge: var(--rf-glass-bezel); glass-profile: var(--rf-glass-capsule); glass-dispersion: var(--rf-glass-dispersion);
   glass-highlight: var(--rf-glass-highlight); glass-light-angle: var(--rf-glass-light-angle); glass-light-elevation: var(--rf-glass-light-elevation); glass-shade: var(--rf-glass-shade);
   glass-adapt: var(--rf-glass-adapt); glass-tint: var(--rf-glass-tint-small); glass-shadow: var(--rf-glass-shadow) }
 search-clear { border-radius: 9 }
-number-arrow { border-radius: 5; box-shadow: var(--rf-button-edge) }
-date-button { border-radius: 5 }
-time-segment { border-radius: 4 }
-time-segment.focused { border-radius: 4 }
+number-arrow { border-radius: calc(var(--rf-radius, 10) * 0.5); box-shadow: var(--rf-button-edge) }
+date-button { border-radius: calc(var(--rf-radius, 10) * 0.5) }
+time-segment { border-radius: calc(var(--rf-radius, 10) * 4 / 10) }
+time-segment.focused { border-radius: calc(var(--rf-radius, 10) * 4 / 10) }
 
 /* ---- data and input: checkbox, radio, switch ----------------------------------- */
 
@@ -723,7 +723,7 @@ time-segment.focused { border-radius: 4 }
    The switch of macOS 26 is the one of iOS: wider, an oval track and a
    knob that is a capsule; held, the knob becomes a drop of glass. */
 checkbox, radio { height: 20 }
-check-box { width: 16; height: 16; border-radius: 5.5 }
+check-box { width: 16; height: 16; border-radius: calc(var(--rf-radius, 10) * 5.5 / 10) }
 checkbox::part(mark) { width: 12; height: 12 }
 radio-circle { width: 16; height: 16; border-radius: 8 }
 radio-dot { width: 6; height: 6; border-radius: 3 }
@@ -745,8 +745,8 @@ toggle:active toggle-knob { background-color: var(--rf-knob-liquid);
    track with round ends; held, it grows and is a lens of glass that shows
    the track under it. */
 slider { height: 20 }
-slider-track { height: 6; border-radius: 3 }
-slider-fill { border-radius: 3 }
+slider-track { height: 6; border-radius: calc(var(--rf-radius, 10) * 3 / 10) }
+slider-fill { border-radius: calc(var(--rf-radius, 10) * 3 / 10) }
 slider-rail { right: 24 }
 slider-thumb { top: 2; bottom: 2; width: 24; border-radius: 8; background-color: var(--rf-knob); box-shadow: var(--rf-knob-edge);
   transition: transform 150ms ease-out, glass-glow var(--rf-glass-glow-time) ease-out }
@@ -760,8 +760,8 @@ slider:focus-visible slider-thumb { box-shadow: var(--rf-knob-edge), 0 0 0 3px v
 /* ---- data and input: progress and spinner ---------------------------------------- */
 
 /* a bar with round ends; the spinner is Harbor's */
-progress { height: 6; border-radius: 3 }
-progress-fill { border-radius: 3 }
+progress { height: 6; border-radius: calc(var(--rf-radius, 10) * 3 / 10) }
+progress-fill { border-radius: calc(var(--rf-radius, 10) * 3 / 10) }
 
 /* ---- data and input: scroll bars --------------------------------------------------- */
 
@@ -772,12 +772,12 @@ progress-fill { border-radius: 3 }
 
 /* The color well is a rounded box with the color inside; the calendar
    has round days. The popups are the glass of menus. */
-color-picker { height: 22; padding: 3; border-radius: 6 }
-color-swatch { border-radius: 3.5 }
-color-sv, color-hue { border-radius: 8 }
+color-picker { height: 22; padding: 3; border-radius: calc(var(--rf-radius, 10) * 6 / 10) }
+color-swatch { border-radius: calc(var(--rf-radius, 10) * 3.5 / 10) }
+color-sv, color-hue { border-radius: calc(var(--rf-radius, 10) * 8 / 10) }
 color-cursor.sv { width: 14; height: 14; margin: -7 0 0 -7; border-radius: 7; border-width: 2.5 }
 color-cursor.hue { height: 8; margin: -4 0 0 0; border-radius: 4; border-width: 2 }
-calendar-nav, calendar-today { border-radius: 8 }
+calendar-nav, calendar-today { border-radius: calc(var(--rf-radius, 10) * 8 / 10) }
 
 /* ---- data and input: dock, panels, splitters ------------------------------------------ */
 
@@ -786,13 +786,13 @@ calendar-nav, calendar-today { border-radius: 8 }
    bars of macOS 26. The handles are hairlines that light up. */
 dock-area { background-color: var(--rf-panel) }
 dock-tabs { height: 28; padding: 3 6 3 3; gap: 2; background-color: var(--rf-dock-bar); box-shadow: inset 0 -0.5px 0 var(--rf-line) }
-dock-tab { padding: 0 12; border-radius: 11; color: var(--rf-muted) }
+dock-tab { padding: 0 12; border-radius: calc(var(--rf-radius, 10) * 11 / 10); color: var(--rf-muted) }
 dock-tab:hover { background-color: var(--rf-hover); color: var(--rf-fg) }
 dock-tab.active { background-color: var(--rf-dock-tab); color: var(--rf-fg); box-shadow: var(--rf-seg-edge) }
 dock-handle { background-color: var(--rf-line) }
 dock-handle:hover, dock-handle:active { background-color: var(--rf-focus-ring) }
-.dock-ghost { border-radius: 11 }
-.dock-drop { border-radius: 12 }
+.dock-ghost { border-radius: calc(var(--rf-radius, 10) * 11 / 10) }
+.dock-drop { border-radius: calc(var(--rf-radius, 10) * 12 / 10) }
 
 /* ---- data and input: less glass ------------------------------------------------------
 

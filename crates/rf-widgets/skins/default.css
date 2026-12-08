@@ -18,6 +18,7 @@
   --rf-selection: #4a8cff55; --rf-selection-fg: #ffffff;
   --rf-tooltip: #2c2f36; --rf-tooltip-fg: #eceef2; --rf-tooltip-line: #ffffff1a;
   --rf-ok: #3fb950; --rf-warn: #d29922; --rf-danger: #e5534b;
+  --rf-radius: 4;
   --rf-scrollbar-color: #ffffff66;
   /* the glass of menus, lists that pop up and toasts: a tint over a blur */
   --rf-glass: #26282dd9; --rf-glass-filter: blur(20px) saturate(1.5); --rf-glass-edge: inset 0 1px 0 #ffffff14;
@@ -66,7 +67,7 @@ toast { background-color: var(--rf-glass); backdrop-filter: var(--rf-glass-filte
 /* A button is at least the skin's height and grows with its content (text that
    wraps), as a browser's button does; `fit-content` keeps it from stretching
    in a row, as a fixed height did. */
-button { min-height: 24; height: fit-content; padding: 0 12; gap: 6; border-radius: 4; border-width: 1;
+button { min-height: 24; height: fit-content; padding: 0 12; gap: 6; border-radius: var(--rf-radius, 4); border-width: 1;
          border-color: var(--rf-line); background-color: var(--rf-button) }
 button:hover { background-color: var(--rf-button-hover) }
 button:focus-visible { border-color: var(--rf-accent) }
@@ -75,7 +76,7 @@ button.primary { background-color: var(--rf-accent); border-color: var(--rf-acce
 toolbar > button { background-color: transparent }
 toolbar > button:hover { background-color: var(--rf-button-hover) }
 toolbar > button:checked { background-color: var(--rf-accent) }
-input, textarea { padding: 0 6; border-radius: 4; border-width: 1; border-color: var(--rf-line);
+input, textarea { padding: 0 6; border-radius: var(--rf-radius, 4); border-width: 1; border-color: var(--rf-line);
                   background-color: var(--rf-field); cursor: text; overflow: hidden }
 /* (the line of an input sits in the middle of its box, as in browsers) */
 input { height: 22; padding: 2 6 }
@@ -98,11 +99,11 @@ dock-tabs { height: 22; padding: 0 6 0 0; background-color: var(--rf-header) }
 dock-tab { padding: 0 10; align-items: center; color: var(--rf-muted) }
 dock-tab:hover { color: var(--rf-fg) }
 dock-tab.active { background-color: var(--rf-panel); color: var(--rf-fg); font-weight: bold }
-dock-max { width: 10; height: 10; align-self: center; border-radius: 2; border-width: 1; border-color: var(--rf-muted) }
+dock-max { width: 10; height: 10; align-self: center; border-radius: calc(var(--rf-radius, 4) * 0.5); border-width: 1; border-color: var(--rf-muted) }
 dock-max:hover, dock-area.maximized dock-max { border-color: var(--rf-accent) }
 dock-area.maximized dock-max { background-color: var(--rf-accent) }
 dock-handle { background-color: var(--rf-bg) }
 dock-handle:hover, dock-handle:active { background-color: var(--rf-accent) }
-.dock-ghost { padding: 3 10; border-radius: 4; background-color: var(--rf-accent); color: var(--rf-accent-fg); opacity: 0.8 }
-.dock-drop { border-radius: 3; border-width: 1; border-color: var(--rf-accent); background-color: var(--rf-selection) }
+.dock-ghost { padding: 3 10; border-radius: var(--rf-radius, 4); background-color: var(--rf-accent); color: var(--rf-accent-fg); opacity: 0.8 }
+.dock-drop { border-radius: calc(var(--rf-radius, 4) * 0.75); border-width: 1; border-color: var(--rf-accent); background-color: var(--rf-selection) }
 .dock-enter { transition: flex-grow 150ms ease-out, flex-basis 150ms ease-out }
