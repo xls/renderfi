@@ -125,7 +125,7 @@
 
 /* ---- buttons: soft navy boxes; the default one is a blue-purple gradient -- */
 
-button, dialog-button { height: 28; padding: 0 14; gap: 6; border-radius: 7; border-width: 1;
+button, dialog-button { height: 28; padding: 0 14; gap: 6; border-radius: calc(var(--rf-radius, 10) * 7 / 10); border-width: 1;
                         border-color: var(--rf-button-line); background-color: var(--rf-button); color: var(--rf-fg);
                         transition: background-color 120ms ease, border-color 120ms ease, box-shadow 160ms ease }
 dialog-button { min-width: 80; align-items: center; justify-content: center }
@@ -154,12 +154,12 @@ toolbar > button:hover { background-color: var(--rf-hover); border-color: transp
 toolbar > button:checked { background-color: var(--rf-chosen); color: var(--rf-chosen-fg) }
 toolbar > button:focus { border-color: transparent }
 toolbar-separator { background-color: var(--rf-line) }
-toolbar-overflow { border-radius: 7 }
+toolbar-overflow { border-radius: calc(var(--rf-radius, 10) * 7 / 10) }
 toolbar-overflow:hover, toolbar-overflow.open, toolbar-overflow:focus { background-color: var(--rf-hover) }
 
 /* ---- select, text fields: dark wells that light up with the focus -------- */
 
-select { height: var(--rf-select-height, 28); padding: 0 8 0 11; gap: 6; border-radius: 7; border-width: 1; border-color: var(--rf-button-line);
+select { height: var(--rf-select-height, 28); padding: 0 8 0 11; gap: 6; border-radius: calc(var(--rf-radius, 10) * 7 / 10); border-width: 1; border-color: var(--rf-button-line);
          background-color: var(--rf-button); color: var(--rf-fg) }
 select:hover, select.open { background-color: var(--rf-button-hover); border-color: var(--rf-control-line) }
 select:focus { border-color: var(--rf-button-line) }
@@ -169,13 +169,13 @@ select.open { border-color: var(--rf-accent) }
   icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.3 L8 9.8 L11.5 6.3"/></svg>' }
 
 input, textarea, combo-box, date-picker, time-picker, number-field, search-field, password-field, color-hex, prop-search, tree-rename,
-.dialog-input, .prop-input { border-radius: 7; border-width: 1; border-color: var(--rf-field-line); background-color: var(--rf-field);
+.dialog-input, .prop-input { border-radius: calc(var(--rf-radius, 10) * 7 / 10); border-width: 1; border-color: var(--rf-field-line); background-color: var(--rf-field);
                              transition: border-color 120ms ease, box-shadow 160ms ease }
 /* (the line of an input sits in the middle of its box, as in browsers) */
 input { height: 28; padding: 5 10; cursor: text; overflow: hidden }
 .dialog-input { height: 28; padding: 5 10 }
-.prop-input { padding: 3 6; border-radius: 5 }
-prop-search { border-radius: 5 }
+.prop-input { padding: 3 6; border-radius: calc(var(--rf-radius, 10) * 0.5) }
+prop-search { border-radius: calc(var(--rf-radius, 10) * 0.5) }
 textarea { padding: 6 10; cursor: text }
 search-field, password-field { height: 28 }
 combo-box, date-picker, time-picker, number-field { height: var(--rf-field-height, 28) }
@@ -190,44 +190,44 @@ select:user-invalid, combo-box:user-invalid, number-field:user-invalid, date-pic
   border-color: var(--rf-danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--rf-danger) 25%, transparent) }
 combo-input { padding: var(--rf-combo-input-padding, 0 10) }
 date-input { padding: var(--rf-date-input-padding, 0 10) }
-combo-arrow, date-button { width: 22; height: 22; padding: 3; border-radius: 5 }
+combo-arrow, date-button { width: 22; height: 22; padding: 3; border-radius: calc(var(--rf-radius, 10) * 0.5) }
 combo-arrow:hover, date-button:hover, search-clear:hover, password-toggle:hover, password-toggle:focus, number-arrow:hover { background-color: var(--rf-hover) }
 search-icon { color: var(--rf-muted) }
-number-arrow { background-color: var(--rf-button); color: var(--rf-muted); border-radius: 4 }
+number-arrow { background-color: var(--rf-button); color: var(--rf-muted); border-radius: calc(var(--rf-radius, 10) * 4 / 10) }
 number-arrow:active { background-color: var(--rf-pressed) }
 search-field, password-field { padding: 0 4 0 10 }
 time-picker { padding: 0 10 }
 time-segment.focused { background-color: var(--rf-accent); color: var(--rf-accent-fg) }
-color-picker { height: 28; border-radius: 7; border-color: var(--rf-button-line); background-color: var(--rf-button) }
+color-picker { height: 28; border-radius: calc(var(--rf-radius, 10) * 7 / 10); border-color: var(--rf-button-line); background-color: var(--rf-button) }
 color-picker:hover, color-picker.open { border-color: var(--rf-control-line) }
-color-swatch { border-radius: 4 }
-color-sv, color-hue { border-radius: 6 }
+color-swatch { border-radius: calc(var(--rf-radius, 10) * 4 / 10) }
+color-sv, color-hue { border-radius: calc(var(--rf-radius, 10) * 6 / 10) }
 
 /* ---- menus, popups, tooltips: navy glass ---------------------------------- */
 
-popup { padding: 5; border-radius: 10; border-width: 1; border-color: var(--rf-popup-line) }
+popup { padding: 5; border-radius: var(--rf-radius, 10); border-width: 1; border-color: var(--rf-popup-line) }
 popup, native-popup, native-popup-details, .popover, .command-palette, toast {
   background-color: var(--rf-menu); backdrop-filter: var(--rf-menu-filter, blur(24px) saturate(1.6)) }
-.popover, .command-palette { border-width: 1; border-color: var(--rf-popup-line); border-radius: 12; color: var(--rf-fg) }
+.popover, .command-palette { border-width: 1; border-color: var(--rf-popup-line); border-radius: calc(var(--rf-radius, 10) * 12 / 10); color: var(--rf-fg) }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   popup, native-popup, native-popup-details, .popover, .command-palette, toast { background-color: var(--rf-popup); backdrop-filter: none }
 }
-popup-item { height: 28; padding: 0 10 0 8; border-radius: 6 }
+popup-item { height: 28; padding: 0 10 0 8; border-radius: calc(var(--rf-radius, 10) * 6 / 10) }
 popup-item:hover, popup-item.highlight { background-color: var(--rf-chosen); color: var(--rf-fg) }
 popup-item:hover .popup-shortcut, popup-item.highlight .popup-shortcut { color: var(--rf-muted) }
 popup-separator { margin: 4 6; background-color: var(--rf-line) }
 .popup-check { color: var(--rf-accent);
   icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.4 L6.8 11.2 L12 5"/></svg>' }
-menu { height: 28; padding: 0 10; border-radius: 6 }
+menu { height: 28; padding: 0 10; border-radius: calc(var(--rf-radius, 10) * 6 / 10) }
 menu:hover { background-color: var(--rf-hover) }
 menu.open { background-color: var(--rf-chosen) }
-tooltip { padding: 4 9; border-radius: 6; border-width: 1; border-color: var(--rf-popup-line); background-color: var(--rf-tooltip);
+tooltip { padding: 4 9; border-radius: calc(var(--rf-radius, 10) * 6 / 10); border-width: 1; border-color: var(--rf-popup-line); background-color: var(--rf-tooltip);
           color: var(--rf-tooltip-fg); font-size: 12; box-shadow: var(--rf-tooltip-shadow) }
 
 /* ---- checkbox, radio, switch ---------------------------------------------- */
 
 checkbox, toggle, radio { gap: 8; height: 24 }
-check-box { width: 16; height: 16; border-radius: 4; border-width: 1.5; border-color: var(--rf-control-line); background-color: var(--rf-control);
+check-box { width: 16; height: 16; border-radius: calc(var(--rf-radius, 10) * 4 / 10); border-width: 1.5; border-color: var(--rf-control-line); background-color: var(--rf-control);
             color: var(--rf-accent-fg); transition: background-color 120ms ease, border-color 120ms ease }
 checkbox::part(mark) { width: 12; height: 12;
   icon: '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.4 7.4 L6 10 L10.6 4.2"/></svg>' }
@@ -258,89 +258,89 @@ toggle:checked toggle-track { background-color: -rf-accent(var(--rf-accent)); bo
 /* ---- slider, progress ----------------------------------------------------- */
 
 slider { height: 20 }
-slider-track { height: 4; border-radius: 2 }
-slider-fill { height: 4; border-radius: 2; background-image: linear-gradient(90deg, var(--rf-accent), var(--rf-accent-2)) }
+slider-track { height: 4; border-radius: calc(var(--rf-radius, 10) * 2 / 10) }
+slider-fill { height: 4; border-radius: calc(var(--rf-radius, 10) * 2 / 10); background-image: linear-gradient(90deg, var(--rf-accent), var(--rf-accent-2)) }
 slider-rail { right: 16 }
 slider-thumb { width: 16; border-radius: 8; border-width: 3; border-color: var(--rf-accent); background-color: var(--rf-slider-thumb);
                box-shadow: 0 0 0 4px var(--rf-slider-halo) }
 slider:hover slider-thumb, slider:focus slider-thumb { background-color: var(--rf-slider-thumb-hover); box-shadow: 0 0 0 5px var(--rf-slider-halo) }
 slider:active slider-thumb { box-shadow: 0 0 0 6px var(--rf-slider-halo-active) }
 slider:focus-visible slider-thumb { box-shadow: 0 0 0 2px var(--rf-focus-ring), 0 0 12px var(--rf-glow) }
-progress { height: 6; border-radius: 3 }
-progress-fill { border-radius: 3; background-image: linear-gradient(90deg, var(--rf-accent), var(--rf-accent-2)) }
+progress { height: 6; border-radius: calc(var(--rf-radius, 10) * 3 / 10) }
+progress-fill { border-radius: calc(var(--rf-radius, 10) * 3 / 10); background-image: linear-gradient(90deg, var(--rf-accent), var(--rf-accent-2)) }
 spinner { color: var(--rf-accent) }
 
 /* ---- segmented, tabs, breadcrumbs, accordion ------------------------------ */
 
-segmented { height: 28; padding: 2; border-radius: 8; border-width: 1; border-color: var(--rf-field-line); background-color: var(--rf-field) }
-segment { padding: 0 12; border-radius: 6; color: var(--rf-muted) }
+segmented { height: 28; padding: 2; border-radius: calc(var(--rf-radius, 10) * 8 / 10); border-width: 1; border-color: var(--rf-field-line); background-color: var(--rf-field) }
+segment { padding: 0 12; border-radius: calc(var(--rf-radius, 10) * 6 / 10); color: var(--rf-muted) }
 segment:hover { color: var(--rf-fg) }
 segment:checked { color: var(--rf-fg) }
 segment:focus-visible { box-shadow: 0 0 0 2px var(--rf-focus-ring) }
-segmented-thumb { top: 2; bottom: 2; border-radius: 6; background-color: var(--rf-chosen);
+segmented-thumb { top: 2; bottom: 2; border-radius: calc(var(--rf-radius, 10) * 6 / 10); background-color: var(--rf-chosen);
                   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--rf-accent) 35%, transparent) }
 tab-strip { height: 32; background-color: transparent }
-tab-button { padding: 0 12; border-radius: 6; color: var(--rf-muted) }
+tab-button { padding: 0 12; border-radius: calc(var(--rf-radius, 10) * 6 / 10); color: var(--rf-muted) }
 tab-button:hover { background-color: var(--rf-hover); color: var(--rf-fg) }
 tab-button.active { color: var(--rf-fg) }
 tab-button:focus-visible { box-shadow: 0 0 0 2px var(--rf-focus-ring) }
-tab-indicator { height: 2; border-radius: 1; background-image: linear-gradient(90deg, var(--rf-accent), var(--rf-accent-2)) }
-tab-close { border-radius: 4 }
+tab-indicator { height: 2; border-radius: calc(var(--rf-radius, 10) * 1 / 10); background-image: linear-gradient(90deg, var(--rf-accent), var(--rf-accent-2)) }
+tab-close { border-radius: calc(var(--rf-radius, 10) * 4 / 10) }
 tab-close:hover { background-color: var(--rf-hover) }
-crumb { border-radius: 6 }
+crumb { border-radius: calc(var(--rf-radius, 10) * 6 / 10) }
 crumb:hover, crumb:focus, crumb-more:hover, crumb-more.open, crumb-more:focus { background-color: var(--rf-hover) }
 crumb.current { color: var(--rf-accent) }
 accordion { gap: 4 }
-accordion-header { height: 32; padding: 0 10; border-radius: 7; border-width: 1; border-color: var(--rf-line); background-color: var(--rf-button) }
+accordion-header { height: 32; padding: 0 10; border-radius: calc(var(--rf-radius, 10) * 7 / 10); border-width: 1; border-color: var(--rf-line); background-color: var(--rf-button) }
 accordion-header:hover { background-color: var(--rf-button-hover) }
 accordion-arrow { color: var(--rf-accent) }
 time-ruler { background-color: var(--rf-header) }
-ruler-badge { border-radius: 5 }
+ruler-badge { border-radius: calc(var(--rf-radius, 10) * 0.5) }
 
 /* ---- tree, property grid, sidebar ----------------------------------------- */
 
-tree-row { border-radius: 6 }
+tree-row { border-radius: calc(var(--rf-radius, 10) * 6 / 10) }
 tree-row.selected, tree-row.active { color: var(--rf-fg) }
 tree-row.selected tree-icon, tree-row.active tree-icon, tree-row.selected tree-twirl, tree-row.active tree-twirl { color: var(--rf-accent) }
-tree-row.drop-into { border-radius: 6 }
+tree-row.drop-into { border-radius: calc(var(--rf-radius, 10) * 6 / 10) }
 tree-columns { background-color: transparent; color: var(--rf-muted) }
-prop-category { height: 28; border-radius: 6; background-color: var(--rf-button) }
+prop-category { height: 28; border-radius: calc(var(--rf-radius, 10) * 6 / 10); background-color: var(--rf-button) }
 prop-category:focus { background-color: var(--rf-button-hover) }
 prop-row.group:hover, prop-row.group:focus { background-color: var(--rf-hover) }
-.prop-browse { border-radius: 5; border-width: 1; border-color: var(--rf-button-line); background-color: var(--rf-button) }
+.prop-browse { border-radius: calc(var(--rf-radius, 10) * 0.5); border-width: 1; border-color: var(--rf-button-line); background-color: var(--rf-button) }
 .prop-browse:hover { background-color: var(--rf-button-hover) }
 .sidebar { background-color: var(--rf-panel) }
 
 /* ---- dialogs, drawers and toasts ------------------------------------------- */
 
-dialog { min-width: 320; padding: 4 22 20 22; gap: 12; border-radius: 14; border-width: 1; border-color: var(--rf-popup-line);
+dialog { min-width: 320; padding: 4 22 20 22; gap: 12; border-radius: calc(var(--rf-radius, 10) * 14 / 10); border-width: 1; border-color: var(--rf-popup-line);
          background-color: var(--rf-popup) }
 dialog-header { height: 44; margin: 0 -10 0 0 }
 dialog-title { font-size: 15; font-weight: bold }
-dialog-close { width: 24; height: 24; padding: 6; border-radius: 6 }
+dialog-close { width: 24; height: 24; padding: 6; border-radius: calc(var(--rf-radius, 10) * 6 / 10) }
 dialog-close:hover { background-color: var(--rf-danger); color: var(--rf-accent-fg) }
 [dir=rtl] dialog-header { margin: 0 0 0 -10 }
 dialog-buttons { gap: 8; margin: 8 0 0 0 }
 drawer { background-color: var(--rf-popup); border-color: var(--rf-popup-line) }
-toast { padding: 10 10 10 14; border-radius: 10; border-width: 1; border-color: var(--rf-popup-line) }
+toast { padding: 10 10 10 14; border-radius: var(--rf-radius, 10); border-width: 1; border-color: var(--rf-popup-line) }
 toast.success { border-color: color-mix(in srgb, var(--rf-ok) 50%, var(--rf-popup-line)) }
 toast.warning { border-color: color-mix(in srgb, var(--rf-warn) 50%, var(--rf-popup-line)) }
 toast.error { border-color: color-mix(in srgb, var(--rf-danger) 50%, var(--rf-popup-line)) }
-toast-action { border-radius: 6; color: var(--rf-accent) }
+toast-action { border-radius: calc(var(--rf-radius, 10) * 6 / 10); color: var(--rf-accent) }
 toast-action:hover, toast-close:hover { background-color: var(--rf-hover) }
-toast-close { border-radius: 6 }
+toast-close { border-radius: calc(var(--rf-radius, 10) * 6 / 10) }
 calendar-day { border-radius: 13 }
 calendar-day:hover, calendar-nav:hover, calendar-today:hover { background-color: var(--rf-hover) }
 /* the chosen day keeps its accent fill under the pointer (the hover rule above would hide its text) */
 calendar-day.selected:hover { background-color: var(--rf-accent-hover) }
-calendar-nav, calendar-today { border-radius: 6 }
+calendar-nav, calendar-today { border-radius: calc(var(--rf-radius, 10) * 6 / 10) }
 
 /* ---- dock --------------------------------------------------------------------- */
 
 dock-area { background-color: var(--rf-panel) }
 dock-float { border-width: 1; border-color: var(--rf-popup-line); box-shadow: var(--rf-popup-shadow) }
 dock-tabs { height: 28; padding: 3 6 0 3; gap: 2; background-color: var(--rf-header) }
-dock-tab { padding: 0 12; align-items: center; border-radius: 6 6 0 0; color: var(--rf-muted) }
+dock-tab { padding: 0 12; align-items: center; border-radius: calc(var(--rf-radius, 10) * 6 / 10) calc(var(--rf-radius, 10) * 6 / 10) 0 0; color: var(--rf-muted) }
 dock-tab:hover { background-color: var(--rf-hover); color: var(--rf-fg) }
 dock-tab.active { background-color: var(--rf-panel); color: var(--rf-fg); box-shadow: inset 0 2px 0 var(--rf-accent) }
 dock-max { width: 10; height: 10; align-self: center; border-radius: 5; border-width: 1.5; border-color: var(--rf-muted) }
@@ -348,10 +348,33 @@ dock-max:hover, dock-area.maximized dock-max { border-color: var(--rf-accent) }
 dock-area.maximized dock-max { background-color: var(--rf-accent) }
 dock-handle { background-color: var(--rf-bg) }
 dock-handle:hover, dock-handle:active { background-color: var(--rf-accent) }
-.dock-ghost { padding: 4 12; border-radius: 7; background-color: var(--rf-accent); color: var(--rf-accent-fg); opacity: 0.9 }
-.dock-drop { border-radius: 7; border-width: 1; border-color: var(--rf-accent); background-color: var(--rf-hover) }
+.dock-ghost { padding: 4 12; border-radius: calc(var(--rf-radius, 10) * 7 / 10); background-color: var(--rf-accent); color: var(--rf-accent-fg); opacity: 0.9 }
+.dock-drop { border-radius: calc(var(--rf-radius, 10) * 7 / 10); border-width: 1; border-color: var(--rf-accent); background-color: var(--rf-hover) }
 .dock-enter { transition: flex-grow 150ms ease-out, flex-basis 150ms ease-out }
 
 /* data-grid editors */
 .grid-editor { border-color: var(--rf-accent); box-shadow: none; height: auto }
 select.grid-editor { border-radius: 0 }
+
+/* Radii that the default look sets, written out so that they keep this skin's look and follow --rf-radius. */
+.color-preview { border-radius: calc(var(--rf-radius, 10) * 3 / 10) }
+.toast-icon.app { border-radius: calc(var(--rf-radius, 10) * 6 / 10) }
+code-find-button { border-radius: calc(var(--rf-radius, 10) * 3 / 10) }
+code-find-expand { border-radius: calc(var(--rf-radius, 10) * 3 / 10) }
+code-find-input { border-radius: calc(var(--rf-radius, 10) * 3 / 10) }
+code-find-toggle { border-radius: calc(var(--rf-radius, 10) * 3 / 10) }
+code-goto-input { border-radius: calc(var(--rf-radius, 10) * 3 / 10) }
+code-replace-input { border-radius: calc(var(--rf-radius, 10) * 3 / 10) }
+crumb-more { border-radius: calc(var(--rf-radius, 10) * 4 / 10) }
+native-popup-code { border-radius: calc(var(--rf-radius, 10) * 3 / 10) }
+native-popup-row { border-radius: calc(var(--rf-radius, 10) * 3 / 10) }
+number-field[type=number] number-arrow { border-radius: calc(var(--rf-radius, 10) * 2 / 10) }
+password-toggle { border-radius: calc(var(--rf-radius, 10) * 3 / 10) }
+prop-row.group { border-radius: calc(var(--rf-radius, 10) * 3 / 10) }
+search-clear { border-radius: calc(var(--rf-radius, 10) * 3 / 10) }
+time-segment { border-radius: calc(var(--rf-radius, 10) * 3 / 10) }
+time-segment.focused { border-radius: calc(var(--rf-radius, 10) * 3 / 10) }
+toast-clear { border-radius: var(--rf-radius, 10) }
+toast-group-title { border-radius: var(--rf-radius, 10) }
+toast-less { border-radius: var(--rf-radius, 10) }
+toolbar > button { border-radius: calc(var(--rf-radius, 10) * 4 / 10) }

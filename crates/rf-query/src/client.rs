@@ -4,7 +4,7 @@
 use crate::bind;
 use crate::error::QueryError;
 use crate::key::{Filter, Kind, QueryKey, RefetchType};
-use crate::options::{Defaults, Direction, Mutation, NetworkMode, Pages, Placeholder, Query, QueryContext, QueryFn, Refetch, Retry, RetryDelay, secs};
+use crate::options::{Defaults, Direction, Mutation, NetworkMode, Pages, Placeholder, Priority, Query, QueryContext, QueryFn, Refetch, Retry, RetryDelay, secs};
 use crate::persist::PersistState;
 use renderfi::{PageState, Ui, Value};
 use rf_net::{TaskId, UiExecutor};
@@ -102,9 +102,22 @@ pub struct QueryResult {
     pub is_fetching_previous_page: bool,
     pub is_fetch_next_page_error: bool,
     pub is_fetch_previous_page_error: bool,
+    /// The fetch waits for a slot (`Defaults::max_fetches`). It counts as
+    /// fetching.
+    pub is_queued: bool,
 }
 
 impl QueryResult {
+    /// The first page of an infinite query's data (`data.pages[0]`), or
+    /// the data of another query.
+    pub fn first_page(&self) -> Option<&Json> {
+        let d = self.data.as_ref()?;
+        match d.get("pages") {
+            Json::Arr(pages) => pages.first(),
+            _ => Some(d),
+        }
+    }
+
     pub fn is_pending(&self) -> bool {
         self.status == Status::Pending
     }
@@ -193,6 +206,8 @@ pub(crate) struct InFlight {
     task: Option<TaskId>,
     retry_at: Option<f64>,
     paused: bool,
+    /// Waits for a slot (`Defaults::max_fetches`).
+    queued: bool,
     direction: Direction,
     /// Failures of this fetch so far.
     failures: u32,
@@ -222,6 +237,14 @@ pub(crate) struct Entry {
     pub observers: Vec<u64>,
     pub gc_at: Option<f64>,
     waiters: Vec<Resolver<Result<Json, QueryError>>>,
+    /// The priority of a fetch with no use (a prefetch).
+    priority: Priority,
+    cancel_on_unmount: bool,
+    /// Rows written here that a fetch may not have yet (`keep_row`), with
+    /// the UI time they go at.
+    kept: Vec<(Json, f64)>,
+    row_key: String,
+    items: String,
 }
 
 impl Entry {
@@ -249,6 +272,11 @@ impl Entry {
             observers: Vec::new(),
             gc_at: None,
             waiters: Vec::new(),
+            priority: Priority::VISIBLE,
+            cancel_on_unmount: d.cancel_on_unmount,
+            kept: Vec::new(),
+            row_key: "id".into(),
+            items: String::new(),
         }
     }
 
@@ -261,6 +289,24 @@ impl Entry {
         self.gc_time = q.gc_time.unwrap_or(secs(d.gc_time));
         self.stale_time = q.stale_time.unwrap_or(secs(d.stale_time));
         self.network_mode = q.network_mode.unwrap_or(d.network_mode);
+        self.priority = q.priority;
+        self.cancel_on_unmount = q.cancel_on_unmount.unwrap_or(d.cancel_on_unmount);
+        self.row_key = q.row_key.clone();
+        self.items = q.items.clone().unwrap_or_default();
+    }
+
+    /// Fetched data with the kept rows that it does not have yet, at the
+    /// start of the list. A kept row that the fetch has, or whose time
+    /// passed, is let go.
+    fn with_kept(&mut self, mut data: Json, now: f64) -> Json {
+        if self.kept.is_empty() {
+            return data;
+        }
+        let (key, items) = (self.row_key.clone(), self.items.clone());
+        let has: Vec<Json> = list_rows(&data, &items).iter().map(|r| r.get(&key).clone()).collect();
+        self.kept.retain(|(row, until)| *until > now && !has.contains(row.get(&key)));
+        merge_rows(&mut data, &self.kept, &key, &items);
+        data
     }
 
     fn is_stale(&self, stale_time: f64, now: f64) -> bool {
@@ -523,7 +569,50 @@ impl QueryClient {
                 let at = now + e.gc_time;
                 e.gc_at = Some(at);
                 self.next_gc = self.next_gc.min(at);
+                // nothing shows the answer any more: a fetch that waits goes,
+                // one that runs goes when asked (React Query's cancel on unmount)
+                let drop = e.waiters.is_empty()
+                    && e.inflight.as_ref().is_some_and(|f| f.queued || f.paused || f.retry_at.is_some() || (f.task.is_some() && e.cancel_on_unmount));
+                if drop && let Some(f) = e.inflight.take() {
+                    f.token.cancel();
+                    if let Some(t) = f.task {
+                        self.exec.cancel(t);
+                    }
+                }
             }
+        }
+    }
+
+    /// The fetch priority of a use, while it waits too (a section that
+    /// scrolls into view: `Priority::VISIBLE`).
+    pub fn set_priority(&mut self, handle: QueryHandle, priority: impl Into<Priority>) {
+        if let Some(o) = self.observers.get_mut(&handle.0) {
+            o.query.priority = priority.into();
+        }
+    }
+
+    /// The priority of a query: the largest of its uses, or its own.
+    fn priority_of(&self, e: &Entry) -> Priority {
+        e.observers.iter().filter_map(|id| self.observers.get(id)).map(|o| o.query.priority).max().unwrap_or(e.priority)
+    }
+
+    /// Start waiting fetches while there are free slots, the most urgent first.
+    fn pump(&mut self) {
+        let Some(max) = self.defaults.max_fetches else { return };
+        loop {
+            let running = self.entries.values().filter(|e| e.inflight.as_ref().is_some_and(|f| f.task.is_some())).count();
+            if running >= max.max(1) {
+                return;
+            }
+            let next = self
+                .entries
+                .iter()
+                .filter_map(|(h, e)| e.inflight.as_ref().filter(|f| f.queued).map(|f| (self.priority_of(e), std::cmp::Reverse(f.id), h)))
+                .max()
+                .map(|(_, _, h)| h.clone());
+            let Some(h) = next else { return };
+            self.launch_with(&h, true);
+            self.touch(&h);
         }
     }
 
@@ -661,6 +750,7 @@ impl QueryClient {
                 Some(_) => FetchStatus::Fetching,
                 None => FetchStatus::Idle,
             };
+            r.is_queued = e.inflight.as_ref().is_some_and(|f| f.queued);
             r.is_stale = e.is_stale(o.query.stale_time.unwrap_or(e.stale_time), self.now);
             if e.pages.is_some() {
                 r.has_next_page = page_param(e, Direction::Next).is_some();
@@ -708,7 +798,7 @@ impl QueryClient {
                 self.exec.cancel(t);
             }
         }
-        e.inflight = Some(InFlight { id, token: CancelToken::new(), task: None, retry_at: None, paused: false, direction: dir, failures: 0 });
+        e.inflight = Some(InFlight { id, token: CancelToken::new(), task: None, retry_at: None, paused: false, queued: false, direction: dir, failures: 0 });
         self.launch(hash);
         self.touch(hash);
         true
@@ -716,7 +806,14 @@ impl QueryClient {
 
     /// Run one try of the fetch of a query.
     fn launch(&mut self, hash: &str) {
+        self.launch_with(hash, false);
+    }
+
+    /// One try; `now`: start it even with a limit of fetches (the pump
+    /// found a slot). With a limit, a try waits in the queue first.
+    fn launch_with(&mut self, hash: &str, now: bool) {
         let online = self.online();
+        let limited = self.defaults.max_fetches.is_some();
         let Some(e) = self.entries.get_mut(hash) else { return };
         let (Some(dir), Some(fetch)) = (e.inflight.as_ref().map(|f| f.direction), e.fetch.clone()) else { return };
         // the param of the page to fetch: none left, and there is nothing to do
@@ -734,9 +831,15 @@ impl QueryClient {
         f.retry_at = None;
         if !online && e.network_mode == NetworkMode::Online {
             f.paused = true;
+            f.queued = false;
             return;
         }
         f.paused = false;
+        if limited && !now {
+            f.queued = true;
+            return;
+        }
+        f.queued = false;
         let ctx = QueryContext { key: e.key.clone(), signal: f.token.clone(), page_param: Json::Null, direction: f.direction };
         let fut: Pin<Box<dyn Future<Output = Result<Fetched, QueryError>>>> = match (&e.pages, f.direction) {
             (None, _) => {
@@ -792,6 +895,7 @@ impl QueryClient {
                 for w in e.waiters.drain(..) {
                     w.resolve(Ok(new.clone()));
                 }
+                let new = e.with_kept(new, now);
                 if e.data.as_ref() != Some(&new) {
                     e.data = Some(new);
                 }
@@ -875,6 +979,35 @@ impl QueryClient {
         self.touch(&hash);
         self.persist_touch();
         Some(new)
+    }
+
+    /// Keep `row` in the list of the query `key` until a fetch brings a row
+    /// with its key field (`id`, or the query's [`Query::row_key`]), or
+    /// until `max_age` passes. It is put at the start of the list now, and
+    /// again into each fetched answer that does not have it yet.
+    ///
+    /// For reads that a CDN keeps (`s-maxage`): "optimistic update, then
+    /// invalidate on settled" refetches, and the CDN can answer with the
+    /// list from before the write, so the new row would go away. Call this
+    /// in `on_success` with the server's row: it stays until the CDN's copy
+    /// has it. The list is the data itself, the field [`Query::items`] of
+    /// it, or for an infinite query that field of the first page.
+    pub fn keep_row(&mut self, key: impl Into<QueryKey>, row: Json, max_age: Duration) {
+        let key = key.into();
+        let hash = key.hash();
+        let now = self.now;
+        let Some(e) = self.entries.get_mut(&hash) else { return };
+        let id = row.get(&e.row_key).clone();
+        e.kept.retain(|(r, _)| r.get(&e.row_key) != &id);
+        e.kept.push((row, now + secs(max_age)));
+        if let Some(data) = e.data.take() {
+            let mut data = data;
+            let (k, items) = (e.row_key.clone(), e.items.clone());
+            merge_rows(&mut data, &e.kept, &k, &items);
+            e.data = Some(data);
+        }
+        self.touch(&hash);
+        self.persist_touch();
     }
 
     /// `queryClient.setQueriesData(filters, updater)`: the updater runs for
@@ -1258,6 +1391,7 @@ impl QueryClient {
             self.run_timers();
         }
         for _ in 0..16 {
+            self.pump();
             let msgs = self.exec.run();
             if msgs.is_empty() {
                 break;
@@ -1468,6 +1602,7 @@ impl QueryClient {
         set(ui, "isSuccess", Value::Bool(r.is_success()));
         set(ui, "isError", Value::Bool(r.is_error()));
         set(ui, "isPaused", Value::Bool(r.is_paused()));
+        set(ui, "isQueued", Value::Bool(r.is_queued));
         set(ui, "isPlaceholderData", Value::Bool(r.is_placeholder_data));
         set(ui, "isFetched", Value::Bool(r.is_fetched));
         set(ui, "isLoadingError", Value::Bool(r.is_loading_error()));
@@ -1486,6 +1621,15 @@ impl QueryClient {
             set(ui, "isFetchNextPageError", Value::Bool(r.is_fetch_next_page_error));
             set(ui, "isFetchPreviousPageError", Value::Bool(r.is_fetch_previous_page_error));
             set(ui, "pageCount", Value::Int(r.data.as_ref().map_or(0, |d| d.get("pages").items().len()) as i64));
+        }
+        let first = r.first_page();
+        for f in &o.query.page_fields {
+            if let Some(part) = bind::path_part(f) {
+                let (new, old) = (first.map(|p| p.get(f)), o.shown.as_ref().and_then(|s| s.first_page()).map(|p| p.get(f)));
+                if new != old {
+                    bind::write_json(ui, &format!("{p}.{part}"), new.unwrap_or(&Json::Null), old, &o.query.row_key);
+                }
+            }
         }
         if let Some(show) = &o.query.show {
             show(ui, &p, &r);
@@ -1595,4 +1739,39 @@ fn merge_page(data: Option<&Json>, param: Json, page: Json, previous: bool, max:
 fn all_items(data: &Json, field: &str) -> Json {
     let pages = data.get("pages").items();
     Json::Arr(pages.iter().flat_map(|p| if field.is_empty() { p.items() } else { p.get(field).items() }).cloned().collect())
+}
+
+/// The rows of the list in `data` (all pages of an infinite query).
+fn list_rows<'a>(data: &'a Json, items: &str) -> Vec<&'a Json> {
+    let pick = |p: &'a Json| if items.is_empty() { p.items() } else { p.get(items).items() };
+    match data.get("pages") {
+        Json::Arr(pages) => pages.iter().flat_map(pick).collect(),
+        _ => pick(data).iter().collect(),
+    }
+}
+
+/// Put `rows` at the start of the list in `data` (the first page of an
+/// infinite query), each in the place of a row with the same key.
+fn merge_rows(data: &mut Json, rows: &[(Json, f64)], key: &str, items: &str) {
+    fn list<'a>(v: &'a mut Json, items: &str) -> Option<&'a mut Vec<Json>> {
+        let v = if items.is_empty() {
+            v
+        } else {
+            let Json::Obj(fields) = v else { return None };
+            &mut fields.iter_mut().find(|(k, _)| k == items)?.1
+        };
+        if let Json::Arr(a) = v { Some(a) } else { None }
+    }
+    let target = if let Json::Obj(fields) = data
+        && let Some((_, Json::Arr(pages))) = fields.iter_mut().find(|(k, _)| k == "pages")
+    {
+        pages.first_mut().and_then(|p| list(p, items))
+    } else {
+        list(data, items)
+    };
+    let Some(list) = target else { return };
+    for (row, _) in rows {
+        list.retain(|r| r.get(key) != row.get(key));
+        list.insert(0, row.clone());
+    }
 }

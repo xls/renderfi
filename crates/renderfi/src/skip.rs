@@ -101,6 +101,22 @@ impl Skips {
         self.nodes.is_empty()
     }
 
+    /// How many nodes have `content-visibility: auto` or `hidden`.
+    pub(crate) fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// `node` has `content-visibility: auto` or `hidden` (skipped or not).
+    #[inline]
+    pub(crate) fn has(&self, node: NodeId) -> bool {
+        !self.nodes.is_empty() && self.nodes.contains_key(&node)
+    }
+
+    /// The parents of the nodes.
+    pub(crate) fn parents(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.parents.keys().copied()
+    }
+
     /// What is inside `node` is skipped now.
     #[inline]
     pub(crate) fn skipped(&self, node: NodeId) -> bool {

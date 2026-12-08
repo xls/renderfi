@@ -217,6 +217,8 @@ pub const VARS: &[Var] = &[
     var(Tests, "RF_COSTS_ROUNDS", Number, "1", "none", "The frame cost measurement of rf-vulkan measures each variant this many times and prints its best time."),
     var(Tests, "RF_DRIVER_LOG", Flag, "0", "none", "The app driver of `rf_app::testing` prints why each loop turn happens."),
     var(Tests, "RF_DUMP", Flag, "0", "none", "The modeler example of renderfi prints its node tree."),
+    var(Tests, "RF_FEED_SAMPLED", Flag, "0", "none", "The feed benchmark of renderfi (feed_bench) lets a sampler that is not its parent read its stacks (Linux: eu-stack -p)."),
+    var(Tests, "RF_FEED_ZONES", Flag, "0", "none", "The feed benchmark of renderfi (feed_bench) prints every trace zone and the frame report of each case."),
     var(Tests, "RF_FRAMES", Text, "all", "none", "The guard against hidden work of renderfi looks at these kinds of frames alone: their numbers, with commas (`2,4`)."),
     var(Tests, "RF_FULL", Flag, "0", "none", "The template equivalence test of renderfi also prints the failing case as it was before the reduction."),
     var(Tests, "RF_FUZZ_DUMP", Flag, "0", "none", "The document fuzz test of renderfi prints the document of each case."),

@@ -69,17 +69,20 @@
 pub mod bind;
 mod client;
 mod error;
+mod intent;
 mod key;
 mod net;
 mod options;
 mod persist;
+pub mod testing;
 
 pub use client::{FetchStatus, MutationHandle, MutationResult, MutationStatus, QueryClient, QueryHandle, QueryResult, Status};
 pub use error::QueryError;
+pub use intent::{IntentKey, answer_lost, new_key};
 pub use key::{Filter, KeyTest, Kind, QueryKey, RefetchType};
-pub use net::fetch_json;
+pub use net::{blocking, fetch_json};
 pub use options::{
-    Defaults, Direction, Mutation, NetworkMode, OnError, OnMutate, OnSettled, OnSuccess, PageParamFn, Placeholder, PlaceholderFn, Query, QueryContext, QueryFuture, Refetch, Retry, RetryDelay, RetryTest, SelectFn, ShowFn, default_retry_delay,
+    Defaults, Direction, Mutation, NetworkMode, OnError, OnMutate, OnSettled, OnSuccess, PageParamFn, Placeholder, PlaceholderFn, Priority, Query, QueryContext, QueryFuture, Refetch, Retry, RetryDelay, RetryTest, SelectFn, ShowFn, default_retry_delay,
     keep_previous_data,
 };
 pub use persist::{MemoryStorage, PersistStorage, Persister};

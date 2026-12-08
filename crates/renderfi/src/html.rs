@@ -33,7 +33,7 @@
 use crate::{Diagnostic, Kind, NodeId, PropDesc, TypeId, Ui, Value, atoms};
 use rf_core::Atom;
 use rf_markup::{Document, NodeKind};
-use rf_util::FastSet;
+use rf_util::{FastMap, FastSet};
 use std::sync::Arc;
 
 /// The name of the preset's stylesheet (the first sheet, so every other
@@ -273,7 +273,32 @@ pub(crate) struct Html {
     scheme_class: Option<&'static str>,
     /// The page or the app chose the scheme's class itself.
     scheme_chosen: bool,
+    /// What `html_nodes` makes of a list of markup children, kept by the
+    /// document and the children (`HtmlPlan`): the rows of a `<repeat>`
+    /// are built from the same markup again and again.
+    plans: FastMap<PlanKey, (Arc<Document>, Arc<[HtmlStep]>)>,
+    /// The types when `plans` were made: a new type can change them.
+    plans_types: usize,
 }
+
+/// One step of building a list of markup children with the HTML preset
+/// (`Ui::html_nodes`): the decisions depend on the markup alone, so they
+/// are made once for each list.
+#[derive(Clone, Debug)]
+pub(crate) enum HtmlStep {
+    /// An element of its own (a block, a flex or grid item).
+    Build(usize),
+    /// A run of text and inline elements as one anonymous text.
+    Line(Box<[usize]>),
+    /// A bare `<text>` alone: a text node of type `0` from markup node `1`.
+    Text(Atom, usize),
+}
+
+/// The key of a plan: the document, its first child, how many, and `flex`.
+type PlanKey = (usize, usize, usize, bool);
+
+/// Most lists of children kept in `Html::plans` (then they are made again).
+const PLANS: usize = 4096;
 
 /// Indexes into `Html::table`.
 const TABLE: usize = 0;
@@ -417,6 +442,8 @@ impl Ui {
             scheme_class: None,
             scheme_chosen: false,
             bindings: false,
+            plans: FastMap::default(),
+            plans_types: 0,
         }));
         let mut styles = if had_dialog { STYLES.to_string() } else { format!("{STYLES}{DIALOG_STYLES}") };
         if !had_widgets {
@@ -539,19 +566,67 @@ impl Ui {
     /// are items (frame.rs, CSS blockification). `flex`: the inline boxes
     /// (links, images, fields) are items of their own too (a button).
     pub(crate) fn html_nodes(&mut self, doc: &Arc<Document>, kids: &[usize], flex: bool, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Vec<NodeId> {
+        let plan = self.html_plan(doc, kids, flex);
+        let mut out = Vec::with_capacity(plan.len());
+        for step in plan.iter() {
+            match step {
+                HtmlStep::Build(c) => out.extend(self.build_element(doc, *c, errors, created)),
+                HtmlStep::Line(run) => out.extend(self.html_line(doc, run, flex, errors, created)),
+                HtmlStep::Text(ty, c) => {
+                    let text = match &doc.nodes[*c].kind {
+                        NodeKind::Text(t) => t.as_str(),
+                        NodeKind::Element { .. } => "",
+                    };
+                    out.extend(self.html_text(*ty, text, doc, *c, errors, created));
+                }
+            }
+        }
+        out
+    }
+
+    /// The steps of [`Ui::html_nodes`] for `kids` of `doc`: made once for
+    /// each list of children (the children of an element, the content of
+    /// a row) and kept (`Html::plans`). Not kept while a sandboxed
+    /// document is built (its unknown elements are spans another way).
+    fn html_plan(&mut self, doc: &Arc<Document>, kids: &[usize], flex: bool) -> Arc<[HtmlStep]> {
+        // (a list of children is known by its first: a node has one parent)
+        let Some(&first) = kids.first() else { return Arc::from([]) };
+        let key = (Arc::as_ptr(doc) as usize, first, kids.len(), flex);
+        let types = self.ctx.registry().len();
+        let keep = self.sandbox.building.is_none();
+        if keep && let Some(h) = self.html.as_mut() {
+            if h.plans_types != types || h.plans.len() > PLANS {
+                h.plans.clear();
+                h.plans_types = types;
+            }
+            if let Some((_, plan)) = h.plans.get(&key) {
+                return plan.clone();
+            }
+        }
+        let plan: Arc<[HtmlStep]> = self.html_steps(doc, kids, flex).into();
+        if keep && let Some(h) = self.html.as_mut() {
+            // (the document is kept with the plan: its address is not
+            // another document's while the plan is there)
+            h.plans.insert(key, (doc.clone(), plan.clone()));
+        }
+        plan
+    }
+
+    /// Work out the steps of [`Ui::html_plan`].
+    fn html_steps(&self, doc: &Document, kids: &[usize], flex: bool) -> Vec<HtmlStep> {
         let mut out = Vec::new();
         let blank = |c: usize| matches!(&doc.nodes[c].kind, NodeKind::Text(t) if t.trim_ascii().is_empty());
         let mut k = 0;
         while k < kids.len() {
             if !self.html_inline_at(doc, kids, k, flex) {
-                out.extend(self.build_element(doc, kids[k], errors, created));
+                out.push(HtmlStep::Build(kids[k]));
                 k += 1;
                 continue;
             }
             let (run, end) = self.html_run(doc, kids, k, flex);
             k = end;
             if self.html_line_run(doc, run) {
-                out.extend(self.html_line(doc, run, flex, errors, created));
+                out.push(HtmlStep::Line(run.into()));
             } else {
                 for &c in run.iter().filter(|&&c| !blank(c)) {
                     let NodeKind::Element { tag, .. } = &doc.nodes[c].kind else { continue };
@@ -559,14 +634,14 @@ impl Ui {
                     // `position: absolute` one then places against its
                     // parent, as on the web, and adds nothing to a line)
                     if self.html_span(tag) && has_words(doc, c) {
-                        out.extend(self.html_line(doc, &[c], flex, errors, created));
-                    } else if let Some((c, text)) = self.html_bare_text(doc, c) {
+                        out.push(HtmlStep::Line(Box::new([c])));
+                    } else if let Some((c, _)) = self.html_bare_text(doc, c) {
                         // (a bare `<text>` alone is the text node loose
                         // text alone is)
                         let ty = if flex { atoms::TEXT } else { self.ctx.intern(ANONYMOUS) };
-                        out.extend(self.html_text(ty, text, doc, c, errors, created));
+                        out.push(HtmlStep::Text(ty, c));
                     } else {
-                        out.extend(self.build_element(doc, c, errors, created));
+                        out.push(HtmlStep::Build(c));
                     }
                 }
             }

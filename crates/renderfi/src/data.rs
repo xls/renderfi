@@ -658,6 +658,15 @@ impl Ui {
         nodes
     }
 
+    /// Where the row markup of the `<repeat>`s of list `path` is: `file:line`
+    /// of its first element (`<markup>:line` for markup given as text);
+    /// empty when the list has no repeat (causes.rs).
+    pub(crate) fn repeat_markup(&self, path: &str) -> String {
+        let Some(t) = self.data.repeats.get(path).and_then(|r| r.first()).map(|r| &r.template) else { return String::new() };
+        let first = t.children.iter().copied().find(|&i| matches!(t.doc.nodes[i].kind, rf_markup::NodeKind::Element { .. })).or(t.children.first().copied());
+        first.map_or(String::new(), |i| format!("{}:{}", t.doc.file_of(i).unwrap_or("<markup>"), t.doc.nodes[i].pos.line))
+    }
+
     pub(crate) fn sync_repeats(&mut self, path: &str) {
         let Some(mut repeats) = self.data.repeats.remove(path) else { return };
         self.drop_dead_repeats(&mut repeats);

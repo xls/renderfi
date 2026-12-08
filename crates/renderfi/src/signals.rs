@@ -1466,6 +1466,8 @@ impl Ui {
         self.signals.epoch = self.signals.epoch.wrapping_add(1).max(1);
         let epoch = self.signals.epoch;
         let mut work = std::mem::take(&mut self.signals.dirty);
+        // (the first signal written, and how many more: for the cause of the work)
+        let written: Option<(Sid, usize)> = work.first().map(|&s| (s, work.len() - 1));
         let mut props: Vec<(NodeId, Atom, Sid)> = Vec::new();
         let mut binds: Vec<u32> = Vec::new();
         let mut lists: Vec<Sid> = Vec::new();
@@ -1526,16 +1528,55 @@ impl Ui {
                 }
             }
         }
-        // 2. lists: the repeats build, remove and move rows
+        // 2. lists: the repeats build, remove and move rows (each one a
+        // cause of the frame's work: causes.rs)
         for s in lists {
             let path = self.signals.sigs[s as usize].path.to_string();
             let Some(list) = self.signals.sigs[s as usize].list.as_mut() else { continue };
-            match std::mem::replace(&mut list.pending, Pending::None) {
+            let pending = std::mem::replace(&mut list.pending, Pending::None);
+            let t = rf_util::time::Instant::now();
+            let (count, inserted) = (self.ctx.tree().len(), self.ctx.tree().inserted());
+            // (a zone for the profiler, named by the markup: a name per template, not per row)
+            let markup = self.repeat_markup(&path);
+            let traced = rf_trace::enabled();
+            if traced {
+                rf_trace::begin(rf_trace::intern(&format!("list {markup}")));
+            }
+            let mut cause = match &pending {
+                Pending::Changes(changes) => {
+                    let mut c = crate::causes::UpdateCause::new(crate::CauseKind::ListChange, &path);
+                    c.index = usize::MAX;
+                    for change in changes {
+                        match change {
+                            crate::data::ListChange::Splice { index, removed, added, .. } => (c.index, c.added, c.removed) = (c.index.min(*index), c.added + added.len(), c.removed + removed),
+                            crate::data::ListChange::Move { from, to, .. } => (c.index, c.moved) = (c.index.min(*from).min(*to), c.moved + 1),
+                        }
+                    }
+                    c
+                }
+                _ => crate::causes::UpdateCause::new(crate::CauseKind::ListSet, &path),
+            };
+            match pending {
                 Pending::Changes(changes) => self.follow_list_changes(&path, &changes),
                 _ => self.sync_repeats(&path),
             }
+            if traced {
+                rf_trace::end();
+            }
+            let tree = self.ctx.tree();
+            cause.nodes_made = (tree.inserted() - inserted) as usize;
+            cause.nodes_gone = (count + cause.nodes_made).saturating_sub(tree.len());
+            cause.index = cause.index.min(self.signals.sigs[s as usize].list.as_ref().map_or(0, |l| l.keys.len()));
+            cause.markup = if markup.is_empty() { self.repeat_markup(&path) } else { markup };
+            cause.micros = t.elapsed().as_micros() as u64;
+            // (a list set with nothing to follow: no repeat shows it, or its rows are the ones it has)
+            if cause.kind != crate::CauseKind::ListSet || cause.nodes_made + cause.nodes_gone > 0 {
+                self.add_cause(cause);
+            }
         }
         // 3. expressions, each once; then plain properties
+        let t = rf_util::time::Instant::now();
+        let mut set_again = 0usize;
         for b in binds {
             // (a node that leaves with its exit motion keeps what it shows:
             // the row it shows may be gone, exit.rs)
@@ -1545,6 +1586,7 @@ impl Ui {
             };
             if self.signals.bindings.get(b as usize).is_some_and(|x| x.as_ref().is_some_and(|x| x.dirty)) && !(self.exits_pending() && leaving(self, b)) {
                 self.run_binding(b);
+                set_again += 1;
             }
         }
         for (node, prop, s) in props {
@@ -1557,6 +1599,12 @@ impl Ui {
             }
             let v = self.signals.value(s).clone();
             self.apply_signal(node, prop, v, s);
+            set_again += 1;
+        }
+        if set_again > 0 && let Some((first, more)) = written {
+            let mut c = crate::causes::UpdateCause::new(crate::CauseKind::Signals, self.signals.sigs[first as usize].path.as_ref());
+            (c.more, c.bindings, c.micros) = (more, set_again, t.elapsed().as_micros() as u64);
+            self.add_cause(c);
         }
         // 4. watches: code for work outside the UI
         watches.dedup();
