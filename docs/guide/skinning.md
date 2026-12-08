@@ -312,6 +312,8 @@ What the widgets' code needs to know is a CSS variable. The code reads it when s
 
 Times are `120ms` or `0.12s`. Lengths are pixels (`12` or `12px`).
 
+**Corners.** `--rf-radius` is the corner radius of a skin: 4 in the default look, 8 in `Slate`, 10 in `Harbor`, `Tokyo` and `LiquidGlass`, 0 in `Mono`. The corners of the buttons, fields, selects, check boxes, tracks, bars, menus, popovers, dialogs and toasts are made from it: a button of `Slate` has half of it (`calc(var(--rf-radius, 8) * 0.5)`). Set it on a node (`style="--rf-radius: 14px"`) and every widget below that node gets the new corners. Shapes that are round stay round: the radio, the switch, the knob of a slider, the days of a calendar and the capsules of `LiquidGlass`. In a skin of your own, write each radius as `var(--rf-radius, 4)` or a multiple of it, so the page can change it.
+
 ### Scroll bars
 
 A scroll bar is not a node: the engine draws it on top of its scroll container, and native widgets draw theirs the same way. So it has no `::part()` name and no `:hover` rule. Its parts and states are variables instead, one per part and state:
