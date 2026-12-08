@@ -205,6 +205,29 @@ fn a_long_press_fires_on_the_test_clock() {
     assert!(phone.actions().iter().all(|a| &*a.name != "tapped"));
 }
 
+/// A finger held still while the long press's timer waits: the loop
+/// sleeps until the timer, as on a phone, where a loop that turned every
+/// few microseconds burned the battery. (It did: a timer due just after
+/// the next frame's time made the loop's timeout ~20 us, again and again,
+/// with an update each turn, until the time got there.)
+#[test]
+fn a_pending_timer_does_not_spin_the_loop() {
+    let mut phone = AppDriver::open(Device::iphone(), |_| list_ui());
+    phone.run(0.5);
+    let at = phone.rect(&id("lp"));
+    let (x, y) = (at.x + 10.0, at.y + 10.0);
+    let window = phone.id();
+    let finger = |phase| rf_platform::Event::Pointer { window, x, y, phase, kind: rf_platform::PointerKind::Touch, id: 9, button: rf_platform::MouseButton::Left, mods: Default::default() };
+    let before = phone.turns();
+    phone.send(finger(rf_platform::PointerPhase::Down));
+    phone.run(0.8);
+    let held = phone.turns() - before;
+    phone.send(finger(rf_platform::PointerPhase::Up));
+    phone.expect_action("held");
+    // the press, a few frames of its look, the timer: a small number, not one per microsecond
+    assert!(held <= 12, "{held} turns of the loop while the finger was held");
+}
+
 // region: fetch
 /// An app that loads a value over rf-net when a button is tapped.
 struct Loader {
