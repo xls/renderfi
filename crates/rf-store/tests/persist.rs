@@ -229,3 +229,41 @@ fn sqlite_when_the_system_has_it() {
     assert_eq!(state(&open(Box::new(SqliteBackend::new(&path)))), want);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// While a test holds its background work (`rf_util::background::Hold`), a
+/// save runs on the test's clock, on the test's thread: the file has the
+/// write exactly when the test says the save is done, on every machine.
+#[test]
+fn saves_run_on_the_test_clock_while_a_test_holds_its_work() {
+    use std::time::Duration;
+    let dir = temp_dir("held");
+    let log_len = || std::fs::metadata(dir.join("store.log")).map_or(0, |m| m.len());
+    let hold = rf_util::background::Hold::new();
+    hold.set_latency(Duration::from_millis(100)); // a save takes 100 ms
+    let mut s = open(Box::new(LogBackend::new(&dir)));
+    s.write(|tx| {
+        tx.put("notes", "a", [("text", "hi".into())]);
+    })
+    .unwrap();
+    s.apply();
+    let before = log_len();
+    assert_eq!(hold.pending(), 1, "the save waits in the hold");
+    hold.set_now(Duration::from_millis(99));
+    hold.run_due();
+    assert_eq!(log_len(), before, "not saved before its time");
+    hold.set_now(Duration::from_millis(100));
+    assert_eq!(hold.run_due(), 1);
+    assert!(log_len() > before, "saved at its time");
+    // flush saves what waits at once, in order
+    s.write(|tx| {
+        tx.put("notes", "b", [("text", "there".into())]);
+    })
+    .unwrap();
+    s.apply();
+    s.flush().unwrap();
+    let want = state(&s);
+    drop(s);
+    drop(hold);
+    assert_eq!(state(&open(Box::new(LogBackend::new(&dir)))), want);
+    let _ = std::fs::remove_dir_all(&dir);
+}

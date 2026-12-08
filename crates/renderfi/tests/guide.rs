@@ -91,8 +91,6 @@ mod guide_overlays;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_port.rs"]
 mod guide_port;
-#[path = "../examples/guide_port_still.rs"]
-mod guide_port_still;
 #[path = "../examples/guide_propgrid.rs"]
 mod guide_propgrid;
 #[allow(dead_code, unused)]
@@ -237,10 +235,6 @@ fn example_virtual() {
 #[test]
 fn example_port() {
     guide_port::main();
-}
-#[test]
-fn example_port_still() {
-    guide_port_still::main();
 }
 #[test]
 fn example_propgrid() {

@@ -34,15 +34,9 @@ whole procedure with the tools' outputs:
    ```
 
 4. Make the edits. For an added part with values, run `rf-port rfml` on the new capture with `--select` and the changed source. Copy the changed CSS files. Port the changed logic (`git diff <commit> -- <file>` in the web app).
-5. Compare with the browser again ("Compare without noise" below), and run the tests through the window (the Rules of [SKILL.md](SKILL.md)).
+5. Compare with the browser again ("Compare without noise" below), and run the screen's tests with `AppDriver` (the Rules of [SKILL.md](SKILL.md)).
 6. Copy the new captures to `captures/` and move the map's commit: `cargo run --release -p rf-port -- changes port-map.txt --to <commit> --write`.
 
 ## Compare without noise
 
-Remove the noise on both sides first, or the pictures differ where the port is right ([Compare pictures without noise](../../../docs/guide/howto-port-by-diff.md#compare-pictures-without-noise) has the code):
-
-- **Animations caught in the middle.** The capture runs with `prefers-reduced-motion: reduce` and finishes every animation; the port gets `ui.set_reduced_motion(true)` and the UI clock past the end of its animations. Leave endless ones out.
-- **Pictures and fonts not loaded yet.** The capture waits for the network, `img.decode()` and the fonts; the port waits until `ui.images_loading()` and `ui.assets_pending()` are 0.
-- **Dates and the clock.** The capture starts the page's clock at a fixed time (`--time`, in `--zone` and `--locale`); the port's code reads the date from a clock it is given, fixed at the same time in the test. A comparison drawn on another day with the real clock differs in every "2d left".
-- **Photos and emoji.** Each engine scales pictures with its own filter, and emoji come from other fonts: compare their boxes, not their pixels, and use the same density on both sides.
-
+Compare in the same still state on both sides: [compare.md](compare.md). `capture.mjs` holds the browser's side still by itself: the page's clock starts at the test driver's date (`--time`, 2025-06-02T09:41:00Z, `rf_app::testing::DEFAULT_DATE`), motion is reduced and every animation finished, and it waits for the network, the picture decodes and the fonts. Photos and emoji are scaled by each engine's own filter: compare their boxes, not their pixels.

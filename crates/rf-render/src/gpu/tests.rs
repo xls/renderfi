@@ -379,7 +379,7 @@ fn transforms_make_local_instances_and_a_clip_entry() {
 #[test]
 fn a_transform_that_only_moves_is_an_offset_and_keeps_lcd_text() {
     let (fonts, font) = fonts();
-    let lcd = TextRender { smoothing: Smoothing::Lcd(crate::SubpixelOrder::Rgb), ..TextRender::default() };
+    let lcd = TextRender { smoothing: crate::Smoothing::Lcd(crate::SubpixelOrder::Rgb), ..TextRender::default() };
     let content = |dl: &mut DisplayList| {
         dl.rect(Rect::new(1.0, 2.0, 30.0, 10.0), 3.0, Fill::Solid(0xFF00_0001));
         dl.push_clip(Rect::new(0.0, 0.0, 100.0, 40.0), 6.0);

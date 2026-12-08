@@ -24,8 +24,9 @@
 //   --dark, --light     prefers-color-scheme (default: light)
 //   --motion            let animations run (default: prefers-reduced-motion
 //                       is reduce, and every animation is finished first)
-//   --time <iso>        the page's clock starts at this time
-//                       (default: 2026-01-01T12:00:00Z); --real-time: no
+//   --time <iso>        the page's clock starts at this time (default:
+//                       2025-06-02T09:41:00Z, the date of rf-app's test
+//                       driver, rf_app::testing::DEFAULT_DATE); --real-time: no
 //   --zone <tz>         the time zone (default: UTC)
 //   --locale <tag>      the language (default: en-US)
 //   --storage <k>=<v>   a key of localStorage before the page starts (repeat it)
@@ -45,7 +46,7 @@ import { dirname, join } from "node:path";
 // region: options
 const args = process.argv.slice(2);
 const words = [];
-const opts = { select: "body", size: "412x839", scale: "1", time: "2026-01-01T12:00:00Z", zone: "UTC", locale: "en-US", timeout: "60" };
+const opts = { select: "body", size: "412x839", scale: "1", time: "2025-06-02T09:41:00Z", zone: "UTC", locale: "en-US", timeout: "60" };
 const steps = [];
 const storage = {};
 const flags = new Set();

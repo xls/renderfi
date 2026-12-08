@@ -55,7 +55,7 @@ node tools/rf-port/capture.mjs http://127.0.0.1:5173/ captures/tasks --select ma
 - `--storage key=value` puts a key into `localStorage` before the page starts (a theme, a mock switch).
 - `--dark`, `--mobile` and `--locale de-DE` set what the page reads from the browser.
 
-The capture holds the page still, so that two captures of the same version are the same: see [Compare pictures without noise](#compare-pictures-without-noise).
+The capture holds the page still, so that two captures of the same version are the same, also in their pictures: see [Compare pictures without noise](#compare-pictures-without-noise).
 
 ## Port a component the first time
 
@@ -221,77 +221,33 @@ With `--component task-row`, the output is a `<component>` with the props and ac
 
 ## Compare pictures without noise
 
-Two pictures of the same screen differ for reasons that are not a difference of the port. Remove them on both sides before you look for real ones.
+Two pictures of the same screen differ for reasons that are not a difference of the port. Remove them on both sides before you look for real ones. On the port's side the test driver does it with one `Still` ([Pictures that are the same in every run](testing.md#pictures-that-are-the-same-in-every-run)); on the browser's side `capture.mjs` does the same by itself.
 
-| noise | in the browser (capture.mjs does it) | in the port |
+| noise | in the browser (capture.mjs) | in the port (`AppDriver` and `Still`) |
 |---|---|---|
-| an animation caught in the middle | `prefers-reduced-motion: reduce`, and every animation is finished first (an endless one is cancelled) | `ui.set_reduced_motion(true)`, and the UI clock past the end of the animations: `still` below. Leave out an endless animation, or stop it in a `prefers-reduced-motion` rule as the web does |
-| a picture or a font not loaded yet | waits until no request runs, every `<img>` is decoded (`img.decode()`) and the fonts are ready | waits until `ui.images_loading()` and `ui.assets_pending()` are 0 |
-| dates and the clock ("2d left", "Today") | the page's clock starts at `--time` (2026-01-01T12:00:00Z), in `--zone` (UTC) and `--locale` (en-US) | the app reads the date from a clock it is given, and the test fixes it at the same time: `Clock` below |
+| an animation caught in the middle | `prefers-reduced-motion: reduce`, and every animation is finished first (an endless one is cancelled) | `Animations::Finished`. Leave out an endless animation, or stop it in a `prefers-reduced-motion` rule as the web does |
+| a picture or a font not loaded yet | waits until no request runs, every `<img>` is decoded (`img.decode()`) and the fonts are ready | `loaded: true`: waits for every picture decode and every file |
+| dates and the clock ("2d left", "Today") | the page's clock starts at `--time`, in `--zone` (UTC) and `--locale` (en-US). The default time is the driver's date, 2025-06-02T09:41:00Z | `date` (the driver's `DEFAULT_DATE` unless a test sets another). The app reads the date from `renderfi::time::unix_time`, which the driver's clock gives |
 | photos and emoji, scaled | each engine scales pictures with its own filter, and color emoji come from different fonts | compare the boxes (the `.txt` files), not the pixels, of pictures and emoji; use the same density on both sides (`--scale`) |
 | the text caret, scroll bars | the caret is hidden; scroll bars are hidden | a field without the focus has no caret |
 | fonts | the web's fonts | the same fonts as TTF or OTF (renderfi reads no WOFF2) |
 
-The app's clock:
+The port's picture:
 
 ```rust
-// from: crates/renderfi/examples/guide_port_still.rs#clock
-/// The app's wall clock. The app reads dates from here and never from the
-/// system, so a test can hold it at the time the browser's page had
-/// (capture.mjs starts the page's clock at `--time`,
-/// 2026-01-01T12:00:00Z unless it is given).
-#[derive(Clone, Copy, Default)]
-pub struct Clock {
-    fixed: Option<Duration>,
-}
-
-impl Clock {
-    /// A clock that stands at `since_1970`.
-    pub fn fixed(since_1970: Duration) -> Clock {
-        Clock { fixed: Some(since_1970) }
-    }
-
-    /// The time since 1970-01-01 00:00 UTC.
-    pub fn now(&self) -> Duration {
-        self.fixed.unwrap_or_else(renderfi::time::unix_time)
-    }
-}
-
-/// 2026-01-01T12:00:00Z, the default `--time` of capture.mjs.
-pub const CAPTURE_TIME: Duration = Duration::from_secs(1_767_268_800);
+// from: crates/rf-app/tests/guide_driver.rs#still
+    let mut phone = AppDriver::open(Device::iphone(), sign_in);
+    // the same date, animations and loads in every run; the browser's shot uses the same date
+    let still = Still { date: 1_748_857_260, animations: Animations::Finished, loaded: true };
+    let picture = phone.save_still(dir.join("sign-in.png"), &still);
+    assert_eq!((picture.width, picture.height), (393 * 3, 852 * 3));
 ```
 
-The still state before the picture:
-
-```rust
-// from: crates/renderfi/examples/guide_port_still.rs#still
-/// Brings the UI to the still state of a capture: the UI clock held, every
-/// picture and font loaded, every animation that ends at its end. (The
-/// capture also runs with `prefers-reduced-motion: reduce`: give the UI the
-/// same with `ui.set_reduced_motion(true)` before the first update.)
-pub fn still(ui: &mut Ui, (width, height): (f32, f32)) {
-    ui.set_time(0.0);
-    ui.update(width, height);
-    // pictures decode and files load on other threads
-    let end = renderfi::time::Instant::now() + Duration::from_secs(10);
-    while (ui.images_loading() > 0 || ui.assets_pending() > 0) && renderfi::time::Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(2));
-        ui.update(width, height);
-    }
-    // the clock to the end of the last animation that ends (an endless
-    // one cannot be finished: the capture cancels it, so it shows its
-    // first frame there; leave it out of the comparison)
-    let last = ui.animations().iter().filter_map(|a| a.iterations.map(|n| a.start + a.delay + a.duration * n)).fold(0.0, f64::max);
-    ui.set_time(last.max(0.0) + 0.001);
-    ui.update(width, height);
-}
-```
-
-Then take the picture (`ui.render_to_image`) and the boxes (`ui.dump_tree()`) and compare them with the capture's `.png` and `.txt`: the same tag and class names, and boxes in the same CSS pixels.
+Then compare it with the capture's `.png`, and the boxes (`ui.dump_tree()`) with the capture's `.txt`: the same tag and class names, and boxes in the same CSS pixels. Use the same device on both sides: `Device::iphone()` is 393 x 852 at scale 3, so capture with `--size 393x852 --scale 3 --mobile`.
 
 ## Test the port the way the app runs
 
-Test each screen through the app's own window: rf-app's `AppWindow` on the headless platform, with input as platform events. A test that calls `Ui::input` (or `TestApp`) and gives the actions to the app itself does not go through the window's event path. One port shipped a bug that such tests could not see: on an iPhone, the system types into a field with an autofill name itself, and the app gets each key as a platform event (`Event::Autofill`). The port's loop dropped the actions of that path, and the Continue button stayed grey. A test of the window's path fails on that. See [Through the window's event path](testing.md#through-the-windows-event-path).
+Test each screen with rf-app's test driver, `AppDriver`: it runs the app as `main` does, in an `AppWindow` on the headless platform, with a phone's events. A test that calls `Ui::input` (or `TestApp`) and gives the actions to the app itself does not go through the window's event path. One port shipped a bug that such tests could not see: on an iPhone, the system types into a field with an autofill name itself, and the app gets each key as a platform event (`Event::Autofill`). The port's loop dropped the actions of that path, and the Continue button stayed grey. A test with the driver fails on that. See [Test the app as a phone runs it](testing.md#test-the-app-as-a-phone-runs-it).
 
 ## Where the logic goes
 

@@ -1175,6 +1175,22 @@ impl Platform {
     pub fn inject_safe_area(&mut self, window: WindowId, insets: [f32; 4]) {
         self.imp().inject_safe_area(window, insets);
     }
+    /// Headless only: the keyboard on the screen of a phone now covers
+    /// `rect` of `window` (x, y, width, height in logical pixels;
+    /// [`Window::keyboard_rect`]), or went away (`None`). `slide` is how it
+    /// slid there: seconds and a cubic Bezier ([`Window::keyboard_slide`]).
+    /// The window gets a `Resized` at its size, as on iOS. Real backends
+    /// ignore the call.
+    pub fn inject_keyboard(&mut self, window: WindowId, rect: Option<[f32; 4]>, slide: (f32, [f32; 4])) {
+        self.imp().inject_keyboard(window, rect, slide);
+    }
+    /// Headless only: how many times [`Platform::wait_events`] returned
+    /// because a [`Waker`] woke it. A test that runs an app's loop turns
+    /// the loop only when the real one would: for an event, a timeout, or
+    /// a wake (a worker's answer). Other backends give 0.
+    pub fn wakes(&self) -> u64 {
+        self.imp().wakes()
+    }
     /// Headless only: the user drops `data` on `window` at (x, y). Queues
     /// `Event::Drop` with the item of the format the window accepted (see
     /// [`Window::accept_drop`]), or `DragLeave` when it refused. Real

@@ -28,6 +28,10 @@ remote-inspect = ["tools", "rf-inspect/remote"]
 # The screen reader bridge of the OS (rf-access). Without it
 # `accessibility()` gives a bridge that does nothing.
 accessibility = ["rf-access/bridge"]
+# The test driver (`rf_app::testing`): an app in its real window path on
+# the headless platform, with phone profiles and a test clock. For
+# `[dev-dependencies]`; it uses rf-testkit's locators.
+test-driver = ["dep:rf-testkit"]
 
 [dependencies]
 renderfi = { path = "../renderfi", default-features = false }
@@ -41,6 +45,7 @@ rf-inspector = { path = "../rf-inspector", optional = true }
 rf-access = { path = "../rf-access", default-features = false }
 rf-services = { path = "../rf-services" }
 rf-platform = { path = "../rf-platform" }
+rf-testkit = { path = "../rf-testkit", default-features = false, optional = true }
 
 # the GPU backend: Metal on macOS and iOS, Direct3D 12 on Windows, WebGPU on
 # the web, Vulkan elsewhere
@@ -59,9 +64,11 @@ rf-vulkan = { path = "../rf-vulkan" }
 
 [dev-dependencies]
 # The tests draw with the CPU renderer (and test its fallback).
-rf-app = { path = ".", features = ["cpu-renderer"] }
+rf-app = { path = ".", features = ["cpu-renderer", "test-driver"] }
 rf-testkit = { path = "../rf-testkit" }
 rf-widgets = { path = "../rf-widgets" }
+# The test driver's tests: a fetch on the test clock.
+rf-net = { path = "../rf-net" }
 
 [target.'cfg(not(any(target_vendor = "apple", windows, target_arch = "wasm32")))'.dev-dependencies]
 rf-vulkan = { path = "../rf-vulkan" }

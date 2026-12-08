@@ -3816,7 +3816,7 @@ public struct UiStyles {
         return res__
     }
 
-    /// How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5.
+    /// How much of Chrome's text gamma on Linux (Skia's, which makes light text a little stronger) is used: 0 (plain coverage) to 1. The default is 1.
     @discardableResult public func setTextContrast(_ contrast: Float) throws -> Int32 {
         let res__ = try ui.check(rfSetTextContrast(ui.handle, contrast), "rfSetTextContrast")
         return res__

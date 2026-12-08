@@ -140,6 +140,7 @@ This page lists every variable. The list is made from one table in the code (`rf
 | `RF_COSTS_COMPARE` | text | now | none | The frame cost measurement of rf-vulkan measures these variants of the renderer in turns: `now,whole-shadows`. The test file lists them. |
 | `RF_COSTS_OUT` | a path | not set | none | The frame cost measurement of rf-vulkan writes a picture of each page into this folder. |
 | `RF_COSTS_ROUNDS` | a number | 1 | none | The frame cost measurement of rf-vulkan measures each variant this many times and prints its best time. |
+| `RF_DRIVER_LOG` | `1` or `0` | 0 | none | The app driver of `rf_app::testing` prints why each loop turn happens. |
 | `RF_DUMP` | `1` or `0` | 0 | none | The modeler example of renderfi prints its node tree. |
 | `RF_FRAMES` | text | all | none | The guard against hidden work of renderfi looks at these kinds of frames alone: their numbers, with commas (`2,4`). |
 | `RF_FULL` | `1` or `0` | 0 | none | The template equivalence test of renderfi also prints the failing case as it was before the reduction. |

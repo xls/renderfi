@@ -3710,11 +3710,21 @@ Goal: small text (11 to 13 px at scale 1 to 1.75) as crisp as the system's.
   Inside a transform that only moves (and does not animate) text keeps its
   exact pixel positions and stays LCD; inside one that turns, scales or
   animates it is gray.
-- **Contrast**: blending is done on encoded colors (§4), which makes light
-  text on dark look thin. The coverage is raised to a power below 1 for light
-  text colors, and stems of small text are widened a little, sideways only
-  (FreeType's and macOS's stem darkening). `Ui::set_text_contrast` (0 to 1)
-  scales both.
+- **Contrast**: blending is done on encoded colors (§4), as in Chrome. The
+  coverage is corrected for the text color as Skia does it in Chrome on
+  Linux (`SkMaskGamma` with `SK_GAMMA_EXPONENT` 1.2 and `SK_GAMMA_CONTRAST`
+  0.2; the luminance kept to 3 bits): light text gets a power below 1
+  (white: 1/1.2), dark text stays as it is. No stems are widened (Skia on
+  Linux widens none). Measured against headless Chromium on Linux (Noto
+  Sans, 11 to 24 px, regular and bold, 1x and 2x): the ink of light and of
+  dark text is within 1% of Chrome's in total. `Ui::set_text_contrast`
+  (0 to 1, default 1) scales the correction; 0 is the plain coverage.
+- **x-height**: as FreeType's light hinting (`af_latin_metrics_scale_dim`),
+  the top of round small letters plus 40/64 pixel is cut to a row, and all
+  heights are fitted at the vertical scale that puts it there
+  (`hint::vertical_scale`). So the x-height goes up already from 3/8 of a
+  pixel over a row: 12 px Noto Sans (6.4 rows) has an x-height of 7 rows,
+  as in Chrome on Linux. Widths do not change.
 - **CSS** (inherited, so `:root` sets app defaults and a theme can override):
   `font-smooth: auto | subpixel | grayscale | none` and `text-rendering: auto |
   optimizeLegibility | geometricPrecision | optimizeSpeed`
@@ -4491,6 +4501,27 @@ through one `AssetSource` (renderfi `assets/`; guide: `docs/guide/assets.md`).
   place. A `HistoryHost` lets a browser own the history (the web build);
   the C API makes one router per context at `RF_NAVIGATE_START` and turns
   links into `RF_ACTION_NAVIGATE` actions.
+- **rf-query (optional, not in the core, 2026-12-08).** React Query's cache
+  of server data, because ports wrote it by hand and got it wrong (the
+  Litty port: what a write reads again, optimistic updates and rollback,
+  invalidation, persisted queries, paged "load more"). The names and the
+  rules are React Query's, so a port translates hook by hook (guide:
+  howto-query.md). Choices: the data is `rf_util::Json`, as on the web,
+  so `setQueryData` code and the persisted text keep their shape; a use
+  writes its result into signals under a path (the JSX names:
+  `isPending`, `error.message`, `data`), and a JSON array is a list for
+  `<repeat>`, keyed by `id`. Fetchers are closures that return futures
+  on rf-net's `UiExecutor`; `fetch_json` sends through rf-net. Every call
+  only changes the cache and starts work; `poll(ui)` takes answers, runs
+  due timers and writes signals, once per turn. Times are on the UI clock
+  (`ui.now()`), so tests with `ui.set_time` are exact, and `settle` moves
+  the clock to retries instead of sleeping. Garbage collection has no
+  timer of its own (it runs at a poll that comes anyway), so an idle
+  client has no timer at all. Persistence uses rf-net's `Storage` and the
+  web persister's format. Not taken: a typed cache (`Box<dyn Any>`),
+  because the web's code works on JSON and the persisted cache must be
+  JSON anyway; a data path per query key, because two screens that show
+  one query with different `select` need two paths.
 
 ### 6.4 Documents that are not trusted (`renderfi/src/sandbox.rs`)
 

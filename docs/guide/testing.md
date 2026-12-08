@@ -1,13 +1,166 @@
 # Testing your app
 
-`rf-testkit` drives a renderfi app in tests the way a user drives it: it finds elements, clicks, types, drags, waits, and checks what the user would see. It is like Playwright, for renderfi.
+renderfi has two test drivers. Both run headless. No window opens. Nothing touches the desktop, the mouse or the clipboard. The clock is fake. Pictures come from the CPU renderer, which gives the same pixels on every machine.
 
-Everything runs headless. No window opens, nothing touches the desktop, the mouse or the clipboard. Input events go straight to the `Ui`, the clock is fake, and pictures come from the CPU renderer, which gives the same pixels on every machine. Input that goes straight to the `Ui` skips the window's event path of the app: test the app's own loop as well, as [Through the window's event path](#through-the-windows-event-path) shows. A test of a whole form runs in a few milliseconds. Pictures need the CPU renderer, which is off in a default build: rf-testkit turns it on (its default feature `cpu-renderer`), so a crate that has rf-testkit in its `[dev-dependencies]` gets it in its tests.
+| driver | what it runs | use it for |
+|---|---|---|
+| `rf_app::testing::AppDriver` | the app as `main` runs it: its `WindowUi` in an `AppWindow` on the headless platform, with the events of a phone or a desktop | **an app**. This is the default. Bugs between the system and the `Ui` show here: autofill, paste, the keyboard on the screen, the safe area, touch, the app's life, background work |
+| `rf_testkit::TestApp` | a `Ui` alone. Input goes straight to it | markup, widgets and components. A test of a whole form takes a few milliseconds |
+
+`TestApp` skips `AppWindow::event`. When a bug is in that path, a test with `TestApp` passes and the phone fails. Some examples:
+
+- an action that only the window makes: an iOS key from the system's own text field, or a paste from the clipboard;
+- a pan that a scroller does not take from a finger;
+- a field that moves twice for the keyboard.
+ Test an app with `AppDriver`.
 
 ```toml
 [dev-dependencies]
+rf-app = { path = "path/to/renderfi/crates/rf-app", features = ["test-driver", "cpu-renderer"] }
 rf-testkit = { path = "path/to/renderfi/crates/rf-testkit" }
 ```
+
+Pictures need the CPU renderer. A default build does not have it. rf-testkit turns it on (its default feature `cpu-renderer`). rf-app's feature of the same name gives it to the app's window.
+
+## Test the app as a phone runs it
+
+`AppDriver::open(device, make)` opens the app on a device. `make` builds what the window shows, as the app's `main` does. It gets the platform, for the waker. Then the test taps, types and waits as a person does:
+
+```rust
+// from: crates/rf-app/tests/guide_driver.rs#phone
+const SIGN_IN: &str = r#"<link rel="preset" href="html">
+<form on-submit="signin.send">
+  <input id="email" type="email" autocomplete="username" text={bind email}>
+  <button id="go">Continue</button>
+</form>"#;
+
+/// What the app's `main` builds: the UI (and its waker, assets, state).
+fn sign_in(_platform: &mut rf_platform::Platform) -> Ui {
+    let mut ui = Ui::with_threads(1);
+    ui.set_data("email", "");
+    let root = ui.load_markup(SIGN_IN).unwrap();
+    ui.set_root(root).unwrap();
+    ui
+}
+
+#[test]
+fn the_email_step_on_an_iphone() {
+    // an iPhone: 393 x 852 at 3x, the safe area, touch, the keyboard on the screen
+    let mut phone = AppDriver::open(Device::iphone(), sign_in);
+    phone.tap(id("email"));
+    assert!(phone.keyboard_shown());
+    // iOS sends each key from its own hidden field, as Event::Autofill
+    phone.type_text("ada@example.com");
+    assert_eq!(phone.ui().data("email").and_then(|v| v.as_str().map(str::to_string)).as_deref(), Some("ada@example.com"));
+    phone.tap(id("go"));
+    // what AppWindow::event returned: what the app's loop must handle
+    phone.expect_action("signin.send");
+}
+```
+
+The devices:
+
+| device | window | what else |
+|---|---|---|
+| `Device::iphone()` | 393 x 852 at scale 3, 120 Hz | The safe area of the Dynamic Island and the home bar. Touch. A keyboard of 336 points that slides in. The keys of a field that the system can fill in come as `Event::Autofill` from the system's hidden text field, as on iOS. The rubber band. |
+| `Device::android()` | 412 x 915 at scale 2.625, 60 Hz | The status bar and the gesture bar. Touch. A keyboard of 296 dp. The keyboard composes each word (`ImePreedit`, then `Text`). |
+| `Device::desktop()` | 1024 x 768 at scale 1, 60 Hz | A mouse and a hardware keyboard. |
+
+`.with_size(w, h)` changes the size. The fields of `Device` are public, for a device of your own.
+
+What a test can do:
+
+- **Touch and the mouse.** `tap` uses a finger on a touch device, else the mouse. Also `click`, `long_press(target, seconds)` and `wheel`. `pan(target, (dx, dy), seconds)` moves the finger every display frame, rests, then lifts: no fling. `flick(target, (dx, dy), speed)` lifts the finger while it moves: a fling. A target is a locator of rf-testkit (`id`, `css`, `role`, `text`) or a point. The checks of `TestApp` run first: the element is shown, enabled and not covered.
+- **Keys.** `type_text` sends keys as the device does. `press("Ctrl+A")` presses a key. `autofill(&field, text)` is the system that fills a field in: a saved login, a code from a message. `paste(text)` goes through the window's clipboard. That clipboard is the pretend one of the headless platform.
+- **The window.** While a field is edited, the keyboard on the screen is up (`keyboard_shown`, `env(keyboard-inset-*)`). Then it goes. Also `set_safe_area`, `resize`, `to_background` and `to_foreground` (`env.visible`), `set_online(false)` (`env.online`), `set_window_focus` (`env.focused`).
+- **The app's loop.** `on_turn(|app, platform| ...)` is what `main` does in each turn after the events, for example to take the answers of workers. `on_action(|app, action| ...)` is what `main` does with an action that `AppWindow::event` returned. `actions()` and `expect_action(name)` show those actions. So a test also sees what a loop that forgot them lost.
+- **Reading.** `ui()`, `app()`, `node(&loc)`, `count`, `is_visible`, `rect` (on the screen), `field_text`, and all of the `Ui`.
+
+## Waiting on the test clock
+
+One test clock drives the display, the UI clock, the frame clock, the date (`rf_util::time::unix_time`) and the app's background work. Nothing sleeps. The loop turns for the same reasons as a real loop: an event, the end of its timeout, a call of its waker.
+
+- `run(seconds)` and `run_frames(n)` move the clock.
+- `wait_until(cond, budget)` moves the clock step by step until `cond` is true. A step is a display frame, a background job that is due, or the loop's timeout. It returns how long that took on the clock. After `budget` on the clock it fails and says what was still busy.
+- `settle(budget)` waits until nothing moves: no animation, no picture or file that loads, no background work, no timer of the loop.
+
+**Background work runs on the test clock.** The test's thread gives work to worker threads. While a driver lives, that work waits on the test clock (`rf_util::background::Hold`). At its time, it runs on the test's own thread. This is true for rf-net's requests, `rf_util::promise::spawn_blocking`, renderfi's loads over HTTP and rf-store's saves. `set_latency(d)` sets how long each job takes. So a test never reads a value before its fetch came, or a file before its save. It gives the same result on a fast machine and under load. Work that an app starts with `std::thread::spawn` is not held. Give it to a pool or to `spawn_blocking`.
+
+```rust
+// from: crates/rf-app/tests/guide_driver.rs#clock
+/// The app: a value that comes over rf-net after a tap.
+struct Scores {
+    ui: Ui,
+    client: rf_net::Client,
+    exec: rf_net::UiExecutor<String>,
+}
+
+impl WindowUi for Scores {
+    fn ui(&self) -> &Ui {
+        &self.ui
+    }
+    fn ui_mut(&mut self) -> &mut Ui {
+        &mut self.ui
+    }
+}
+
+#[test]
+fn the_score_comes_after_its_request() {
+    let server = rf_net::MockTransport::new();
+    server.on("GET", "/score", |_| rf_net::MockResponse::text("42"));
+    let mut phone = AppDriver::open(Device::android(), |platform| {
+        let waker = platform.waker();
+        let mut ui = Ui::with_threads(1);
+        let root = ui.load_markup(r#"<box style="flex-direction: column"><box id="load" on-click="load" style="height: 48"/><text>{score}</text></box>"#).unwrap();
+        ui.set_root(root).unwrap();
+        Scores { ui, client: rf_net::Client::with_transport(server.clone()), exec: rf_net::UiExecutor::new(move || waker.wake()) }
+    });
+    // what the app's loop does with an action, and in every turn
+    phone.on_action(|app, a| {
+        if &*a.name == "load" {
+            let fetch = app.client.get("https://example.com/score");
+            app.exec.spawn(async move { fetch.await.map(|r| r.text()).unwrap_or_default() });
+        }
+    });
+    phone.on_turn(|app, _platform| {
+        for score in app.exec.run() {
+            app.ui.set_data("score", score);
+        }
+    });
+    phone.set_latency(Duration::from_millis(300)); // each request takes 300 ms on the test clock
+    phone.tap(id("load"));
+    assert_eq!(phone.ui().data("score"), None); // not yet: no race, the request waits for the clock
+    phone.wait_until(|p| p.ui().data("score").is_some(), Duration::from_secs(2));
+    phone.settle(Duration::from_secs(2)); // nothing moves, loads or waits any more
+}
+```
+
+Picture decodes still run on real threads. While one runs, the waits keep the clock still and give it real time. `Background::Threads` (`AppDriver::open_with`) lets the work run on threads, for a test of the threads themselves. Use one driver per test thread.
+
+`RF_DRIVER_LOG=1` prints why the loop turns: the events, a wake-up, a timer.
+
+## Pictures that are the same in every run
+
+`still(&Still)` gives a picture that is the same at any time of a run. `save_still(path, &Still)` writes it as a PNG. `Still` is the one option for this:
+
+- `date`: the date on the screen, in seconds since 1970.
+- `animations`: finished (`Animations::Finished`) or at a time (`Animations::At(seconds)`).
+- `loaded`: wait for every picture decode and every font and file.
+
+Use it to compare with the browser and for goldens.
+
+```rust
+// from: crates/rf-app/tests/guide_driver.rs#still
+    let mut phone = AppDriver::open(Device::iphone(), sign_in);
+    // the same date, animations and loads in every run; the browser's shot uses the same date
+    let still = Still { date: 1_748_857_260, animations: Animations::Finished, loaded: true };
+    let picture = phone.save_still(dir.join("sign-in.png"), &still);
+    assert_eq!((picture.width, picture.height), (393 * 3, 852 * 3));
+```
+
+## Widgets and markup alone: TestApp
+
+`rf-testkit`'s `TestApp` drives a `Ui` the way a user drives it. It finds elements, clicks, types, drags, waits, and checks what the user sees. It is like Playwright, for renderfi. Input events go straight to the `Ui`.
 
 ## A first test
 
@@ -170,6 +323,8 @@ On a difference the test fails, and the actual picture goes to the out directory
 
 ## Your app's own loop
 
+To test the loop itself, as `main` runs it on a phone or a desktop, use `AppDriver`: see [Test the app as a phone runs it](#test-the-app-as-a-phone-runs-it). Its `on_turn` and `on_action` take the work of the loop. In a `TestApp`, the parts of the loop are a `Driver`.
+
 A real app has more than the widgets: a dock, a timeline, and its own logic. Put them in a type that implements `Driver`, the parts of an app loop between input and the screen. Every method has a default; `handle` gets every action no part took, like your app's `match action.name`.
 
 ```rust
@@ -205,128 +360,6 @@ fn the_counter_counts() {
 ```
 
 `Widgets` and `Dock` are drivers already, and two drivers make one as a tuple: `TestApp<(Widgets, Dock)>`. The modeler's driver (`apps/modeler/tests/app/mod.rs`) adds the timeline; `apps/modeler/tests/smoke.rs` uses it to open a menu, type into a number field and drag a panel tab.
-
-## Through the window's event path
-
-`TestApp` and `Ui::input` give input to the UI and the actions to your code. A real app gets its input as platform events, through rf-app's `AppWindow` and the app's own loop. Some input comes only by that path: on iOS the system types into a field with an autofill name itself, and each key comes as `Event::Autofill`; a paste comes when the clipboard answers; a drag can end outside the window. A port shipped with a Continue button that stayed grey on an iPhone: its loop dropped the actions of that path, and its tests, which called the UI directly, could not see it.
-
-So test each screen of an app the way it runs, too: the app's state and actions in a `WindowUi`, in an `AppWindow` on the headless platform, with the loop of the app's `main`, and input as platform events (`Platform::inject`). Nothing opens: the headless platform has a virtual display.
-
-The UI and the app in one type, so the app takes its actions whatever path the input came by:
-
-```rust
-// from: crates/rf-app/tests/port_loop.rs#stage
-/// The port's state and its actions: what the React component's handlers did.
-#[derive(Default)]
-struct SignIn {
-    sent: Vec<String>,
-}
-
-impl SignIn {
-    /// True: the action was the app's.
-    fn action(&mut self, ui: &mut Ui, a: &Action) -> bool {
-        match &*a.name {
-            "signin.typed" => {
-                let email = ui.data("email").and_then(Value::as_str).unwrap_or("").to_string();
-                ui.set_data("complete", email.contains('@') && email.contains('.'));
-            }
-            "signin.next" => self.sent.push(ui.data("email").and_then(Value::as_str).unwrap_or("").to_string()),
-            _ => return false,
-        }
-        true
-    }
-}
-
-/// The UI and the app in one: the window gives every input to `input`,
-/// and the app takes its actions there, whatever path the input came by
-/// (a key, a tap, a paste, the system's autofill).
-struct Stage {
-    ui: Ui,
-    app: SignIn,
-}
-
-impl WindowUi for Stage {
-    fn ui(&self) -> &Ui {
-        &self.ui
-    }
-    fn ui_mut(&mut self) -> &mut Ui {
-        &mut self.ui
-    }
-    fn input(&mut self, input: Input) -> Vec<Action> {
-        let actions = self.ui.input(input);
-        actions.into_iter().filter(|a| !self.app.action(&mut self.ui, a)).collect()
-    }
-}
-```
-
-The window on the headless platform, and the turns of the loop:
-
-```rust
-// from: crates/rf-app/tests/port_loop.rs#open
-    /// The same window as the app opens, on the headless platform: a
-    /// virtual display (a frame every 8 ms) and a phone's size and scale.
-    fn open() -> Phone {
-        let mut ui = Ui::with_threads(1);
-        ui.set_data("email", "");
-        ui.set_data("complete", false);
-        let root = ui.load_markup(MARKUP).unwrap();
-        ui.set_root(root).unwrap();
-        let mut platform = pf::Platform::headless();
-        platform.set_virtual_clock(FRAME);
-        let desc = pf::WindowDesc { width: 393, height: 852, ..Default::default() };
-        let options = AppOptions { render_thread: false, ..AppOptions::default() };
-        let win = AppWindow::open_with(&mut platform, &desc, Stage { ui, app: SignIn::default() }, None, &options).unwrap();
-        platform.inject(pf::Event::Resized { window: win.id(), width: 393, height: 852, scale: 3.0 });
-        let mut phone = Phone { platform, win };
-        phone.turns(3);
-        phone
-    }
-
-    /// Turns of the app's loop, as its `main` runs them: the events of the
-    /// platform to the window, then a draw, then the next display frame.
-    fn turns(&mut self, n: usize) {
-        for _ in 0..n {
-            for event in self.platform.wait_events(Some(Duration::ZERO)) {
-                self.win.event(&event);
-            }
-            self.win.draw();
-            self.platform.advance_clock(FRAME);
-        }
-    }
-```
-
-Input as the platform gives it: a tap is two `PointerButton` events at the element's place on the screen, and the system's autofill is `Event::Autofill` with the field's whole text:
-
-```rust
-// from: crates/rf-app/tests/port_loop.rs#tap
-    /// A finger on the middle of an element: the platform's events, not `Ui::input`.
-    fn tap(&mut self, id: &str) {
-        let node = self.win.ui.ui.find(id).unwrap();
-        let r = self.win.ui.ui.screen_rect(node).unwrap();
-        let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
-        let window = self.win.id();
-        let mods = pf::Modifiers::default();
-        self.platform.inject(pf::Event::PointerButton { window, x, y, button: pf::MouseButton::Left, pressed: true, mods });
-        self.platform.inject(pf::Event::PointerButton { window, x, y, button: pf::MouseButton::Left, pressed: false, mods });
-        self.turns(2);
-    }
-```
-
-```rust
-// from: crates/rf-app/tests/port_loop.rs#autofill
-    // On iOS the system's own field takes the keys of a field with an
-    // autofill name: each key comes as the field's whole text.
-    let window = phone.win.id();
-    let field = phone.win.ui.ui.find("email").unwrap().0;
-    let address = "ada@example.org";
-    for i in 1..=address.len() {
-        phone.platform.inject(pf::Event::Autofill { window, field, text: address[..i].into(), selection: Some((i, i)) });
-        phone.turns(1);
-    }
-    assert!(phone.continue_on(), "Continue stays grey");
-```
-
-The other platform events (`Key`, `Text`, `Pointer` with touch, `Wheel`, `Clipboard`, `Lifecycle`) are injected the same way. `crates/rf-app/tests/autofill.rs` checks what the window tells the system in return (`Window::autofill_log`).
 
 ## Recording a test
 

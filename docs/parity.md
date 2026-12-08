@@ -35,7 +35,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 |---|---|---|---|---|
 | 1. CSS | 131 | 20 | 14 | 3 |
 | 2. DOM and platform APIs | 51 | 27 | 6 | 1 |
-| 3. Library patterns | 25 | 8 | 1 | 0 |
+| 3. Library patterns | 26 | 7 | 1 | 0 |
 | 4. Renderfi-only features | 28 | 0 | 0 | 0 |
 
 <!-- end of the summary -->
@@ -45,7 +45,6 @@ The largest missing parts for a port of a React app:
 - **No scroll event**: the app reads `ui.scroll_offset(node)` after an update. ResizeObserver and IntersectionObserver are there ([Observers](guide/observers.md)).
 - **No animation handles**: no `element.animate()` and no `Animation` objects. The events of CSS animations and transitions (`animationend`, `transitionend` ...) are there.
 - **No touch events of your own**: fingers and pens come with their kind and id (`Input::Pointer`: the web's `pointerType` and `pointerId`), and the engine scrolls, taps, long-presses and pinches with them as a phone's browser does. The app gets actions (`on-click`, `on-pan`, `on-pinch` ...), not lists of fingers; pressure and tilt are not passed on. Gestures, `touch-action`, pointer capture and drag and drop inside the app are there.
-- **No query cache:** rf-store keeps local data with live queries, but there is no fetch cache like React Query.
 - **Video is an optional crate** (rf-video) and has no sound yet: [Video](guide/video.md). Rich text editing (`contenteditable`) keeps a model of blocks with styled text: images, tables and other nodes inside editable content are not kept.
 - **CSS**: no `-webkit-` spellings past a few aliases. `writing-mode` turns the glyphs of Chinese, Japanese and Korean instead of setting them upright.
 
@@ -364,7 +363,7 @@ The largest missing parts for a port of a React app:
 | controlled inputs (`value` and `onChange`) | `text={bind path}`, `checked={bind path}`, `value={bind path}`: [Two-way binding](guide/state.md#two-way-binding) | done | `crates/renderfi/src/signal_tests.rs` (`two_way_binding_of_an_input`) | `app/state` |
 | React context, SwiftUI `@Environment` | a shared signal path or a prop of kind `bind`; the system as `env.dark`, `env.width`, `env.locale`, `env.language`; themes as CSS variables: [The environment](guide/state.md#the-environment) | done | `crates/renderfi/src/signal_tests.rs` (`env_signals_follow_the_ui`) | |
 | inline custom properties (`style={{'--x': v}}`, `el.style.setProperty`) | `--x={expression}`, `style="--x: 3px"`, `ui.set_css_var`; the subtree inherits them: [Custom properties from signals](guide/state.md#custom-properties-from-signals) | done | `crates/renderfi/src/signal_tests.rs` (`custom_properties_on_a_node_and_bound_to_signals`) | |
-| data fetching and caching (TanStack Query, SWR) | rf-net fetches with cancel tokens tied to screens and routes; loading, error and data as signals that markup reads. No shared cache, no built-in retry and no dedup of requests: [Porting React data fetching](guide/async.md#porting-react-data-fetching) | partial | `crates/rf-net/tests/mock.rs` | |
+| data fetching and caching (TanStack Query, SWR) | rf-query: React Query's hooks and `queryClient` calls one for one: query keys with prefix filters, stale and gc times, refetch on focus, reconnect and interval, retries with backoff, one fetch per key, `enabled`, `select`, placeholders, mutations with `onMutate`, rollback, `onSettled` and invalidation, infinite queries, a persisted cache with `maxAge` and `buster`; the results are signals that markup reads, the times run on the UI clock. No Suspense: [Port React Query hooks](guide/howto-query.md) | done | `crates/rf-query/tests/screen.rs`, `crates/rf-query/tests/query.rs` | |
 | component kits (Radix, shadcn, MUI) | rf-widgets: dialog, toast, tooltip, menus, tabs, accordion, select, combo-box, slider, checkbox, toggle, radio, segmented, date, time and color pickers, progress, breadcrumbs, toolbar, carousel: [Widgets](guide/widgets.md) | done | `crates/rf-widgets/tests/widgets.rs`, `crates/rf-widgets/tests/overlays.rs`, `crates/rf-widgets/tests/pack2.rs` | `widgets/buttons`, `widgets/select` |
 | tables and grids (TanStack Table, AG Grid) | the data-grid: a million rows, selection, editing, sorting, copy and paste: [Data grid](guide/data-grid.md) | done | `crates/rf-widgets/tests/data_grid.rs` | `widgets/data-grid` |
 | charts (recharts, chart.js) | rf-charts: line, area, bar, scatter, pie, sparkline; the `canvas` node for others: [chart](guide/charts-and-markdown.md#chart) | done | `crates/rf-charts/tests/charts.rs` | `widgets/charts` |

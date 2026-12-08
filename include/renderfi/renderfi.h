@@ -4587,7 +4587,7 @@ RF_API RfResult RF_CALL rfGetDeviceTiltWanted(RfContext context, RfBool32* pWant
 /* Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba). [thread: owner] */
 RF_API RfResult RF_CALL rfSetSubpixelOrder(RfContext context, RfSubpixelOrder order);
 
-/* How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5. [thread: owner] */
+/* How much of Chrome's text gamma on Linux (Skia's, which makes light text a little stronger) is used: 0 (plain coverage) to 1. The default is 1. [thread: owner] */
 RF_API RfResult RF_CALL rfSetTextContrast(RfContext context, float contrast);
 
 /* On by default: copy, cut and paste in text fields, rich text and the code editor work by themselves, with the keys of the platform (Cmd+C, X, V on macOS; Ctrl+C, X, V, Ctrl+Insert, Shift+Insert and Shift+Delete on Windows and Linux) and through the window's clipboard in the rfRun loop. Off: the UI leaves these keys to the app, which handles them with rfSetClipboardText and rfRequestClipboardText. [thread: owner] */
