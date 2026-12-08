@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- display: table on one element: a block-level box as wide as its
+     content (shrink-to-fit), so `margin: 0 auto` centers it, and a
+     formatting context of its own. A span with it is a block too (the
+     charm sheet of the Litty port: `.chs-rarity { display: table; margin:
+     0 auto 16px; padding: 4px 8px }`). The boxes inside are 55 x 15 px,
+     so the numbers do not depend on the font. (t) a span after a 50 px
+     heading, (d) a div, (b) with a border, (x) with a width and a left
+     auto margin, (m) with a max-width, (w) wide content that wraps: the
+     box is as wide as the room, (mw) the same with a max-width, (wt) text
+     that wraps, (it) inline-table in a line of text. -->
+<html><head><style>
+body { margin: 0; font: 12px sans-serif; }
+#box { width: 354px; }
+.tb { display: table; margin: 0 auto 16px; padding: 4px 8px; background: #222; color: #fff; }
+.k { display: block; width: 55px; height: 15px; background: #c84; }
+.n { font-size: 0; }
+.n b { display: inline-block; width: 100px; height: 10px; background: #48c; }
+.gap { height: 40px; background: #ddd; }
+</style></head>
+<body>
+<div id="box">
+  <h2 style="margin: 0; height: 50px">Name</h2>
+  <span id="t" class="tb"><i class="k"></i></span>
+  <div id="after" class="gap"></div>
+  <div id="d" class="tb"><i class="k"></i></div>
+  <div id="after2" class="gap"></div>
+  <div id="b" class="tb" style="border: 3px solid #a00"><i class="k"></i></div>
+  <div id="x" style="display: table; width: 100px; margin-left: auto"><i class="k"></i></div>
+  <div id="m" class="tb n" style="max-width: 150px"><b></b> <b></b></div>
+  <div id="w" class="tb n"><b></b> <b></b> <b></b> <b></b> <b></b></div>
+  <div id="mw" class="tb n" style="max-width: 250px"><b></b> <b></b> <b></b></div>
+  <div id="wt" class="tb">Some words that make a line longer than the box is wide, so it wraps</div>
+  <p id="p" style="margin: 0">Text <span id="it" style="display: inline-table; padding: 4px 8px; background: #222"><i class="k"></i></span> text</p>
+  <span id="its" style="display: inline-table; margin: 0 auto; padding: 2px"><i class="k"></i></span>
+</div>
+</body></html>

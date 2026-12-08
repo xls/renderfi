@@ -187,6 +187,8 @@ The preset gives each cell its place (`grid-row` and `grid-column` on the cell) 
 All columns are equally wide (`grid-auto-columns: minmax(0, 1fr)`). For other widths give the table a template: `table { grid-template-columns: 2fr 1fr 1fr }`.
 A row has the box around its cells, so `tr:hover` and a row background work. Rows are in the order of the markup (a `tfoot` written first is shown first).
 
+`display: table` on the `table` element keeps it a grid. On another element (a `div`, a `span`) it is a box as wide as its content that `margin: 0 auto` centers, the way pages use it: see [Display and lists](css.md#display-and-lists).
+
 Not supported: column widths from the content (the automatic table algorithm), `border-collapse`, `border-spacing`, `vertical-align` in cells, `colgroup` and `col`.
 For big or editable tables use the data-grid widget ([data-grid.md](data-grid.md)).
 

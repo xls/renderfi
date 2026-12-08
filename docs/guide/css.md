@@ -356,7 +356,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 
 | property | values | default |
 |---|---|---|
-| `display` | `flex`, `block`, `grid`, `none`, `inline`, `inline-block`, `inline-flex`, `inline-grid`, `flow-root`, `list-item`, `contents`, and the two-word forms like `block flow-root` (see [Display and lists](#display-and-lists)) | `flex` |
+| `display` | `flex`, `block`, `grid`, `none`, `inline`, `inline-block`, `inline-flex`, `inline-grid`, `flow-root`, `list-item`, `contents`, `table` and `inline-table` (a box as wide as its content, no table layout), and the two-word forms like `block flow-root` (see [Display and lists](#display-and-lists)) | `flex` |
 | `list-style-type`, `list-style-position`, `list-style-image`, `list-style` | the marker of a list item (see [Display and lists](#display-and-lists)); inherited | `disc`, `outside`, `none` |
 | `position` | `relative`, `absolute`, `fixed`, `sticky`, `static` (see [Position and stacking](#position-and-stacking)) | `relative` |
 | `left`, `top`, `right`, `bottom` | length, also with `anchor()` and `anchor-size()` (see [Anchor positioning](#anchor-positioning)) | `auto` |
@@ -1251,6 +1251,8 @@ A property with a type moves in a transition (`transition: --angle 1s`, or `all`
 **`display: contents-box`** is renderfi's: like `contents`, but the node keeps the box around its children. Its background is drawn there, and it takes hover and clicks there. The [HTML preset](porting-from-the-web.md#tables) gives it to `tr`, `thead`, `tbody` and `tfoot`, so a table row with a background or a `:hover` works as in a browser.
 
 **`display: flow-root`** is a block that is a formatting context of its own: the margins of its children stay inside it (they do not collapse through its top or bottom edge). Use it where the web uses it, for example to hold the margin of a first child.
+
+**`display: table`** on one element is no table layout. It is the box of a table with one cell: a block-level box that is a formatting context of its own (as `flow-root`), with an `auto` width that is the width of its content, but no more than the room (shrink-to-fit). So `margin: 0 auto` centers it, and its top and bottom margins work. On a span it is a block too. Pages use it to center a pill or a label as wide as its text: `.badge { display: table; margin: 0 auto 16px; padding: 4px 8px }`. **`display: inline-table`** is that box in a line, as `inline-block`. A `table` element of the [HTML preset](porting-from-the-web.md#tables) stays a grid with either value. `table-row`, `table-cell` and the other table values are not read: the element keeps the display it had.
 
 **`display: list-item`** is a block with a marker, on any node (the `li` of the HTML preset has it). The marker is a node of the type `li-marker` that renderfi makes and keeps: `::marker` rules style it (`color`, `font-*`, `content` is not read). Its text comes from these inherited properties:
 
@@ -3127,7 +3129,7 @@ Each row says what you write, what happens, and what to use.
 | you write | what happens | use instead |
 |---|---|---|
 | `float`, `clear` | unknown property | flex or grid or an inline box in a `text` node for a picture in text |
-| `display: table`, `table-row`, `table-cell`, `border-collapse`, `border-spacing` | error / unknown property | `display: grid` or the [HTML preset](porting-from-the-web.md) puts `<table>` on a grid or the data-grid widget for big tables |
+| `display: table-row`, `table-cell`, `border-collapse`, `border-spacing` (`display: table` on one element works: a box as wide as its content, see [Display and lists](#display-and-lists)) | error / unknown property | `display: grid` or the [HTML preset](porting-from-the-web.md) puts `<table>` on a grid or the data-grid widget for big tables |
 | `span name`, `grid-template-rows: masonry` | `span 1` / warning (the track list is not used) | `span` with a number, or flex columns |
 | a box with children that flows across columns | it breaks between its children, one level deep; its background and border are drawn around its first piece only | `break-inside: avoid` on the box (see [columns](#columns)) |
 | `text-orientation: upright`, `mixed` with Chinese, Japanese or Korean | the glyphs are turned with the line, not upright | not supported (see [writing modes](#writing-modes)) |
@@ -3163,13 +3165,13 @@ Each row says what you write, what happens, and what to use.
 Properties and values that are not supported give warnings:
 
 ```css bad
-.card { shape-outside: circle(50%); float: left; display: table; grid-template-rows: masonry }
+.card { shape-outside: circle(50%); float: left; display: table-cell; grid-template-rows: masonry }
 ```
 
 ```text
 CSS: unknown property 'shape-outside'
 CSS: unknown property 'float'
-CSS: display: table: expected a enum value, got string
+CSS: display: table-cell: expected a enum value, got string
 grid-template-rows: masonry is not supported; place the items in rows or columns, or use flex columns
 ```
 

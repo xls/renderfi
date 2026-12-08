@@ -460,7 +460,8 @@ pub struct Style {
     /// an item like any other (CSS blockification).
     pub inline_level: bool,
     /// A block-level box whose `auto` width in a block is fit-content,
-    /// not the width of the block (an HTML button, whatever its display).
+    /// not the width of the block (an HTML button, whatever its display;
+    /// CSS `display: table`, the box of a table with one cell).
     /// A flex or grid parent sizes it as any item.
     pub fit_in_block: bool,
     /// Its absolutely positioned children are placed against its content
