@@ -1322,6 +1322,37 @@ const PROBES: &[Probe] = &[
     ),
     PROBE_619,
     probe("svg-filter-liquid-glass.rfml", 440.0, 200.0, &["no warnings", "pixel 10 10 = 0x1040a0", "pixel 30 100 = 0xf0c020", "pixel 50 100 = 0xf0c020", "pixel 70 100 = 0xf0c020", "pixel 90 100 = 0x1040a0", "pixel 100 100 = 0xf0c020", "pixel 110 100 = 0xf0c020", "pixel 130 100 = 0x1040a0", "pixel 150 100 = 0x1040a0", "pixel 170 100 = 0x1040a0", "pixel 175 100 = 0x1040a0", "mean 20 40 160 120 ~ 0x7d7e62 4", "mean 240 40 160 120 ~ 0x949674 4", "mean 250 50 60 40 ~ 0x949572 6", "mean 330 110 60 40 ~ 0x788581 6"]),
+    // gap 618: `display: table` on one element is a block-level box as wide as its content (shrink-to-fit),
+    // also on a span; auto margins center it; wide content caps it at the room; `inline-table` sits in a
+    // line (Chromium, see the file)
+    probe(
+        "618-display-table-shrinks.rfml",
+        400.0,
+        600.0,
+        &[
+            "#t rect = 141.5 50 71 23",
+            "#after y = 89",
+            "#d rect = 141.5 129 71 23",
+            "#after2 y = 168",
+            "#b rect = 138.5 208 77 29",
+            "#x rect = 254 253 100 15",
+            "#m rect = 94 268 166 28",
+            "#w rect = 0 312 354 28",
+            "#mw rect = 44 356 266 28",
+            "#wt x = 0",
+            "#wt y = 400",
+            "#wt w = 354",
+            "#wt lines > 1",
+            "#it w = 71",
+            "#it h = 23",
+            "#it y = #p y",
+            "#it x > 20",
+            "#its x = 0",
+            "#its w = 59",
+            "#its h = 19",
+        ],
+    ),
+    probe("svg-filter-liquid-glass.rfml", 440.0, 200.0,&["no warnings", "pixel 10 10 = 0x1040a0", "pixel 30 100 = 0xf0c020", "pixel 50 100 = 0xf0c020", "pixel 70 100 = 0xf0c020", "pixel 90 100 = 0x1040a0", "pixel 100 100 = 0xf0c020", "pixel 110 100 = 0xf0c020", "pixel 130 100 = 0x1040a0", "pixel 150 100 = 0x1040a0", "pixel 170 100 = 0x1040a0", "pixel 175 100 = 0x1040a0", "mean 20 40 160 120 ~ 0x7d7e62 4", "mean 240 40 160 120 ~ 0x949674 4", "mean 250 50 60 40 ~ 0x949572 6", "mean 330 110 60 40 ~ 0x788581 6"]),
 ];
 
 /// A press outside the modal dialog of dialog-press-outside.rfml: it stays open.

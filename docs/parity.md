@@ -33,7 +33,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 131 | 20 | 14 | 3 |
+| 1. CSS | 131 | 21 | 14 | 3 |
 | 2. DOM and platform APIs | 51 | 27 | 6 | 1 |
 | 3. Library patterns | 26 | 7 | 1 | 0 |
 | 4. Renderfi-only features | 28 | 0 | 0 | 0 |
@@ -92,7 +92,8 @@ The largest missing parts for a port of a React app:
 | upright Chinese, Japanese and Korean in vertical text (the upright form of text-orientation), a vertical caret and editing in text fields | not planned for now: the glyphs are turned with the line (text-orientation is read, no effect) and fields edit horizontally. Use horizontal text for input | missing | | |
 | `anchor-name: --a`, `position-anchor: --a`, `top: anchor(bottom)`, `left: calc(anchor(--a right) + 4px)`, `width: anchor-size(width)`, `position-area: bottom span-right`, `justify-self: anchor-center`, `position-try-fallbacks: flip-block, flip-start`, `position-try-order: most-height`, `position-try: flip-inline`, `position-visibility: anchors-visible`, `anchor-scope: all`, `@position-try --above { bottom: anchor(top); margin: 4px }` | the same, with the anchor's box as it is drawn (scrolled). A scrolled anchor moves the node with no layout; a node with fallbacks is placed again. A node with fallbacks keeps the last place that fit while it still fits, and forgets it when it is hidden or its fallbacks change (the last successful position option). The `anchor` attribute names the implicit anchor; top-layer nodes are anchored like fixed ones. An anchored node does not count for the scroll size of its parent; the widgets still place their popups in code: [Anchor positioning](guide/css.md#anchor-positioning) | done | `crates/renderfi/src/anchor_pos_tests.rs`, `crates/rf-core/src/anchoring.rs`, `crates/rf-markup/tests/css.rs` (`position_try_rules_keep_the_properties_a_place_may_set`), `crates/renderfi/src/incremental_tests.rs` | `layout/anchor` |
 | `float: left`, `clear: both` | Flex or Grid; an inline box in a text node for a picture in text | not planned: legacy | | |
-| `display: table`, `border-collapse: collapse`, `border-spacing: 2px`, `table-layout: fixed` | no table layout. The HTML preset puts `table` on a grid; the data-grid widget for big tables | not planned: legacy | | |
+| `display: table`, `display: inline-table`, `display: block table` | no table layout: the box of a table with one cell. A block-level box (also on a span) that is a formatting context of its own, with an `auto` width that is the width of its content, capped at the room (shrink-to-fit), so `margin: 0 auto` centers it and its vertical margins work; `inline-table` is that box in a line, as `inline-block`. A `table` element of the HTML preset stays a grid. `table-row`, `table-cell` and the other table values are not read: [Display and lists](guide/css.md#display-and-lists) | partial | `crates/renderfi/tests/web_probes/618-display-table-shrinks.rfml`, `crates/renderfi/src/html_tests.rs` (`display_table_keeps_a_table_a_grid`), `crates/rf-markup/src/shorthand.rs` | |
+| `border-collapse: collapse`, `border-spacing: 2px`, `table-layout: fixed`, `display: table-row`, `display: table-cell` | no table layout. The HTML preset puts `table` on a grid; the data-grid widget for big tables | not planned: legacy | | |
 
 ### Paint and effects
 

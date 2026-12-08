@@ -1488,7 +1488,8 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
 
 /// The one-word form of a two-word (or three-word) `display` value:
 /// `block flow` is `block`, `inline flex` is `inline-flex`, `block
-/// flow-root` is `flow-root`, `block list-item` is `list-item`.
+/// flow-root` is `flow-root`, `block list-item` is `list-item`, `inline
+/// table` is `inline-table`.
 fn display_pair(value: &str) -> Option<&'static str> {
     let (mut outer, mut inner, mut item) = (None, None, false);
     for w in value.split_ascii_whitespace() {
@@ -1496,11 +1497,12 @@ fn display_pair(value: &str) -> Option<&'static str> {
             "block" if outer.is_none() => outer = Some(false),
             "inline" if outer.is_none() => outer = Some(true),
             "list-item" if !item => item = true,
-            i @ ("flow" | "flow-root" | "flex" | "grid") if inner.is_none() => {
+            i @ ("flow" | "flow-root" | "flex" | "grid" | "table") if inner.is_none() => {
                 inner = Some(match i {
                     "flow" => 0,
                     "flow-root" => 1,
                     "flex" => 2,
+                    "table" => 4,
                     _ => 3,
                 })
             }
@@ -1518,6 +1520,8 @@ fn display_pair(value: &str) -> Option<&'static str> {
         (true, 1, _) => "inline-block",
         (false, 2, _) => "flex",
         (true, 2, _) => "inline-flex",
+        (false, 4, _) => "table",
+        (true, 4, _) => "inline-table",
         (false, _, _) => "grid",
         (true, _, _) => "inline-grid",
     })
@@ -1847,6 +1851,8 @@ mod tests {
         assert_eq!(ex("display", "inline flow"), "display: inline");
         assert_eq!(ex("display", "list-item block"), "display: list-item");
         assert_eq!(ex("display", "inline flow-root"), "display: inline-block");
+        assert_eq!(ex("display", "block table"), "display: table");
+        assert_eq!(ex("display", "inline table"), "display: inline-table");
         assert_eq!(ex("-webkit-box-orient", "vertical"), "");
         assert_eq!(ex("-webkit-user-drag", "none"), "");
         assert_eq!(ex("-webkit-touch-callout", "none"), "");

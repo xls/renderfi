@@ -1207,10 +1207,10 @@ pub struct ComputedStyle {
     /// blockification), not as pieces of its text. A button with
     /// `display: block` has it too: it is a flex box (see `button_box`).
     pub items: bool,
-    /// `display` is `inline-block`, `inline-flex` or `inline-grid`: a box
+    /// `display` is `inline-block`, `inline-flex`, `inline-grid` or `inline-table`: a box
     /// that sits in a line (in `layout` a block, a flex or a grid box).
     pub inline_box: bool,
-    /// `display` is set to `block`, `flow-root` or `list-item` by a sheet
+    /// `display` is set to `block`, `flow-root`, `list-item` or `table` by a sheet
     /// or the node (a type's default does not count): a block-level box,
     /// also when its element is inline by default (an `a`, a `span`, an
     /// `svg`). In a text it stands on a line of its own.
@@ -2774,6 +2774,9 @@ fn compute_typed(ctx: &Context, node: NodeId, info: Option<&std::sync::Arc<TypeI
             let used = match value {
                 _ if matches!(*name, a::FONT_SIZE | a::COLOR | a::COLOR_SCHEME | a::ACCENT_COLOR | a::LINE_HEIGHT) => true,
                 _ if themed && is_box_edge(*name) => true,
+                // (a table element of the HTML preset is a grid: the page's
+                // `display: table` keeps it one)
+                Value::Atom(x) if *name == a::DISPLAY && (*x == a::TABLE || *x == a::INLINE_TABLE) && base.is_some_and(|b| b.table) => true,
                 Value::Null => {
                     inherit_text(&mut cs.text, parent_text, *name);
                     true
@@ -2882,6 +2885,9 @@ pub struct StyleBase {
     control: bool,
     /// The type is `checkbox` or `radio` (rf-widgets), or made from one.
     check: bool,
+    /// The type is `table` (the HTML preset makes it a grid): `display:
+    /// table` and `inline-table` keep the display it has.
+    table: bool,
 }
 
 /// A width of the border or a padding (a shorthand, a side, a logical side).
@@ -3182,7 +3188,8 @@ impl StyleBase {
         // input keeps it inside the padding (its parts are absolute); so do
         // the step arrows of a number input of a page
         style.layout.abs_in_content = ["slider", "number-field"].iter().any(|t| ctx.lookup_atom(t).and_then(|s| reg.find(s)).is_some_and(|s| reg.is_a(ty.id, s)));
-        StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned(), own, border_current, button, control, check }
+        let table = reg.find(a::TABLE).is_some_and(|t| reg.is_a(ty.id, t));
+        StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned(), own, border_current, button, control, check, table }
     }
 }
 
@@ -3459,15 +3466,19 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             cs.list_item = x == a::LIST_ITEM;
             cs.contents_box = x == a::CONTENTS_BOX;
             cs.items = x == a::FLEX || x == a::INLINE_FLEX || x == a::GRID || x == a::INLINE_GRID;
-            cs.inline_box = x == a::INLINE_BLOCK || x == a::INLINE_FLEX || x == a::INLINE_GRID;
-            cs.block = x == a::BLOCK || x == a::FLOW_ROOT || x == a::LIST_ITEM;
+            cs.inline_box = x == a::INLINE_BLOCK || x == a::INLINE_FLEX || x == a::INLINE_GRID || x == a::INLINE_TABLE;
+            cs.block = x == a::BLOCK || x == a::FLOW_ROOT || x == a::LIST_ITEM || x == a::TABLE;
             let s = &mut cs.layout;
-            s.flow_root = x == a::FLOW_ROOT;
+            // (no table layout: `table` on one element is the box of a
+            // table with one cell, a flow root as wide as its content in a
+            // block, CSS 2 17.5.2; `inline-table` is that box in a line)
+            s.flow_root = x == a::FLOW_ROOT || x == a::TABLE || x == a::INLINE_TABLE;
+            s.fit_in_block = x == a::TABLE;
             s.inline_level = cs.inline_box;
             s.display = match x {
                 x if x == a::NONE => L::Display::None,
                 // inline flow is the text node's job; inside, these are blocks
-                x if x == a::BLOCK || x == a::INLINE || x == a::INLINE_BLOCK || x == a::FLOW_ROOT || x == a::LIST_ITEM => L::Display::Block,
+                x if x == a::BLOCK || x == a::INLINE || x == a::INLINE_BLOCK || x == a::FLOW_ROOT || x == a::LIST_ITEM || x == a::TABLE || x == a::INLINE_TABLE => L::Display::Block,
                 x if x == a::GRID || x == a::INLINE_GRID => L::Display::Grid,
                 x if x == a::CONTENTS || x == a::CONTENTS_BOX => L::Display::Contents,
                 _ => L::Display::Flex,

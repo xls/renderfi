@@ -58,6 +58,27 @@ fn kids(ui: &Ui, node: NodeId) -> Vec<String> {
     ui.context().node(node).unwrap().children.iter().map(|&c| type_name(ui, c)).collect()
 }
 
+/// `display: table` on a table element keeps the preset's grid: its cells
+/// stay side by side. On any other element it is a box as wide as its
+/// content (gap 618).
+#[test]
+fn display_table_keeps_a_table_a_grid() {
+    let (ui, _) = load(
+        r#"<!DOCTYPE html><link rel="preset" href="html"><body style="margin: 0">
+        <table id="t" style="display: table"><tr><td id="a">a</td><td id="b">b</td></tr></table>
+        <table id="i" style="display: inline-table"><tr><td id="c">c</td><td id="d">d</td></tr></table>
+        <div id="box" style="display: table; margin: 0 auto"><div style="width: 50px; height: 10px"></div></div>
+        </body>"#,
+    );
+    assert_eq!(ui.layout(ui.find("t").unwrap()).unwrap().style.layout.display, L::Display::Grid);
+    let (a, b) = (rect(&ui, "a"), rect(&ui, "b"));
+    assert_eq!(a.1, b.1, "the cells are in one row");
+    assert!(b.0 > a.0);
+    let (c, d) = (rect(&ui, "c"), rect(&ui, "d"));
+    assert_eq!(c.1, d.1, "the cells are in one row");
+    assert_eq!(rect(&ui, "box"), (275.0, rect(&ui, "box").1, 50.0, 10.0), "as wide as its content, centered");
+}
+
 #[test]
 fn a_page_of_html_lays_out_like_html() {
     let (mut ui, _) = load(PAGE);
