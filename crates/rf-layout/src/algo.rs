@@ -241,6 +241,34 @@ fn clamp(v: f32, min: Option<f32>, max: Option<f32>) -> f32 {
     }
     v
 }
+/// The size of a replaced element whose width and height are both `auto`:
+/// its natural size `(w, h)` (above 0) within the min and max sizes of `s`
+/// (border box), keeping the ratio where it can (the table of CSS 2 10.4).
+/// `(w, h)` is the box less `pb` (the content box: `pb` is the padding and
+/// border; the border box: `pb` is 0). Returns the border box.
+fn keep_ratio((w, h): (f32, f32), s: &Sizes, pb: Size<f32>) -> (f32, f32) {
+    let inner = |v: Option<f32>, p: f32| v.map(|v| (v - p).max(0.0));
+    let min_w = inner(s.min.width, pb.width).unwrap_or(0.0);
+    let min_h = inner(s.min.height, pb.height).unwrap_or(0.0);
+    // (a max below the min is the min)
+    let max_w = inner(s.max.width, pb.width).map_or(f32::INFINITY, |m| m.max(min_w));
+    let max_h = inner(s.max.height, pb.height).map_or(f32::INFINITY, |m| m.max(min_h));
+    let (cw, ch) = match (w > max_w, w < min_w, h > max_h, h < min_h) {
+        (true, _, true, _) if max_w / w <= max_h / h => (max_w, min_h.max(max_w * h / w)),
+        (true, _, true, _) => (min_w.max(max_h * w / h), max_h),
+        (_, true, _, true) if min_w / w <= min_h / h => (max_w.min(min_h * w / h), min_h),
+        (_, true, _, true) => (min_w, max_h.min(min_w * h / w)),
+        (_, true, true, _) => (min_w, max_h),
+        (true, _, _, true) => (max_w, min_h),
+        (true, ..) => (max_w, min_h.max(max_w * h / w)),
+        (_, true, ..) => (min_w, max_h.min(min_w * h / w)),
+        (_, _, true, _) => (min_w.max(max_h * w / h), max_h),
+        (_, _, _, true) => (max_w.min(min_h * w / h), min_h),
+        _ => (w, h),
+    };
+    (cw + pb.width, ch + pb.height)
+}
+
 #[inline]
 fn ratio(style: &Style) -> Option<f32> {
     style.aspect_ratio.filter(|a| a.is_finite() && *a > 0.0)
@@ -956,8 +984,10 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let limits = self.content_limits(root, style, NONE, parent, available.width, 0);
         let s = node_sizes(style, NONE, parent, pb, 0, limits.as_ref());
         // Root rule: an auto width fills a definite available width (like a CSS
-        // block); an auto height is the content height.
-        let fill = || parent.width.filter(|_| !style.size.width.is_intrinsic()).map(|a| clamp(a, s.min.width, s.max.width).max(pb.width));
+        // block; a replaced element keeps its natural width, or the width its
+        // height and ratio give, CSS 2 10.3.4); an auto height is the content height.
+        let replaced = self.tree.is_replaced(root);
+        let fill = || parent.width.filter(|_| !style.size.width.is_intrinsic() && !replaced).map(|a| clamp(a, s.min.width, s.max.width).max(pb.width));
         let width = s.size.width.or_else(fill);
         let mut height = s.size.height;
         if height.is_none()
@@ -1696,7 +1726,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let compress = inp.parent.width.is_none()
             && inp.avail.width == MinContent
             && (pct(style.size.width) || pct(style.max_size.width))
-            && self.tree.is_replaced(node);
+            && self.tree.is_compressible(node);
         let parent = if compress { Size { width: Some(0.0), height: inp.parent.height } } else { inp.parent };
         let mut s = node_sizes(style, inp.known, parent, pb, inp.ignore_size, limits.as_ref());
         if compress && s.size.width.is_none() {
@@ -1720,10 +1750,20 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                 let m = if content { self.tree.measure(node, known_c, avail_c).unwrap_or_default() } else { Size::default() };
                 let mw = san(m.width).max(0.0) + pb.width;
                 let mh = san(m.height).max(0.0) + pb.height;
-                let w = kw.unwrap_or_else(|| clamp(mw, s.min.width, s.max.width));
+                let mut w = kw.unwrap_or_else(|| clamp(mw, s.min.width, s.max.width));
                 let mut h = kh.unwrap_or_else(|| clamp(mh, s.min.height, s.max.height));
-                if let (Some(ar), None, None) = (ratio(style), kw, kh) {
-                    h = clamp(w / ar, s.min.height, s.max.height);
+                if kw.is_none() && kh.is_none() {
+                    // a replaced element with a natural size and a ratio
+                    // (natural or CSS): min and max keep the ratio (CSS 2
+                    // 10.4; a CSS ratio is of the border box, a natural
+                    // one of the content box)
+                    let replaced = self.tree.is_replaced(node) && mw > pb.width;
+                    match ratio(style) {
+                        Some(ar) if replaced => (w, h) = keep_ratio((mw, mw / ar), &s, Size { width: 0.0, height: 0.0 }),
+                        None if replaced && mh > pb.height => (w, h) = keep_ratio((mw - pb.width, mh - pb.height), &s, pb),
+                        Some(ar) => h = clamp(w / ar, s.min.height, s.max.height),
+                        None => {}
+                    }
                 }
                 (w.max(pb.width), h.max(pb.height))
             }
@@ -2276,14 +2316,19 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let t = resolve(cs.inset.top, base.height);
         let b = resolve(cs.inset.bottom, base.height);
         let pb = box_edges(cs, base.width).pb;
-        let Edges { top: mt, right: mr, bottom: mb, left: ml } = margins(cs, base.width).v;
+        let Margins { v: Edges { top: mt, right: mr, bottom: mb, left: ml }, auto } = margins(cs, base.width);
         let limits = self.content_limits(c, cs, NONE, base, Definite(cb.width), 0);
         let s = node_sizes(cs, NONE, base, pb, 0, limits.as_ref());
         let mut w = s.size.width;
         let mut h = s.size.height;
+        // (a replaced element is not stretched by its insets unless it is
+        // `stretch`: its natural size, or the size its other side and
+        // ratio give, CSS 2 10.3.8)
+        let replaced = self.tree.is_replaced(c);
         if w.is_none()
             && !cs.size.width.is_intrinsic()
             && !aligned(cs.justify_self)
+            && !(replaced && cs.justify_self == AlignSelf::Auto)
             && let (Some(l), Some(r)) = (l, r)
         {
             w = Some(clamp(cb.width - l - r - ml - mr, s.min.width, s.max.width).max(pb.width));
@@ -2291,6 +2336,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         if h.is_none()
             && !cs.size.height.is_intrinsic()
             && !aligned(cs.align_self)
+            && !(replaced && cs.align_self == AlignSelf::Auto)
             && let (Some(t), Some(b)) = (t, b)
         {
             h = Some(clamp(cb.height - t - b - mt - mb, s.min.height, s.max.height).max(pb.height));
@@ -2366,9 +2412,22 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             at
         };
         let side = |a: AlignSelf, start_is_end: bool| inline_side(a, start_is_end, rtl);
+        // both insets and an auto margin: the margin takes the room left
+        // (both: half each; with too little room, across the start keeps
+        // its margin, CSS 2 10.3.7; down both stay equal, 10.6.4)
+        let share = |free: f32, s: bool, e: bool, across: bool, back: bool| match (s, e) {
+            (true, true) if across && free < 0.0 => if back { free } else { 0.0 },
+            (true, true) => free / 2.0,
+            (true, false) => free,
+            _ => 0.0,
+        };
         let x = match (l, r) {
             (Some(l), Some(r)) if aligned(cs.justify_self) => {
                 in_insets(side(cs.justify_self, prtl), cs.self_safety & 3, prtl, pbor.left + l, psize.width - pbor.right - r, (pbor.left, psize.width - pbor.right), w + ml + mr) + ml
+            }
+            (Some(l), Some(r)) if auto.left || auto.right => {
+                let free = psize.width - pbor.right - r - pbor.left - l - w - ml - mr;
+                pbor.left + l + ml + share(free, auto.left, auto.right, true, rtl)
             }
             (Some(l), None) => pbor.left + l + ml,
             (Some(l), Some(_)) if !rtl => pbor.left + l + ml,
@@ -2385,6 +2444,10 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                     a => side(a, false),
                 };
                 in_insets(k, cs.self_safety >> 2 & 3, false, pbor.top + t, psize.height - pbor.bottom - b, (pbor.top, psize.height - pbor.bottom), h + mt + mb) + mt
+            }
+            (Some(t), Some(b)) if auto.top || auto.bottom => {
+                let free = psize.height - pbor.bottom - b - pbor.top - t - h - mt - mb;
+                pbor.top + t + mt + share(free, auto.top, auto.bottom, false, false)
             }
             (Some(t), _) => pbor.top + t + mt,
             (None, Some(b)) => psize.height - pbor.bottom - b - mb - h,

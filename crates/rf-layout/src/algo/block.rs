@@ -4,8 +4,9 @@
 //! through `LayoutTree::measure`, as in flex).
 //!
 //! - Children stack from top to bottom. An auto width fills the containing
-//!   block minus the margins; with a set width, auto margins center the box
-//!   (or push it right). Too-wide boxes overflow to the right; with
+//!   block minus the margins (a replaced element keeps its natural width,
+//!   or the width its height and ratio give); with a set width, auto
+//!   margins center the box (or push it right). Too-wide boxes overflow to the right; with
 //!   `direction: rtl` a box sits at the right and overflows to the left.
 //! - An auto height is the height of the content.
 //! - Vertical margins collapse (CSS 2.1 section 8.3.1) between:
@@ -185,8 +186,9 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let w = match s.size.width {
             Some(w) => w,
             // a width taken from the content (an inline-level box with
-            // an auto width: fit-content)
-            None if cs.size.width.is_intrinsic() || cs.inline_level || cs.fit_in_block || aligned(cs.justify_self) => {
+            // an auto width: fit-content; a replaced element: its natural
+            // width, or the width its height and ratio give, CSS 2 10.3.4)
+            None if cs.size.width.is_intrinsic() || cs.inline_level || cs.fit_in_block || aligned(cs.justify_self) || (cs.justify_self != AlignSelf::Stretch && self.tree.is_replaced(c)) => {
                 let avail = Size { width: Definite(room.max(0.0)), height: MaxContent };
                 self.compute(c, Inputs::measure(NONE, cb, avail)).size.width
             }

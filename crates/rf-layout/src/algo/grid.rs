@@ -9,7 +9,8 @@
 //! - auto-placement (section 8.5) in row or column flow, sparse or dense;
 //! - gaps, the track sizing algorithm (section 11), content distribution
 //!   (`justify_content` / `align_content`) and self alignment
-//!   (`justify_items` / `justify_self`, `align_items` / `align_self`).
+//!   (`justify_items` / `justify_self`, `align_items` / `align_self`;
+//!   their `normal` is `start` for a replaced element, which keeps its size).
 //!
 //! - named lines, `grid-template-areas` (an area names the lines at its
 //!   edges `name-start` and `name-end`), `repeat(auto-fill | auto-fit)`
@@ -160,8 +161,14 @@ pub(super) struct GridItem<N> {
 const HOLLOW: u8 = 4;
 
 impl<N> GridItem<N> {
-    fn new(node: N, cs: &Style, grid: &Style, base_w: Option<f32>, explicit: [usize; 2], names: &[Vec<(u32, usize)>; 2]) -> GridItem<N> {
+    fn new(node: N, cs: &Style, grid: &Style, base_w: Option<f32>, explicit: [usize; 2], names: &[Vec<(u32, usize)>; 2], replaced: bool) -> GridItem<N> {
         let m = margins(cs, base_w);
+        // `normal` (no alignment of its own, the grid's default) is `start`
+        // for a replaced element: it keeps its size (CSS Align 3, as Chromium)
+        let normal = |own: AlignSelf, parent: AlignItems| match self_align(own, parent) {
+            AlignItems::Stretch if replaced && own == AlignSelf::Auto => AlignItems::FlexStart,
+            a => a,
+        };
         GridItem {
             sub: subgrid_bits(cs),
             node,
@@ -170,7 +177,7 @@ impl<N> GridItem<N> {
             msum: [m.v.left + m.v.right, m.v.top + m.v.bottom],
             m,
             pb: box_edges(cs, base_w).pb,
-            align: [self_align(cs.justify_self, grid.grid().justify_items), self_align(cs.align_self, grid.align_items)],
+            align: [normal(cs.justify_self, grid.grid().justify_items), normal(cs.align_self, grid.align_items)],
             size: [0.0; 2],
             area: [0.0; 2],
         }
@@ -767,14 +774,14 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let mut items = Vec::with_capacity(self.tree.child_count(node));
         let mut ordered = false;
         let mut subs = 0;
+        let tree = self.tree;
         let (abs, hidden) = self.split(node, |c, cs| {
             ordered |= cs.order != 0;
-            let it = GridItem::new(c, cs, style, f.pct.width, explicit, &names);
+            let it = GridItem::new(c, cs, style, f.pct.width, explicit, &names, tree.is_replaced(c));
             subs |= it.sub;
             items.push(it);
         });
         if ordered {
-            let tree = self.tree;
             rf_util::sort::sort_by_key(&mut items, |it: &GridItem<T::NodeId>| tree.st(it.node).order); // (stable)
         }
         // a subgrid makes no implicit tracks in its lent axes: the items

@@ -695,13 +695,16 @@ impl Ui {
     /// to `aspect-ratio: auto w / h`): a picture that is not loaded yet
     /// (or never) has that ratio (see `FrameState::measure`; once it loads,
     /// its own ratio wins), and a video or a canvas has it as `aspect-ratio`.
+    /// A canvas's attributes are its natural size only, not a CSS size
+    /// (HTML maps them to no CSS property): its `width: auto` is that
+    /// size, or the width its CSS height and ratio give.
     pub(crate) fn size_hint(&mut self, node: NodeId, name: &str, value: &str) {
         const SHEET: &str = "size-hints";
         if !self.sheets.iter().any(|(n, _)| n == SHEET) {
             self.ctx.allow_free_attribute("width-hint");
             self.ctx.allow_free_attribute("height-hint");
             self.ctx.allow_free_attribute("ratio-hint");
-            let css = ":where([width-hint]) { width: attr(width-hint type(<length-percentage>)) } :where([height-hint]) { height: attr(height-hint type(<length-percentage>)) } :where([ratio-hint]) { aspect-ratio: attr(ratio-hint type(<number>)) }";
+            let css = ":where([width-hint]:not(canvas)) { width: attr(width-hint type(<length-percentage>)) } :where([height-hint]:not(canvas)) { height: attr(height-hint type(<length-percentage>)) } :where([ratio-hint]) { aspect-ratio: attr(ratio-hint type(<number>)) }";
             if let Ok(sheet) = rf_markup::parse_stylesheet(css) {
                 self.put_first_stylesheet(SHEET, std::sync::Arc::new(sheet));
             }

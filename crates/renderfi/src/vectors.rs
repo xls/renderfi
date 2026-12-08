@@ -303,6 +303,20 @@ impl Graphic {
         }
     }
 
+    /// [`Graphic::size_for`], where an SVG with a ratio but no natural
+    /// size (only a `viewBox`) and no side given fills `room`, the width
+    /// offered (CSS 2 10.3.2, as browsers do).
+    pub fn size_in(&self, width: Option<f32>, height: Option<f32>, room: Option<f32>) -> (f32, f32) {
+        if let (Graphic::Vector(v), None, None, Some(room)) = (self, width, height, room)
+            && v.natural == (false, false, true)
+            && v.width > 0.0
+            && v.height > 0.0
+        {
+            return (room, room * v.height / v.width);
+        }
+        self.size_for(width, height)
+    }
+
     /// Size for a layout box: the natural size, or one side given and the
     /// other from the aspect ratio.
     pub fn size_for(&self, width: Option<f32>, height: Option<f32>) -> (f32, f32) {

@@ -648,7 +648,8 @@ fn a_node_whose_picture_is_taken_away_draws_none() {
 
 /// Gap 607: a picture whose box has no height (or no width) draws
 /// nothing, also with `object-fit: cover`, which makes the picture larger
-/// than its box. (A GPU showed such pictures in frames of a scroll.)
+/// than its box. (A GPU showed such pictures in frames of a scroll.) (Its
+/// insets alone do not stretch a picture: it is a replaced element.)
 #[test]
 fn a_picture_in_a_box_with_no_area_draws_none() {
     let mut ui = Ui::with_threads(1);
@@ -658,7 +659,7 @@ fn a_picture_in_a_box_with_no_area_draws_none() {
             r#"<box style="padding: 10; flex-direction: row">
                  <image id="a" src="copy" class="flat"/>
                  <image id="b" src="copy" style="width: 0; height: 56; object-fit: cover"/>
-                 <box style="position: relative; width: 56; height: 0"><image src="copy" style="position: absolute; left: 0; top: 0; right: 0; bottom: 0; object-fit: cover; border-radius: 6"/></box>
+                 <box style="position: relative; width: 56; height: 0"><image src="copy" style="position: absolute; left: 0; top: 0; right: 0; bottom: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 6"/></box>
                </box>"#,
         )
         .unwrap();
