@@ -38,7 +38,7 @@ fn the_email_step_on_an_iphone() {
 - `tap`, `long_press`, `pan`, `flick`, `type_text`, `press`, `autofill`, `paste`, `to_background`, `to_foreground`, `set_online`, `set_safe_area`.
 - `on_turn` and `on_action`: what the app's `main` does in each turn and with the actions that the window returns. Give them the same code as `main`.
 
-**Never sleep and never race a thread in a test.** The driver's clock drives the display, the UI, the date and the app's background work. rf-net's requests, `spawn_blocking`, loads over HTTP and rf-store's saves wait on the test clock and run on the test's thread at their time (`set_latency` sets how long they take). Wait with `wait_until(cond, budget)` or `settle(budget)`, never with `std::thread::sleep`:
+**Never sleep and never race a thread in a test.** The driver's clock drives the display, the UI, the date and the app's background work. rf-net's requests, `spawn_blocking`, loads over HTTP and rf-store's saves wait on the test clock and run on the test's thread at their time (`set_latency` sets how long they take). Wait with `wait_until(cond, budget)` or `settle(budget)`, never with `std::thread::sleep`. An app with a timer that always waits (a clock that ticks each second) never settles: use `settle_within(horizon, budget)`, which leaves out timers further away than `horizon`:
 
 ```rust
 // from: crates/rf-app/tests/guide_driver.rs#clock

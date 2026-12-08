@@ -82,7 +82,8 @@ One test clock drives the display, the UI clock, the frame clock, the date (`rf_
 
 - `run(seconds)` and `run_frames(n)` move the clock.
 - `wait_until(cond, budget)` moves the clock step by step until `cond` is true. A step is a display frame, a background job that is due, or the loop's timeout. It returns how long that took on the clock. After `budget` on the clock it fails and says what was still busy.
-- `settle(budget)` waits until nothing moves: no animation, no picture or file that loads, no background work, no timer of the loop.
+- `settle(budget)` waits until nothing moves: no animation, no picture or file that loads, no background work, no timer of the loop. It is strict.
+- `settle_within(horizon, budget)` is the same, but it leaves out timers of the loop that are further away than `horizon`. Use it for an app with a timer that always waits, for example a clock on the screen that ticks each second, or a poll of a server. `settle` never ends for such an app. Pick a horizon shorter than the timer's period and longer than the short waits of the UI (a tooltip, a long press): 0.5 s for a timer of a second. `busy()` and `busy_within(horizon)` say what still moves.
 
 **Background work runs on the test clock.** The test's thread gives work to worker threads. While a driver lives, that work waits on the test clock (`rf_util::background::Hold`). At its time, it runs on the test's own thread. This is true for rf-net's requests, `rf_util::promise::spawn_blocking`, renderfi's loads over HTTP and rf-store's saves. `set_latency(d)` sets how long each job takes. So a test never reads a value before its fetch came, or a file before its save. It gives the same result on a fast machine and under load. Work that an app starts with `std::thread::spawn` is not held. Give it to a pool or to `spawn_blocking`.
 

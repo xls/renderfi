@@ -392,13 +392,40 @@ impl<U: WindowUi> AppDriver<U> {
     /// Runs until nothing moves: no animation, no picture or file loading,
     /// no background work, no timeout of the loop. Fails after `budget`.
     /// Returns how long it took on the clock.
+    ///
+    /// This is strict: an app with a timer that always waits (a clock on
+    /// the screen that ticks each second, a poll of a server) never gets
+    /// there. Use [`AppDriver::settle_within`] for such an app.
     #[track_caller]
     pub fn settle(&mut self, budget: Duration) -> Duration {
         self.wait_until(|d| d.busy().is_empty(), budget)
     }
 
+    /// [`AppDriver::settle`] that leaves out timers of the loop further
+    /// away than `horizon`: it runs until nothing is left to do now, while
+    /// a timer that repeats (each second, each minute) still waits.
+    /// Everything else counts as in `settle`: animations, loads,
+    /// background work, and timers within `horizon`. Pick a `horizon`
+    /// shorter than the period of the app's timers and longer than its
+    /// short waits (a tooltip's delay, a long press): 0.5 s for a timer
+    /// of a second.
+    #[track_caller]
+    pub fn settle_within(&mut self, horizon: Duration, budget: Duration) -> Duration {
+        self.wait_until(|d| d.busy_within(horizon).is_empty(), budget)
+    }
+
     /// What keeps the app from being at rest, in words (empty: at rest).
     pub fn busy(&self) -> Vec<String> {
+        self.busy_until(None)
+    }
+
+    /// [`AppDriver::busy`] without the timers of the loop that are further
+    /// away than `horizon`.
+    pub fn busy_within(&self, horizon: Duration) -> Vec<String> {
+        self.busy_until(Some(horizon))
+    }
+
+    fn busy_until(&self, horizon: Option<Duration>) -> Vec<String> {
         let ui = self.ui();
         let mut out = Vec::new();
         if ui.is_animating() {
@@ -413,7 +440,7 @@ impl<U: WindowUi> AppDriver<U> {
         if self.background_pending() > 0 {
             out.push(format!("{} background jobs wait", self.background_pending()));
         }
-        if let Some(t) = self.win.timeout() {
+        if let Some(t) = self.win.timeout().filter(|t| horizon.is_none_or(|h| *t <= h)) {
             out.push(format!("the loop waits {:.3} s for a timer", t.as_secs_f64()));
         }
         out
