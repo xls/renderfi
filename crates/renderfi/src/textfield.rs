@@ -609,7 +609,13 @@ fn paint_decorations(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, l
         let own = st.rare().decoration_color;
         let color = if d.color != 0 { d.color } else if own >> 24 != 0 { own } else { st.color };
         let fill = Fill::Solid(with_opacity(color, op));
-        let r = Rect::new(x + d.rect.x, y + d.rect.y, d.rect.width, d.rect.height);
+        // the baseline on the device pixel row its glyphs go to (a half
+        // pixel goes down, as `GlyphRun::place` rounds), the line `drop`
+        // whole pixels from it
+        let base = y + d.rect.y - d.drop;
+        let s = frame.pixel_scale;
+        let dy = if s > 0.0 { (base * s + 0.5).floor() / s - base } else { 0.0 };
+        let r = Rect::new(x + d.rect.x, y + dy + d.rect.y, d.rect.width, d.rect.height);
         match d.style {
             // double: two lines with a gap of one line
             1 => {
@@ -638,7 +644,7 @@ fn paint_decorations(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, l
             DECORATION_WAVY => {
                 if let Some(wave) = &d.wave {
                     let paint = Paint::Solid(with_opacity(color, op));
-                    dl.path(wave.clone(), [1.0, 0.0, 0.0, 1.0, x, y], Some((paint, FillRule::NonZero)), None);
+                    dl.path(wave.clone(), [1.0, 0.0, 0.0, 1.0, x, y + dy], Some((paint, FillRule::NonZero)), None);
                 }
             }
             _ => dl.rect(r, 0.0, fill),

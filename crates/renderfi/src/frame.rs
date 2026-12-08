@@ -321,12 +321,17 @@ pub(crate) struct Decoration {
     /// The color of a line of the first line or letter (first_line.rs),
     /// which `node` does not give; 0: `node`'s color.
     pub color: u32,
+    /// Whole pixels from the line's baseline down to `rect` (`rect.y` is
+    /// the baseline plus this). Painting puts the baseline on the pixel row
+    /// the glyphs go to and the line this many rows from it, so every line
+    /// of a text has its decoration the same rows away.
+    pub drop: f32,
 }
 
 impl PartialEq for Decoration {
     fn eq(&self, o: &Decoration) -> bool {
         // (two waves of one shape are equal, whatever their ids)
-        (self.rect, self.style, self.node, self.color) == (o.rect, o.style, o.node, o.color) && self.wave.as_ref().map(|w| &w.verbs) == o.wave.as_ref().map(|w| &w.verbs)
+        (self.rect, self.style, self.node, self.color, self.drop) == (o.rect, o.style, o.node, o.color, o.drop) && self.wave.as_ref().map(|w| &w.verbs) == o.wave.as_ref().map(|w| &w.verbs)
     }
 }
 
@@ -426,12 +431,15 @@ fn decorations(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, pieces: &
             tl.line_range(li, a, z, &mut |x0, x1| {
                 for (bit, up) in [(TextStyle::UNDERLINE, under), (TextStyle::OVERLINE, over), (TextStyle::LINE_THROUGH, through)] {
                     if lines & bit != 0 && x1 > x0 {
-                        let y = (line.baseline - st.rise - up).round();
+                        // whole pixels from the baseline: painting counts them from
+                        // the row the glyphs' baseline goes to (`paint_decorations`)
+                        let drop = (-up).round();
+                        let y = line.baseline - st.rise + drop;
                         let style = st.decoration_style() as u8;
                         let mut push = |x0: f32, x1: f32| {
                             let rect = Rect::new(x0, y, x1 - x0, thick);
                             let wave = (style == DECORATION_WAVY).then(|| Arc::new(wave_path(rect)));
-                            out.push(Decoration { rect, style, node, wave, color });
+                            out.push(Decoration { rect, style, node, wave, color, drop });
                         };
                         // (a wave is as high as three lines: cut at every
                         // letter it would be bits; it and a line through stay whole)
@@ -522,7 +530,7 @@ fn span_boxes(ctx: &Context, fonts: &FontCollection, set: &FontSet, tl: &TextLay
         let x0 = if has_left { x0 - left } else { x0 };
         let x1 = if has_right { x1 + right } else { x1 };
         let bits = SPAN_BOX | if has_left { SPAN_START } else { 0 } | if has_right { SPAN_END } else { 0 };
-        out.push(Decoration { rect: Rect::new(x0, y0, x1 - x0, y1 - y0), style: bits, node, wave: None, color: 0 });
+        out.push(Decoration { rect: Rect::new(x0, y0, x1 - x0, y1 - y0), style: bits, node, wave: None, color: 0, drop: 0.0 });
     }
 }
 
