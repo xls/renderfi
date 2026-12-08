@@ -181,6 +181,7 @@ dependencies = [
  "rf-inspect",
  "rf-inspector",
  "rf-metal",
+ "rf-net",
  "rf-platform",
  "rf-profiler",
  "rf-render",

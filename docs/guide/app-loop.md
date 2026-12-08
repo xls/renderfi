@@ -492,7 +492,7 @@ Notes:
 | `ui.render(w, h, scale) -> Surface`, `render_to_image(target, &ImageOptions)` | the same into a new surface, headless |
 | `ui.set_pixel_scale(scale)` | box edges snap to this pixel grid. `render_into` sets it. GPU apps set it before `prepare_frame` |
 | `ui.set_subpixel_order(order)` | the color stripes of the screen (`window.subpixel()` knows them), for LCD text: see [Crisp text](css.md#crisp-text). `rf_app::Renderer::draw` sets it |
-| `ui.set_text_contrast(c)` | 0 to 1: how much light text and small strokes are strengthened (default 0.5) |
+| `ui.set_text_contrast(c)` | 0 to 1: how much of Chrome's text gamma is used (default 1; 0 is the plain coverage) |
 | `ui.now()`, `ui.set_time(secs)`, `ui.use_real_time()` | the clock of transitions, animations and tooltips. A fixed clock makes tests and recordings repeatable |
 | `ui.set_present_time(instant)` | the frame made next will be on the screen at this time: the clock shows it until the real time gets there. `rf_app::FrameClock` calls it |
 

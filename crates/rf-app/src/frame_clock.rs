@@ -181,6 +181,9 @@ pub struct FrameClock {
     not_before: Option<Instant>,
     /// The time the clock reads instead of the system's ([`FrameClock::set_time`]).
     time: Option<Instant>,
+    /// The time on the screen of the last frame begun: the UI clock shows
+    /// it until the clock gets there ([`FrameClock::ui_timeout`]).
+    shown_at: Option<Instant>,
 }
 
 /// `RF_MAX_FPS=n`: the cap of every clock that is not given one.
@@ -358,6 +361,14 @@ impl FrameClock {
             pf::FrameSource::Unpaced => {}
             pf::FrameSource::Display | pf::FrameSource::Timer => ui.set_present_time(time.present),
         }
+        // (a test's virtual frame times compare with the time now only
+        // when the test gives the clock its time too: `set_time`)
+        let comparable = match time.source {
+            pf::FrameSource::Unpaced => false,
+            pf::FrameSource::Virtual(_) => self.time.is_some(),
+            pf::FrameSource::Display | pf::FrameSource::Timer => true,
+        };
+        self.shown_at = comparable.then_some(time.present);
         self.started = Some(now);
         true
     }
@@ -432,12 +443,22 @@ impl FrameClock {
     /// asked for the next display frame, and its frame event wakes the
     /// loop in time. (A timer for it would be one more wake-up, out of
     /// step with the display.)
+    ///
+    /// The UI clock shows the time the last frame is on the screen, which
+    /// is a little ahead of the time now, and stands still until the time
+    /// gets there. A wait of the UI counts from that time: a timer due
+    /// just after the frame's time ends the sleep after it, not at once
+    /// and again and again (a loop that turned every few microseconds,
+    /// with an update each time, until the time caught up).
     pub fn ui_timeout(&self, next_frame_in: Option<f64>) -> Option<Duration> {
         // a wait of "never" (infinite, or too long for a Duration) is the longest wait
         let wait = Duration::try_from_secs_f64(next_frame_in?.max(0.0)).unwrap_or(LONGEST_WAIT).min(LONGEST_WAIT);
         let paced = self.waiting && !self.off;
         let interval = if self.stats.interval.is_zero() { Duration::from_micros(16_667) } else { self.stats.interval };
-        (!(paced && wait <= interval)).then_some(wait)
+        // how far the UI clock is ahead of the time now (at most a second,
+        // as the UI clock takes it: `Ui::set_present_time`)
+        let ahead = self.shown_at.map_or(Duration::ZERO, |at| at.saturating_duration_since(self.now()).min(Duration::from_secs(1)));
+        (!(paced && wait <= interval)).then_some(wait.saturating_add(ahead).min(LONGEST_WAIT))
     }
 
     /// The numbers so far.

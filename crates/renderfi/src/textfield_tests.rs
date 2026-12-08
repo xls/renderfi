@@ -66,8 +66,10 @@ fn the_line_of_an_input_is_in_the_middle_and_cut_on_both_sides() {
                                 assert!(first > top.floor() && last < bottom.ceil(), "a line that fits is cut ({first}..{last}): {what}");
                             } else if lh - (bottom - top) >= 0.5 * size {
                                 // a line much higher than the box (by more than the
-                                // room above the accent) is cut at the top and the bottom
-                                assert!(first <= top.ceil() && last >= bottom.floor(), "cut on one side only ({first}..{last}): {what}");
+                                // room above the accent) is cut at the top and the bottom.
+                                // (The empty row between the accent of "É" and the letter
+                                // can be the first row in the box: the accent is cut away.)
+                                assert!(first <= top.ceil() + 1.0 && last >= bottom.floor(), "cut on one side only ({first}..{last}): {what}");
                             }
                             cases += 1;
                         }

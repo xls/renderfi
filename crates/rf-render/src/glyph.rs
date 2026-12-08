@@ -14,10 +14,12 @@
 //!   by `rf_text` (only `y` moves).
 //! - **Smoothing**: gray coverage, coverage per color channel for LCD screens
 //!   ([`Smoothing::Lcd`]), or plain on/off pixels.
-//! - **Contrast** (`TextRender::contrast`): blending happens on encoded
-//!   colors, which makes light text on dark too thin. [`coverage_gamma`]
-//!   gives the exponent that corrects the coverage for a text color, and
-//!   small text gets slightly wider stems ([`embolden`]).
+//! - **Contrast** (`TextRender::contrast`): the coverage of a glyph is
+//!   corrected for the text color as Skia does it in Chrome on Linux
+//!   (`SK_GAMMA_EXPONENT` 1.2, `SK_GAMMA_CONTRAST` 0.2): light text gets a
+//!   little stronger, dark text stays about as it is. [`coverage_gamma`]
+//!   gives that correction as an exponent. Stems are not widened, as in
+//!   Skia on Linux.
 
 use crate::cpu::{Path2D, PathSink, rasterize_path};
 use crate::{FillRule, GlyphInstance, Paint, Transform};
@@ -72,14 +74,20 @@ pub struct TextRender {
     /// pixel grid too, and a text that jumped from row to row would shake
     /// against them.
     pub snap: bool,
-    /// 0 to 1: how much light text is strengthened and small stems are
-    /// widened. 0 blends the plain coverage.
+    /// 0 to 1: how much of Skia's text gamma is applied (see
+    /// [`coverage_gamma`]). 1 is what Chrome does on Linux, 0 blends the
+    /// plain coverage.
     pub contrast: f32,
 }
 
 impl TextRender {
-    /// The contrast used when nothing else is set.
-    pub const CONTRAST: f32 = 0.5;
+    /// The contrast used when nothing else is set: Skia's, as in Chrome.
+    pub const CONTRAST: f32 = 1.0;
+    /// Text read through a transform that animates: the plain outlines,
+    /// gray (the pixel rows and color stripes of the screen do not turn or
+    /// grow with the text), on quarter pixels, the plain coverage. Both
+    /// backends draw it so.
+    pub const MOVING: TextRender = TextRender { smoothing: Smoothing::Gray, hint: false, snap: false, contrast: 0.0 };
 }
 
 impl Default for TextRender {
@@ -89,16 +97,45 @@ impl Default for TextRender {
 }
 
 /// The exponent for the coverage of text in `color` (straight 0xAARRGGBB):
-/// `coverage.powf(e)`. Below 1 for light colors, which makes them stronger;
-/// 1 for dark colors.
+/// `coverage.powf(e)`. It follows Skia's mask gamma (`SkMaskGamma`,
+/// `SkTMaskGamma_build_correcting_lut`) with the numbers of Chrome on
+/// Linux: the text's luminance (to 3 bits, as Skia keeps it), the
+/// background guessed as its opposite, a gamma of 1.2 and a contrast of
+/// 0.2. The exponent is the power curve through Skia's value for half
+/// coverage: exact for white text, within a level or two elsewhere. Below
+/// 1 for light colors, which makes them stronger; 1 for dark colors (Skia
+/// changes them by less than 5%). `contrast` scales it: 0 is plain coverage.
 pub fn coverage_gamma(color: u32, contrast: f32) -> f32 {
-    let channel = |shift: u32| ((color >> shift) & 0xFF) as f32 / 255.0;
-    let light = 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0);
-    1.0 / (1.0 + contrast.clamp(0.0, 1.0) * LIGHT_BOOST * light * light)
+    let c = contrast.clamp(0.0, 1.0);
+    if c.is_nan() || c <= 0.0 {
+        return 1.0;
+    }
+    let (gamma, boost) = (1.0 + (SK_GAMMA - 1.0) * c, SK_CONTRAST * c);
+    // the luminance, through the gamma, as Skia computes it
+    let channel = |shift: u32| (((color >> shift) & 0xFF) as f32 / 255.0).powf(gamma);
+    let luma = (0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)).powf(1.0 / gamma);
+    // kept to 3 bits (SkMaskGamma::CanonicalColor), the bits repeated to 8
+    let bits = ((luma * 255.0).round() as u32).min(255) >> 5;
+    let src = ((bits << 5) | (bits << 2) | (bits >> 1)) as f32 / 255.0;
+    let dst = 1.0 - src;
+    let (lin_src, lin_dst) = (src.powf(gamma), dst.powf(gamma));
+    let with_contrast = |a: f32| a + (1.0 - a) * boost * lin_dst * a;
+    let half = if (src - dst).abs() < 1.0 / 256.0 {
+        with_contrast(0.5)
+    } else {
+        let a = with_contrast(0.5);
+        let out = (lin_src * a + (1.0 - a) * lin_dst).powf(1.0 / gamma);
+        (out - dst) / (src - dst)
+    };
+    let e = half.clamp(0.01, 0.99).ln() / 0.5f32.ln();
+    // (an exponent this close to 1 changes nothing that shows; 1 costs nothing)
+    if (e - 1.0).abs() < 0.05 { 1.0 } else { e }
 }
 
-/// How strong `coverage_gamma` is for white text at full contrast.
-const LIGHT_BOOST: f32 = 1.2;
+/// Skia's text gamma and contrast in Chrome on Linux
+/// (`SK_GAMMA_EXPONENT`, `SK_GAMMA_CONTRAST` in Chromium's skia/BUILD.gn).
+const SK_GAMMA: f32 = 1.2;
+const SK_CONTRAST: f32 = 0.2;
 
 /// `coverage_gamma` as a table for 8 bit coverage.
 // Only the CPU renderer uses it.
@@ -110,16 +147,6 @@ pub(crate) fn gamma_table(gamma: f32) -> [u8; 256] {
     }
     table
 }
-
-/// Extra stem width in device pixels for text of `ppem` pixels per em:
-/// most for small text, none from `EMBOLDEN_END` on.
-pub fn embolden(ppem: f32, contrast: f32) -> f32 {
-    contrast.clamp(0.0, 1.0) * EMBOLDEN_MAX * ((EMBOLDEN_END - ppem) / (EMBOLDEN_END - EMBOLDEN_START)).clamp(0.0, 1.0)
-}
-
-const EMBOLDEN_MAX: f32 = 0.36;
-const EMBOLDEN_START: f32 = 10.0;
-const EMBOLDEN_END: f32 = 28.0;
 
 /// Positions within a pixel that get their own sprite (per axis).
 pub const SUBPIXEL_STEPS: i32 = 4;
@@ -153,23 +180,22 @@ pub(crate) fn subpixel_offset(step: u8) -> f32 {
 }
 
 /// What changes the pixels of a glyph besides its outline, size and
-/// position: smoothing, hinting and stem widening, packed into one number
-/// so that glyph keys are cheap to hash and compare.
+/// position: smoothing and hinting, packed into one number so that glyph
+/// keys are cheap to hash and compare.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct GlyphMode(u16);
+pub struct GlyphMode(u8);
 
 impl GlyphMode {
-    const HINT: u16 = 1 << 8;
-    const SMOOTHING: u16 = 9;
+    const HINT: u8 = 1;
+    const SMOOTHING: u8 = 1;
 
-    /// `embolden`: extra stem width in 1/64 device pixel.
-    pub fn new(smoothing: Smoothing, hint: bool, embolden: u8) -> GlyphMode {
+    pub fn new(smoothing: Smoothing, hint: bool) -> GlyphMode {
         let s = match smoothing {
             Smoothing::None => 0,
             Smoothing::Gray => 1,
-            Smoothing::Lcd(order) => 2 + order as u16,
+            Smoothing::Lcd(order) => 2 + order as u8,
         };
-        GlyphMode(embolden as u16 | if hint { Self::HINT } else { 0 } | s << Self::SMOOTHING)
+        GlyphMode(if hint { Self::HINT } else { 0 } | s << Self::SMOOTHING)
     }
     pub fn smoothing(self) -> Smoothing {
         const ORDERS: [SubpixelOrder; 4] = [SubpixelOrder::Rgb, SubpixelOrder::Bgr, SubpixelOrder::VRgb, SubpixelOrder::VBgr];
@@ -181,10 +207,6 @@ impl GlyphMode {
     }
     pub fn hint(self) -> bool {
         self.0 & Self::HINT != 0
-    }
-    /// Extra stem width in 1/64 device pixel.
-    pub fn embolden(self) -> u8 {
-        self.0 as u8
     }
 }
 
@@ -204,12 +226,10 @@ pub struct GlyphKey {
 /// Makes the cache keys and pixel positions of the glyphs of one run.
 pub struct GlyphRun {
     scale: f32,
-    contrast: f32,
     smoothing: Smoothing,
-    hint: bool,
     /// The baseline goes on a whole pixel row.
     snap: bool,
-    /// The size (logical pixels) that `device_size` and `mode` are for.
+    /// The size (logical pixels) that `device_size` is for.
     size: f32,
     device_size: u32,
     mode: GlyphMode,
@@ -232,7 +252,7 @@ impl GlyphRun {
             Smoothing::Lcd(_) if !lcd => Smoothing::Gray,
             s => s,
         };
-        GlyphRun { scale, contrast: render.contrast, smoothing, hint: render.hint, snap: render.hint || render.snap, size: f32::NAN, device_size: 0, mode: GlyphMode::new(smoothing, render.hint, 0), offset: (0.0, 0.0) }
+        GlyphRun { scale, smoothing, snap: render.hint || render.snap, size: f32::NAN, device_size: 0, mode: GlyphMode::new(smoothing, render.hint), offset: (0.0, 0.0) }
     }
 
     /// The run is drawn with a coverage per color channel.
@@ -250,7 +270,6 @@ impl GlyphRun {
             let size = g.size * self.scale;
             self.size = g.size;
             self.device_size = size.to_bits();
-            self.mode = GlyphMode::new(self.smoothing, self.hint, (embolden(size, self.contrast) * 64.0).round() as u8);
         }
         let (gx, gy) = (g.x + self.offset.0, g.y + self.offset.1);
         let (x, sub_x) = match self.smoothing {
@@ -366,7 +385,7 @@ const LCD_REACH: i32 = 2;
 /// larger than `max_size` pixels.
 pub(crate) fn rasterize(fonts: &FontCollection, key: &GlyphKey, max_size: u32) -> Option<GlyphMask> {
     let ppem = f32::from_bits(key.size);
-    let fit = Fit { ppem, hint: key.mode.hint(), embolden: key.mode.embolden() as f32 / 64.0 };
+    let fit = Fit { ppem, hint: key.mode.hint(), embolden: 0.0 };
     rasterize_with(fonts, key.font, key.glyph, &fit, [ppem, 0.0, 0.0, ppem], [key.sub_x, key.sub_y], key.mode.smoothing(), max_size)
 }
 
@@ -494,7 +513,6 @@ mod tests {
             place(&g, TextRender { hint: false, snap: false, ..base }, true).0,
             place(&g, lcd(SubpixelOrder::Rgb), true).0,
             place(&g, lcd(SubpixelOrder::Bgr), true).0,
-            place(&g, TextRender { contrast: 0.0, ..base }, true).0,
         ];
         let hash = |k: &GlyphKey| {
             use std::hash::{Hash, Hasher};
@@ -510,7 +528,7 @@ mod tests {
         // on/off pixels have one position per pixel
         let (mono, at) = place(&g, TextRender { smoothing: Smoothing::None, ..base }, true);
         assert_eq!((mono.sub_x, at[0]), (0, 3));
-        // large text gets no wider stems, so contrast does not split its cache
+        // contrast changes the blending, not the glyph: it does not split the cache
         let big = GlyphInstance { size: 40.0, ..g };
         assert_eq!(place(&big, base, true).0, place(&big, TextRender { contrast: 0.0, ..base }, true).0);
         // one run, two sizes: each glyph gets the key of its own size
@@ -518,9 +536,8 @@ mod tests {
         let (small, large, again) = (run.place(&g).0, run.place(&big).0, run.place(&g).0);
         assert_eq!((f32::from_bits(small.size), f32::from_bits(large.size)), (24.0, 80.0));
         assert_eq!(small, again);
-        assert!(small.mode.embolden() > large.mode.embolden());
-        let mode = GlyphMode::new(Smoothing::Lcd(SubpixelOrder::VRgb), true, 23);
-        assert_eq!((mode.smoothing(), mode.hint(), mode.embolden()), (Smoothing::Lcd(SubpixelOrder::VRgb), true, 23));
+        let mode = GlyphMode::new(Smoothing::Lcd(SubpixelOrder::VRgb), true);
+        assert_eq!((mode.smoothing(), mode.hint()), (Smoothing::Lcd(SubpixelOrder::VRgb), true));
     }
 
     #[test]
@@ -533,7 +550,9 @@ mod tests {
             let rows = |render: &TextRender| mask(&fonts, font, 'z', size, 0.0, render).0;
             let h = rows(&hinted);
             let means = row_means(&h);
-            let x_rows = (536.0 * size / 1000.0f32).round() as usize;
+            // (the x-height goes up from 3/8 of a pixel over a row, as in
+            // FreeType: 12 px is 6.4 rows, drawn 7 high)
+            let x_rows = (536.0 * size / 1000.0f32 + 40.0 / 64.0).floor() as usize;
             assert_eq!(h.height as usize, x_rows, "size {size}: the x-height is a whole number of rows");
             // the top and bottom bars of "z" fill their rows
             assert!(means[0] > 3.0 * means[1] && means[x_rows - 1] > 3.0 * means[1], "size {size}: {means:?}");
@@ -593,20 +612,24 @@ mod tests {
     }
 
     #[test]
-    fn contrast_strengthens_light_text_and_small_stems() {
+    fn contrast_follows_skia() {
         assert_eq!(coverage_gamma(0xFF00_0000, 1.0), 1.0, "black text keeps its coverage");
+        assert_eq!(coverage_gamma(0xFF1A_1A1A, 1.0), 1.0, "dark gray too");
         assert_eq!(coverage_gamma(0xFFFF_FFFF, 0.0), 1.0, "no contrast: plain coverage");
+        // white on black: Skia's table is coverage^(1/1.2)
         let white = coverage_gamma(0xFFFF_FFFF, TextRender::CONTRAST);
-        assert!(white < 0.9 && white > 0.45, "{white}");
+        assert!((white - 1.0 / 1.2).abs() < 1e-3, "{white}");
+        // a light gray is white to Skia's 3 bits of luminance
+        assert_eq!(coverage_gamma(0xFFE6_E6E6, 1.0), white);
+        // a middle gray is between
+        let mid = coverage_gamma(0xFF80_8080, 1.0);
+        assert!((white..=1.0).contains(&mid), "{mid}");
         assert!(gamma_table(white)[128] > 128);
         assert_eq!(gamma_table(1.0)[77], 77);
-        assert!(embolden(11.0, 0.5) > embolden(20.0, 0.5) && embolden(20.0, 0.5) > 0.0);
-        assert_eq!(embolden(30.0, 1.0), 0.0);
-        assert_eq!(embolden(11.0, 0.0), 0.0);
-        // wider stems: more ink
+        // the glyph is the same at every contrast: no stems are widened
         let (fonts, font) = fonts();
-        let ink = |contrast: f32| mask(&fonts, font, 'l', 11.0, 0.0, &TextRender { contrast, ..TextRender::default() }).0.pixels.iter().map(|p| p >> 24).sum::<u32>();
-        assert!(ink(1.0) > ink(0.0));
+        let ink = |contrast: f32| mask(&fonts, font, 'l', 11.0, 0.0, &TextRender { contrast, ..TextRender::default() }).0.pixels;
+        assert_eq!(ink(1.0), ink(0.0));
     }
 
     /// The coverage of a text's glyph masks, added up.

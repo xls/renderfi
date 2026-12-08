@@ -14,14 +14,34 @@
 //! else, so that no code that runs in a browser calls them.
 //!
 //! [`unix_time`] is the wall clock (`SystemTime::now()`, or `Date.now()`).
+//! A test fixes it for its own thread with [`set_test_unix_time`], so a
+//! date on the screen ("today", "3 min ago") is the same in every run.
 //! Unlike the standard type, `Instant - Duration` stops at the start and
 //! does not panic.
 
 use std::ops::{Add, AddAssign, Sub, SubAssign};
 use std::time::Duration;
 
+thread_local! {
+    /// The wall clock of this thread while a test fixes it.
+    static TEST_UNIX_TIME: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+}
+
+/// Tests: [`unix_time`] gives `at` on this thread from now on (`None`: the
+/// system's clock again). Only the calling thread sees it, so tests that
+/// run at the same time keep their own dates. Work that a test runs on its
+/// own thread (`crate::background`) sees it too. rf-app's test driver sets
+/// it from its clock.
+pub fn set_test_unix_time(at: Option<Duration>) {
+    TEST_UNIX_TIME.with(|t| t.set(at));
+}
+
 /// The time since 1970-01-01 00:00 UTC. Zero when the clock is before it.
+/// A test can fix it for its thread: [`set_test_unix_time`].
 pub fn unix_time() -> Duration {
+    if let Some(at) = TEST_UNIX_TIME.with(|t| t.get()) {
+        return at;
+    }
     #[cfg(not(target_arch = "wasm32"))]
     {
         // The one allowed use of the standard wall clock.
@@ -140,5 +160,17 @@ mod tests {
         assert_eq!(a - Duration::from_secs(3600), Instant(Duration::ZERO));
         assert_eq!((a + Duration::from_millis(5)) - a, Duration::from_millis(5));
         assert!(unix_time() > Duration::from_secs(1_700_000_000));
+    }
+
+    #[test]
+    fn a_test_fixes_the_wall_clock_of_its_thread() {
+        let date = Duration::from_secs(1_767_225_600); // 2026-01-01 00:00 UTC
+        set_test_unix_time(Some(date));
+        assert_eq!(unix_time(), date);
+        // another thread keeps the system's clock
+        let other = std::thread::spawn(unix_time).join().unwrap();
+        assert!(other > Duration::from_secs(1_700_000_000) && other != date);
+        set_test_unix_time(None);
+        assert_ne!(unix_time(), date);
     }
 }

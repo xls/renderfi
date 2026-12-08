@@ -179,13 +179,7 @@ cargo run --release -p renderfi --example guide_port
 
 ## Compare with the browser
 
-1. Pick a window size, and use the same size on both sides. renderfi sizes are logical pixels, like CSS pixels.
-2. Take a screenshot of the web app with a headless browser at that size.
-3. Render the port with `ui.render_to_image(path, &ImageOptions::new(w, h))`, or `app.save_screenshot(path)` in an `rf-testkit` test. No window is needed.
-4. Look at both pictures. Then compare the numbers: `ui.dump_tree()` gives every box, and `getBoundingClientRect()` gives the same on the web.
-5. Fix the port's CSS for each difference. When the cause is a feature that renderfi does not have, write a gap.
-
-Common causes of a difference are listed in "What is different from a browser" of [porting-from-the-web.md](../../../docs/guide/porting-from-the-web.md#what-is-different-from-a-browser): the font (`sans`, not a browser's serif), text in text nodes, `z-index` on positioned nodes.
+Compare each screen in the same state on both sides: the same size, the same date, the animations at their end, every picture and font loaded. The port's picture comes from the test driver's `Still`. The steps, for both sides: [compare.md](compare.md).
 
 ## Rules
 
@@ -197,4 +191,4 @@ Common causes of a difference are listed in "What is different from a browser" o
 - **Animation ends are events, not timers.** `onAnimationEnd` is `on-animationend`, `onTransitionEnd` is `on-transitionend` (with the start, iteration, run and cancel events too). A sheet that unmounts after its exit animation writes its state in `on-animationend={...}`: see [animation and transition events](../../../docs/guide/css.md#animation-and-transition-events).
 - **Keep the CSS file.** Load the web's stylesheet as it is and fix only what the warnings name. Then a later change of the web app is easy to port again. A component with no node of its own (the default) needs no change of the CSS: the page's rules style its inside. Only a `scoped` component needs its rules in its `<style scoped>`.
 - **The page's variables are its own.** renderfi's widgets read only `--rf-*` variables, so the web's `--accent`, `--bg` or `--text` tokens (in any form, also triples for `rgb(var(--accent))`) do not change a control. To give the controls the page's colors, use `accent-color` as on the web, or map a token: `:root { --rf-accent: rgb(var(--accent)) }`. See "The names of the theme variables" in [skinning.md](../../../docs/guide/skinning.md#the-names-of-the-theme-variables).
-- **Test each screen headless** (the skill `test-and-debug`). Do not open windows to check your work.
+- **Test each screen headless, as the phone runs it**: `rf_app::testing::AppDriver` with `Device::iphone()` or `Device::android()` (the skill `test-and-debug`). It runs the app's real window path, so autofill, paste, the keyboard on the screen and touch behave as on the phone. Its clock also runs the app's fetches and saves, so a test never races them. Do not open windows to check your work.
