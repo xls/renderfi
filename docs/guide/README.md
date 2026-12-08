@@ -204,6 +204,7 @@ Short pages for one task each, step by step, with one tested example. Each has "
 | [Style a built-in widget or skin it](howto-style-a-widget.md) | `crates/rf-widgets/skins` |
 | [Build a UI in code, without markup](howto-ui-without-markup.md) (Rust, C++, Python) | `crates/renderfi/examples/guide_code_only.rs`, `examples/cpp/code_only.cpp` |
 | [Ship a widget as a plugin from its own repository](howto-plugin-repository.md) | `templates/plugin` |
+| [Port a web app again when it changes](howto-port-by-diff.md) (capture, convert, compare) | `tools/rf-port` |
 | [Port React Query (TanStack Query) hooks](howto-query.md): `useQuery`, `useMutation` with optimistic updates and rollback, `useInfiniteQuery`, invalidation, a persisted cache | `crates/rf-query/tests/screen.rs` |
 
 ## The guide
