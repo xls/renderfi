@@ -1800,6 +1800,10 @@ pub(crate) struct FrameState {
     /// any more, or the other way, in this style pass, whose children were
     /// not styled for it: the flag of the nodes below follows after the pass.
     hidden_flips: Vec<NodeId>,
+    /// The text nodes that laid their children out as boxes when they were
+    /// last styled (`holds_boxes`). That also hangs on the node's own words
+    /// (`pieces_are_items`), which a new text changes without a new style.
+    boxes_held: FastSet<NodeId>,
     /// A disabled node with a `cursor` of its own was styled (ever): only
     /// then the cursor is looked up under the pointer a second time.
     disabled_cursors: bool,
@@ -4811,9 +4815,15 @@ pub(crate) fn holds_boxes(ctx: &Context, node: NodeId, cs: Option<&ComputedStyle
 
 /// Are the children of the flex or grid text or span `node` items each?
 /// Not when all of them are pieces of text ([`text_piece`]): that run is
-/// one item. Only the HTML preset has such pieces.
+/// one item. Only the HTML preset has such pieces. Nor when the node has
+/// words of its own (a `text` or a `text-key`): a link `<a>` with an
+/// `::after` (gap 616). Its text is then laid out as the row of its
+/// items: the words, then the boxes, with the gap between them
+/// ([`items_gap`]). Without this its words had no box: the link was as
+/// wide as its padding.
 fn pieces_are_items(ctx: &Context, node: NodeId) -> bool {
-    ctx.node(node).is_some_and(|n| n.children.iter().any(|&c| !text_piece(ctx, c)))
+    let words = |n: &rf_core::Node, a: Atom| n.get_set(a).and_then(Value::as_str).is_some_and(|t| !t.is_empty());
+    ctx.node(node).is_some_and(|n| !words(n, atoms::TEXT) && !words(n, atoms::TEXT_KEY) && n.children.iter().any(|&c| !text_piece(ctx, c)))
 }
 
 /// Is a piece of a text with style `cs` a box that CSS takes out of the
@@ -10735,7 +10745,20 @@ impl FrameState {
         };
         // a text that starts or stops laying its children out as boxes:
         // they become texts of their own, or pieces (styled again below)
-        let flips = is_kind(ctx, id, pass.types.text) && self.layouts[i].as_ref().filter(|l| l.id == id).is_some_and(|l| holds_boxes(ctx, id, Some(&l.style)) != holds_boxes(ctx, id, Some(&cs)));
+        // (or a text whose words came or went: see `boxes_held`)
+        let flips = is_kind(ctx, id, pass.types.text) && {
+            let (held, holds) = (self.boxes_held.contains(&id), holds_boxes(ctx, id, Some(&cs)));
+            if holds && !held {
+                // (nodes that went do not pile up)
+                if self.boxes_held.len() >= 64 && self.boxes_held.len().is_power_of_two() {
+                    self.boxes_held.retain(|n| ctx.node(*n).is_some());
+                }
+                self.boxes_held.insert(id);
+            } else if held && !holds {
+                self.boxes_held.remove(&id);
+            }
+            held != holds && self.layouts[i].as_ref().is_some_and(|l| l.id == id)
+        };
         // a motion path (nearly no node has one): the matrix of the last
         // layout until `resolve_offsets` works out the new one
         if cs.paint.transform.as_ref().is_some_and(|t| t.path().is_some()) {
