@@ -27,6 +27,13 @@
 //! Wayland; an injected button press closes the popups it is not in
 //! (`popup::popups_to_close`), with `CloseRequested` before the press.
 //!
+//! A phone: `Platform::inject_safe_area` gives the insets of a notch and a
+//! home bar, `Platform::inject_keyboard` the keyboard on the screen
+//! (`Window::keyboard_rect`); both send a `Resized` at the same size, as
+//! iOS and Android do. `Platform::wakes` counts the wake-ups of
+//! `wait_events` by a `Waker`, so a test can turn a loop only when the
+//! real one would turn.
+//!
 //! The app's life: `Event::Lifecycle` is injected like any event (an
 //! injected `Online` or `Offline` sets `Platform::online`), and
 //! `set_visible` queues `Hidden` and `Shown` as the window systems do.
@@ -64,6 +71,9 @@ struct WindowState {
     subpixel: Subpixel,
     /// The safe area insets (`inject_safe_area`): top, right, bottom, left.
     safe_area: [f32; 4],
+    /// The keyboard on the screen and how it slid (`inject_keyboard`).
+    keyboard: Option<[f32; 4]>,
+    keyboard_slide: (f32, [f32; 4]),
     /// A `RedrawRequested` for this window is already in the queue.
     redraw_queued: bool,
     last_frame: Option<(Vec<u32>, u32, u32)>,
@@ -287,6 +297,8 @@ struct Woken {
     /// Virtual time from a `DisplayTicker` that the loop has not moved
     /// the clock by yet.
     ticks: Duration,
+    /// Times `wait_events` returned for a wake (`Platform::wakes`).
+    wakes: u64,
 }
 
 impl WakeFlag {
@@ -351,6 +363,8 @@ impl BackendImpl for HeadlessBackend {
             scale: 1.0,
             subpixel: Subpixel::Unknown,
             safe_area: [0.0; 4],
+            keyboard: None,
+            keyboard_slide: (0.0, [0.0; 4]),
             redraw_queued: false,
             last_frame: None,
             ime: ImeState::default(),
@@ -401,7 +415,9 @@ impl BackendImpl for HeadlessBackend {
             };
             woken = self.wake.cond.wait_timeout(woken, wait).unwrap_or_else(|e| e.into_inner()).0;
         }
-        woken.woken = false;
+        if std::mem::take(&mut woken.woken) {
+            woken.wakes += 1;
+        }
         drop(woken);
         self.take_events()
     }
@@ -517,6 +533,23 @@ impl BackendImpl for HeadlessBackend {
         events.push_back(Event::Resized { window, width: w.width, height: w.height, scale: w.scale });
     }
 
+    fn inject_keyboard(&mut self, window: WindowId, rect: Option<[f32; 4]>, slide: (f32, [f32; 4])) {
+        let mut st = self.state.borrow_mut();
+        let State { windows, events, .. } = &mut *st;
+        let Some(w) = windows.get_mut(&window.0) else { return };
+        if w.keyboard == rect {
+            return;
+        }
+        w.keyboard = rect;
+        w.keyboard_slide = slide;
+        // as on iOS: a `Resized` at the same size says it
+        events.push_back(Event::Resized { window, width: w.width, height: w.height, scale: w.scale });
+    }
+
+    fn wakes(&self) -> u64 {
+        self.wake.lock().wakes
+    }
+
     fn set_preferred_dark(&mut self, dark: Option<bool>) {
         self.state.borrow_mut().preferred_dark.push(dark);
     }
@@ -625,6 +658,14 @@ impl WindowImpl for HeadlessWindow {
 
     fn safe_area(&self) -> [f32; 4] {
         self.state.borrow().windows.get(&self.id.0).map_or([0.0; 4], |w| w.safe_area)
+    }
+
+    fn keyboard_rect(&self) -> Option<[f32; 4]> {
+        self.state.borrow().windows.get(&self.id.0).and_then(|w| w.keyboard)
+    }
+
+    fn keyboard_slide(&self) -> (f32, [f32; 4]) {
+        self.state.borrow().windows.get(&self.id.0).map_or((0.0, [0.0; 4]), |w| w.keyboard_slide)
     }
 
     fn position(&self) -> Option<(i32, i32)> {
@@ -1609,5 +1650,36 @@ mod tests {
         // A window outlives its platform without trouble.
         drop(p);
         assert_eq!(b.size(), (10, 10, 1.0));
+    }
+
+    #[test]
+    fn the_pretend_keyboard_covers_the_window_and_says_so() {
+        let mut p = Platform::headless();
+        let w = open(&mut p, 390, 844);
+        p.wait_events(Some(Duration::ZERO));
+        let slide = (0.25, [0.17, 0.59, 0.4, 0.77]);
+        p.inject_keyboard(w.id(), Some([0.0, 508.0, 390.0, 336.0]), slide);
+        let ev = p.wait_events(Some(Duration::ZERO));
+        assert!(matches!(ev[..], [Event::Resized { width: 390, height: 844, .. }]), "{ev:?}");
+        assert_eq!(w.keyboard_rect(), Some([0.0, 508.0, 390.0, 336.0]));
+        assert_eq!(w.keyboard_slide(), slide);
+        // the same again says nothing
+        p.inject_keyboard(w.id(), Some([0.0, 508.0, 390.0, 336.0]), slide);
+        assert!(p.wait_events(Some(Duration::ZERO)).is_empty());
+        p.inject_keyboard(w.id(), None, slide);
+        assert_eq!(p.wait_events(Some(Duration::ZERO)).len(), 1);
+        assert_eq!(w.keyboard_rect(), None);
+    }
+
+    #[test]
+    fn wakes_are_counted() {
+        let mut p = Platform::headless();
+        let waker = p.waker();
+        assert_eq!(p.wakes(), 0);
+        p.wait_events(Some(Duration::ZERO));
+        assert_eq!(p.wakes(), 0, "a timeout is no wake");
+        waker.wake();
+        assert!(p.wait_events(Some(Duration::ZERO)).is_empty());
+        assert_eq!(p.wakes(), 1);
     }
 }

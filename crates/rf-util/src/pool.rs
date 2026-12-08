@@ -3,6 +3,9 @@
 //! of the pool. A thread with no work for a while ends, and all end when
 //! the pool is dropped: an idle app has no worker threads. Used for
 //! blocking network requests (renderfi's asset loader, rf-net).
+//!
+//! A test can hold the jobs of its thread and run them on its own clock
+//! ([`crate::background::Hold`]).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
@@ -46,17 +49,23 @@ impl Pool {
     }
 
     /// Run `f` on a worker thread. The web has no threads: there `f` runs
-    /// now, on the calling thread.
+    /// now, on the calling thread. While the calling thread holds its
+    /// background work ([`crate::background::Hold`], in a test), `f` waits
+    /// there and runs when the test says so.
     pub fn run(&self, f: impl FnOnce() + Send + 'static) {
         if cfg!(target_arch = "wasm32") {
             return f();
         }
+        let f = match crate::background::offer(Box::new(f)) {
+            Ok(()) => return,
+            Err(f) => f,
+        };
         let shared = {
             let Ok(mut slot) = self.shared.lock() else { return };
             slot.get_or_insert_with(Arc::default).clone()
         };
         let Ok(mut s) = shared.state.lock() else { return };
-        s.jobs.push_back(Box::new(f));
+        s.jobs.push_back(f);
         // every waiting worker has a job already: one more thread
         let start = s.jobs.len() > s.idle && s.threads < self.threads.max(1);
         if start {

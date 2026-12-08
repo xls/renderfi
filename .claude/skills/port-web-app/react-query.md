@@ -1,0 +1,17 @@
+# Port React Query hooks with rf-query
+
+Server data that the web app keeps in React Query (TanStack Query) goes to `rf-query`, one call per hook. Do not write a cache, a retry loop, an invalidation list or an optimistic update by hand: that was the largest cost and the main source of bugs of an earlier port. The guide is [howto-query.md](../../../docs/guide/howto-query.md); its table names the call for each option and `queryClient` method.
+
+1. **One client** for the app: `QueryClient::with_defaults(Defaults { .. })` with the web's `defaultOptions` (times are a `Duration`: `staleTime: 30_000` is `Duration::from_millis(30_000)`). Set its waker, and call `client.poll(&mut ui)` once per turn of the loop, before drawing; the loop sleeps until `client.timeout(ui.now())`.
+2. **A `useQuery`** becomes `client.use_query("path", Query::new(query_key![..], fetcher)...)` where the screen mounts, and `client.unmount(h)` (or `.owner(&token)`) where it goes. Keep the key the same array as on the web. The fetcher is `move |ctx| rf_query::fetch_json(&api, Request::get(..))`.
+3. **The JSX that reads the hook** reads the signals under the path: `data.title` is `{path.data.title}`, `data.map(..)` is `<repeat each={path.data}>`, `isPending`, `isError`, `error.message` keep their names. An infinite query with `.items("items")` gives `<repeat each={path.items}>` and `path.hasNextPage`.
+4. **A `useMutation`** becomes `client.use_mutation("path", Mutation::new(fetcher).on_mutate(..).on_error(..).on_settled(..))`; the callbacks get the client as `qc` and keep the web's code: `qc.cancel_queries(key)`, `qc.get_query_data(&key)`, `qc.set_query_data(key, |old| ..)`, `qc.invalidate_queries(key)`. The button's action calls `client.mutate(h, vars)`.
+5. **A persisted cache** (`PersistQueryClientProvider`) is `client.persist(Persister::new(rf_net::Storage::open("app")?).max_age(..).buster(BUILD_ID))`.
+6. **Test each screen headless**: a fake fetcher or rf-net's `MockTransport`, then `client.settle(&mut ui)` (it moves the UI clock to retries). The screen test `crates/rf-query/tests/screen.rs` is the model.
+
+Traps:
+
+- A component whose `queryKey` reads a prop: when the prop changes, call `client.set_options(h, new_query)` (the fetcher holds the old values); `set_key` only when the fetcher reads `ctx.key`.
+- `onMutate` without `qc.cancel_queries(key)` first: an older answer can overwrite the optimistic row.
+- Nothing moves without `poll`: answers wait and signals stay. Calls between polls use the time of the last poll.
+- Write a gap to `PORTING_GAPS.md` for what rf-query does not have (the list is at the end of the guide page): Suspense, callbacks per `mutate` call, the devtools.

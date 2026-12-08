@@ -1,0 +1,412 @@
+# How to port React Query (TanStack Query) hooks
+
+**Goal**: move the server data of a React app (`useQuery`, `useMutation`, `useInfiniteQuery`, the `queryClient` calls and a persisted cache) to a renderfi app, one hook to one call, with the same rules: the same keys, stale times, retries, optimistic updates and rollbacks.
+
+The crate is `rf-query` (optional, not in the core). It keeps a cache of server data that all screens share, as React Query does. A use of a query writes its state into signals, so the markup reads `{todos.isPending}` and `<repeat each={todos.data}>` as the JSX read the hook's result. Fetches go through [rf-net](networking.md). The times run on the UI clock (`ui.now()`), so tests are exact and never sleep.
+
+## Steps
+
+### 1. Add the crate and make one client
+
+```toml
+[dependencies]
+rf-query = { path = "../renderfi/crates/rf-query" }
+rf-net = { path = "../renderfi/crates/rf-net" }
+```
+
+One `QueryClient` for the app, as one `new QueryClient()` for the web app. Give it the defaults the web gives (`QueryClient::with_defaults(Defaults { stale_time, gc_time, retry, .. })`), and the loop's waker, so an answer from the network wakes the loop: `client.set_waker(move || waker.wake())`.
+
+In the loop, call `client.poll(&mut ui)` once per turn, before you draw. It takes the answers that came in, runs the timers that are due (retries, intervals, saving), runs the callbacks of mutations, and writes the signals of every use that changed. Let the loop sleep until `client.timeout(ui.now())` (`App::timeout` of rf-app). An idle client has no timer, so an idle app does no work.
+
+```text
+loop turn:  events -> actions -> client calls (mutate, fetch_next_page, invalidate_queries)
+            -> client.poll(&mut ui) -> ui.update / draw
+sleep:      until an event, the waker, or client.timeout(ui.now())
+```
+
+### 2. A `useQuery` is one `use_query`
+
+`useQuery({ queryKey, queryFn, staleTime })` is `client.use_query(path, Query::new(key, fetcher).stale_time(..))`. The path is where the result goes in the signals. The fetcher is a closure that returns a future, so a test can give a fake one, and an app gives `rf_query::fetch_json(&api, Request::get(..))`. Two uses of one key share one fetch:
+
+```rust
+// from: crates/rf-query/tests/query.rs#use-query
+#[test]
+fn a_query_fetches_once_and_shares_its_data() {
+    // const todos = useQuery({ queryKey: ["todos"], queryFn: fetchTodos, staleTime: 30_000 })
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    let calls = Rc::new(Cell::new(0));
+    let fetch_todos = {
+        let calls = calls.clone();
+        move |_ctx: rf_query::QueryContext| {
+            calls.set(calls.get() + 1);
+            async { Ok(Json::parse(r#"[{"id": 1, "title": "Milk"}, {"id": 2, "title": "Bread"}]"#).unwrap()) }
+        }
+    };
+    let todos = Query::new(query_key!["todos"], fetch_todos).stale_time(Duration::from_secs(30));
+    let list = client.use_query("todos", todos.clone());
+    // a second component with the same key: one fetch for both (deduplication)
+    let badge = client.use_query("badge", todos.clone().select(|d| Json::from(d.items().len())));
+    assert!(client.result(list).is_pending());
+    assert!(client.settle(&mut ui));
+    assert_eq!(calls.get(), 1);
+    // markup reads `<repeat each={todos.data}>` with `{item.title}`, and `{badge.data}`
+    assert_eq!(ui.list_keys("todos.data"), ["1", "2"]);
+    assert_eq!(text(&ui, "todos.data.2.title"), "Bread");
+    assert_eq!(ui.data("badge.data"), Some(&Value::Int(2)));
+    assert_eq!(text(&ui, "todos.status"), "success");
+    // the screen closes and opens again within the stale time: no fetch
+    client.unmount(list);
+    let list = client.use_query("todos", todos.clone());
+    client.settle(&mut ui);
+    assert_eq!(calls.get(), 1);
+    // after the stale time a new mount fetches again (the old data shows meanwhile)
+    ui.set_time(31.0);
+    client.unmount(list);
+    let list = client.use_query("todos", todos);
+    assert_eq!(client.result(list).data.map(|d| d.items().len()), Some(2));
+    client.settle(&mut ui);
+    assert_eq!(calls.get(), 2);
+    client.unmount(badge);
+}
+```
+
+- **Mount and unmount.** `use_query` is the mount of the component. The decision to fetch is made at the next poll. Keep the handle and call `client.unmount(handle)` when the screen goes, or give the query an owner token: `.owner(&ui.scope(node))` or `.owner(&router.signal())`. A query that nothing uses stays in the cache for its `gc_time`, then goes.
+- **Props that change.** A render with other options is `client.set_options(handle, query)`: a new key moves the use to that query. `client.set_enabled(handle, bool)` is `enabled: !!id`.
+
+### 3. The markup reads the result
+
+A use at the path `todos` writes these signals: `todos.status` (`"pending"`, `"error"`, `"success"`), `todos.fetchStatus`, `todos.isPending`, `todos.isLoading`, `todos.isFetching`, `todos.isRefetching`, `todos.isSuccess`, `todos.isError`, `todos.isPaused`, `todos.isPlaceholderData`, `todos.isFetched`, `todos.failureCount`, `todos.dataUpdatedAt`, `todos.error.message`, `todos.error.status`, and the data:
+
+- an object is a path for each field: `{user.data.name}`;
+- an array is a list for `<repeat>`. A row's key is the item's `id` (`.row_key("uuid")` for another field), its fields are the item's fields. A nested object is fields with dots (`{item.author.name}`), an array in an item is its length (`{item.tags.length}`);
+- an infinite query with `.items("items")` writes the items of all pages as one list, `todos.items`, and `todos.hasNextPage`, `todos.isFetchingNextPage`, `todos.pageCount`.
+
+Only what changed is written. Code reads the same with `client.result(handle)`, a `QueryResult` with `is_loading()`, `is_error()`, `data` and the rest.
+
+```html
+<box style="flex-direction: column; gap: 4">
+  <show when={todos.isLoading}><text>Loading...</text></show>
+  <show when={todos.isError}><text class="error">{todos.error.message}</text></show>
+  <repeat each={todos.items} style="flex-direction: column">
+    <text class={item.pending ? "todo pending" : "todo"}>{item.title}</text>
+  </repeat>
+  <show when={todos.hasNextPage}>
+    <button on-click="todos.more"><text>{todos.isFetchingNextPage ? "Loading more..." : "Load more"}</text></button>
+  </show>
+  <button on-click="todos.add" disabled={addTodo.isPending}><text>Add</text></button>
+  <show when={addTodo.isError}><text class="toast">{addTodo.error.message}</text></show>
+</box>
+```
+
+### 4. A `useMutation` with an optimistic update and a rollback
+
+`useMutation({ mutationFn, onMutate, onError, onSuccess, onSettled })` is `client.use_mutation(path, Mutation::new(fetcher).on_mutate(..).on_error(..)...)`, and `mutation.mutate(vars)` is `client.mutate(handle, vars)`. The callbacks get the client as their first argument, where the web code calls `queryClient`. `on_mutate` runs at once inside `mutate`: it cancels the fetches of the list, keeps the data there was, and puts the new row in. What it returns is the context the other callbacks get. `on_error` puts the old data back. `on_settled` invalidates the list, so it is read again from the server. Here is a whole screen, with its loop as rf-testkit runs it:
+
+```rust
+// from: crates/rf-query/tests/screen.rs#screen
+/// The screen's code: the React component's hooks, one call each.
+struct TodoScreen {
+    client: QueryClient,
+    todos: QueryHandle,
+    add: MutationHandle,
+}
+
+impl TodoScreen {
+    fn new(api: &Client) -> TodoScreen {
+        let mut client = QueryClient::new();
+        // const todos = useInfiniteQuery({
+        //   queryKey: ["todos"],
+        //   queryFn: ({ pageParam }) => api.get(`todos?cursor=${pageParam}`),
+        //   initialPageParam: 0,
+        //   getNextPageParam: last => last.nextCursor,
+        // })
+        let list_api = api.clone();
+        let todos = Query::new(query_key!["todos"], move |ctx: QueryContext| {
+            let cursor = ctx.page_param.to_string();
+            fetch_json(&list_api, Request::get("todos").query(&[("cursor", cursor)]))
+        })
+        .infinite(0, |last, _pages, _param| Some(last.get("nextCursor").clone()))
+        .items("items"); // markup: <repeat each={todos.items}>
+        let todos = client.use_infinite_query("todos", todos);
+
+        // const addTodo = useMutation({
+        //   mutationFn: todo => api.post("todos", todo),
+        //   onMutate: async todo => {
+        //     await queryClient.cancelQueries({ queryKey: ["todos"] })
+        //     const before = queryClient.getQueryData(["todos"])
+        //     queryClient.setQueryData(["todos"], old => withFirst(old, { ...todo, id: "new", pending: true }))
+        //     return { before }
+        //   },
+        //   onError: (err, todo, ctx) => queryClient.setQueryData(["todos"], ctx.before),
+        //   onSettled: () => queryClient.invalidateQueries({ queryKey: ["todos"] }),
+        // })
+        let post_api = api.clone();
+        let add = Mutation::new(move |todo: Json| fetch_json(&post_api, Request::post("todos").json(&todo)))
+            .on_mutate(|qc, todo| {
+                qc.cancel_queries(query_key!["todos"]);
+                let before = qc.get_query_data(&query_key!["todos"]).cloned().unwrap_or_default();
+                let mut row = todo.clone();
+                row.set("id", "new").set("pending", true);
+                qc.set_query_data(query_key!["todos"], |old| old.map(|d| with_first(d, row)));
+                Json::obj([("before", before)])
+            })
+            .on_error(|qc, _err, _todo, ctx| {
+                let before = ctx.get("before").clone();
+                qc.set_query_data(query_key!["todos"], |_| Some(before));
+            })
+            .on_settled(|qc, _data, _err, _todo, _ctx| qc.invalidate_queries(query_key!["todos"]));
+        let add = client.use_mutation("addTodo", add);
+        TodoScreen { client, todos, add }
+    }
+}
+
+/// `{ ...old, pages: [{ ...first, items: [item, ...first.items] }, ...rest] }`
+fn with_first(old: &Json, item: Json) -> Json {
+    let mut data = old.clone();
+    if let Json::Obj(fields) = &mut data
+        && let Some((_, Json::Arr(pages))) = fields.iter_mut().find(|(k, _)| k == "pages")
+        && let Some(first) = pages.first_mut()
+    {
+        let mut items = first.get("items").items().to_vec();
+        items.insert(0, item);
+        first.set("items", Json::Arr(items));
+    }
+    data
+}
+
+/// The app's loop, as rf-testkit runs it: each frame polls the client
+/// before the UI is drawn, and the actions of the markup call the hooks'
+/// functions.
+impl Driver for TodoScreen {
+    fn frame(&mut self, ui: &mut Ui) -> bool {
+        self.client.poll(ui)
+    }
+
+    fn handle(&mut self, ui: &mut Ui, action: &Action) {
+        match &*action.name {
+            "todos.more" => {
+                self.client.fetch_next_page(self.todos);
+            }
+            "todos.add" => {
+                let title = ui.data("draft").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                self.client.mutate(self.add, Json::obj([("title", Json::from(title))]));
+            }
+            "todos.refresh" => self.client.invalidate_queries(query_key!["todos"]),
+            _ => {}
+        }
+    }
+
+    fn wake_at(&self) -> Option<f64> {
+        self.client.wake_at()
+    }
+}
+
+/// Wait until the queries settle, then draw a frame.
+fn settle(app: &mut TestApp<TodoScreen>) {
+    assert!(app.app.client.settle(&mut app.ui), "the queries did not settle");
+    app.frame();
+}
+```
+
+The test in the same file (`a_screen_lists_pages_posts_optimistically_rolls_back_and_refreshes`) holds the mock server's answers to see the row before the answer, then lets them go and checks the rollback, the toast and the refresh.
+
+### 5. A `useInfiniteQuery` is a query with pages
+
+`Query::new(key, fetcher).infinite(initialPageParam, getNextPageParam)`. The fetcher reads the page from `ctx.page_param`. The data is `{ "pages": [...], "pageParams": [...] }`, as on the web, so `setQueryData` code that maps `old.pages` ports as it is. `fetch_next_page` while a fetch of the query is on its way does nothing, so a "load more" that fires twice loads one page. An invalidated infinite query reads all its pages again, in order:
+
+```rust
+// from: crates/rf-query/tests/query.rs#infinite
+#[test]
+fn an_infinite_query_pages_and_refetches_every_page() {
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    // three pages of two items: { items: [...], nextCursor }
+    let server_version = Rc::new(Cell::new(1));
+    let v = server_version.clone();
+    let fetch_page = move |ctx: rf_query::QueryContext| {
+        let (cursor, version) = (ctx.page_param.as_i64().unwrap_or(0), v.get());
+        let items: Vec<Json> = (cursor * 2..cursor * 2 + 2).map(|i| Json::obj([("id", Json::from(i)), ("v", Json::from(version))])).collect();
+        let next = if cursor < 2 { Json::from(cursor + 1) } else { Json::Null };
+        async move { Ok(Json::obj([("items", Json::Arr(items)), ("nextCursor", next)])) }
+    };
+    // useInfiniteQuery({ queryKey: ["feed"], queryFn, initialPageParam: 0, getNextPageParam: last => last.nextCursor })
+    let feed = Query::new("feed", fetch_page).infinite(0, |last, _pages, _param| Some(last.get("nextCursor").clone())).items("items");
+    let h = client.use_infinite_query("feed", feed);
+    client.settle(&mut ui);
+    assert_eq!(ui.list_keys("feed.items"), ["0", "1"]);
+    assert_eq!(ui.data("feed.hasNextPage"), Some(&Value::Bool(true)));
+    // "load more"; a second press while it loads does nothing
+    assert!(client.fetch_next_page(h));
+    assert!(!client.fetch_next_page(h));
+    client.poll(&mut ui);
+    assert!(client.fetch_next_page(h));
+    client.settle(&mut ui);
+    assert_eq!(ui.list_keys("feed.items"), ["0", "1", "2", "3", "4", "5"]);
+    assert_eq!(ui.data("feed.hasNextPage"), Some(&Value::Bool(false)));
+    assert!(!client.fetch_next_page(h));
+    // invalidate: all three pages are fetched again, in order
+    server_version.set(2);
+    client.invalidate_queries("feed");
+    client.settle(&mut ui);
+    assert_eq!(ui.data("feed.pageCount"), Some(&Value::Int(3)));
+    assert_eq!(ui.data("feed.items.5.v"), Some(&Value::Int(2)));
+    assert_eq!(client.get_query_data(&"feed".into()).unwrap().get("pageParams"), &Json::arr([0, 1, 2]));
+}
+```
+
+A `repeat` with `on-end-reached="todos.more"` loads the next page when the list's end comes into view ([virtual lists](virtual-lists.md)).
+
+### 6. Keep the cache between runs
+
+`<PersistQueryClientProvider persistOptions={{ persister, maxAge, buster }}>` is `client.persist(Persister::new(storage).max_age(..).buster(..))`. The storage is rf-net's `Storage` (`rf_net::Storage::open("my-app")?`: a file in the app's settings folder, `localStorage` on the web), or anything with the `PersistStorage` trait. The saved cache is restored at the next poll, before the uses decide to fetch: the screen shows what it showed last at once, and stale data is read again behind it. A saved cache older than `max_age`, or with another `buster` (give the build's version), is thrown away:
+
+```rust
+// from: crates/rf-query/tests/query.rs#persist
+#[test]
+fn the_cache_is_saved_and_restored_with_a_max_age_and_a_buster() {
+    let storage = MemoryStorage::new();
+    let wall = Rc::new(Cell::new(1_000_000.0)); // seconds since 1970, fixed
+    let persister = |storage: &MemoryStorage, wall: &Rc<Cell<f64>>, buster: &str| {
+        let w = wall.clone();
+        Persister::new(storage.clone()).key("app.query-cache").max_age(Duration::from_secs(24 * 3600)).buster(buster).wall_clock(move || w.get())
+    };
+    let calls = Rc::new(Cell::new(0));
+    let todos = Query::new("todos", counting(&calls)).stale_time(Duration::from_secs(60));
+    // the first run fetches, and saves after the throttle time (1 s)
+    {
+        let mut ui = ui();
+        let mut client = QueryClient::new();
+        client.persist(persister(&storage, &wall, "build-1"));
+        client.use_query("todos", todos.clone());
+        client.settle(&mut ui);
+        assert_eq!(client.wake_at(), Some(1.0));
+        ui.set_time(1.0);
+        client.poll(&mut ui);
+        assert!(storage.get_item_for_test("app.query-cache").contains("\"buster\":\"build-1\""));
+    }
+    // the next run, 30 s later: the screen shows the saved data at once, and it is fresh
+    wall.set(wall.get() + 30.0);
+    {
+        let mut ui = ui();
+        let mut client = QueryClient::new();
+        client.persist(persister(&storage, &wall, "build-1"));
+        let h = client.use_query("todos", todos.clone());
+        client.settle(&mut ui);
+        assert_eq!(calls.get(), 1);
+        assert_eq!(client.result(h).data.unwrap().get("n"), &Json::from(1));
+    }
+    // a new build (another buster): the saved cache is thrown away
+    {
+        let mut ui = ui();
+        let mut client = QueryClient::new();
+        client.persist(persister(&storage, &wall, "build-2"));
+        client.use_query("todos", todos.clone());
+        client.settle(&mut ui);
+        assert_eq!(calls.get(), 2);
+        assert!(storage.get_item_for_test("app.query-cache").is_empty());
+    }
+}
+```
+
+Only queries with data are saved; `.should_persist(|key| ...)` is `dehydrateOptions.shouldDehydrateQuery`. The saved text has the web's shape (`buster`, `timestamp`, `clientState.queries`). Call `client.save_now()` when the app quits, and `client.remove_persisted()` with `client.clear()` at a sign-out.
+
+## React Query → rf-query
+
+| React Query | rf-query |
+|---|---|
+| `new QueryClient({ defaultOptions: { queries, mutations } })` | `QueryClient::with_defaults(Defaults { stale_time, gc_time, retry, retry_delay, refetch_on_mount, refetch_on_window_focus, refetch_on_reconnect, network_mode, mutation_retry })` |
+| `<QueryClientProvider>`, `useQueryClient()` | the app owns the client; callbacks get it as `qc` |
+| `queryKey: ["todos", id, { page }]` | `query_key!["todos", id, Json::obj([("page", Json::from(page))])]`; `"todos".into()` for one part. The order of an object's fields does not count |
+| `useQuery({ queryKey, queryFn })` | `client.use_query("todos", Query::new(key, fetcher))`; unmount: `client.unmount(h)` or `.owner(&token)` |
+| `queryFn: ({ queryKey, signal, pageParam }) => ...` | `move \|ctx: QueryContext\| async move { .. }`: `ctx.key`, `ctx.signal` (a `CancelToken`), `ctx.page_param` |
+| `fetch(url).then(r => r.json())`, axios | `rf_query::fetch_json(&client, Request::get(url))`: a 4xx or 5xx is a `QueryError` with `status`, the body in `data` and its `message` |
+| `staleTime: 30_000`, `staleTime: Infinity` | `.stale_time(Duration::from_millis(30_000))`, `.stale_time(Duration::MAX)` |
+| `gcTime` (`cacheTime` in v4) | `.gc_time(d)` (5 minutes by default) |
+| `enabled: !!id` | `.enabled(b)`; later `client.set_enabled(h, b)` |
+| `retry: 3`, `retry: false`, `retry: (n, err) => ..` | `.retry(3)`, `.retry(false)`, `.retry(Retry::when(\|n, err\| ..))` (3 by default for queries, none for mutations) |
+| `retryDelay: n => Math.min(1000 * 2 ** n, 30000)` | the default; `.retry_delay(\|n, err\| Duration::..)`. The waits are on the UI clock |
+| `refetchOnWindowFocus`, `refetchOnReconnect`, `refetchOnMount` (`true`, `false`, `'always'`) | `.refetch_on_window_focus(..)`, `.refetch_on_reconnect(..)`, `.refetch_on_mount(..)` with `true`, `false` or `Refetch::Always`. Focus is `env.focused`, the network is `env.online` |
+| `refetchInterval`, `refetchIntervalInBackground` | `.refetch_interval(d)` (waits while `env.visible` is false), `.refetch_interval_in_background(true)` |
+| `networkMode: 'online'`, `'always'` | `NetworkMode::Online` (a fetch waits while offline: `fetchStatus` is `"paused"`), `NetworkMode::Always` |
+| deduplication of fetches of one key | the same: uses of one key share one fetch |
+| `select: data => ..` | `.select(\|d\| ..)`: per use, the cache keeps the whole data |
+| `placeholderData: value`, `keepPreviousData`, `(prev) => ..` | `.placeholder(Placeholder::Data(v))`, `.placeholder(keep_previous_data())`, `Placeholder::With(..)`; `isPlaceholderData` |
+| `initialData`, `initialDataUpdatedAt` | `.initial_data(v)`, `.initial_data_updated_at(ui_secs)` |
+| `data`, `error`, `status`, `fetchStatus`, `isPending`, `isLoading`, `isFetching`, `isRefetching`, `isSuccess`, `isError`, `isPaused`, `failureCount`, `dataUpdatedAt` | the signals `<path>.data`, `<path>.error.message` ... (step 3); in code `client.result(h)` |
+| `refetch()` | `client.refetch(h)` |
+| a key that changes with a prop | `client.set_options(h, query)` (or `client.set_key(h, key)` when the fetcher reads `ctx.key`) |
+| `useQueries({ queries })` | one `use_query` for each |
+| `useInfiniteQuery({ initialPageParam, getNextPageParam, getPreviousPageParam, maxPages })` | `Query::new(..).infinite(initial, \|last, pages, last_param\| ..).previous_page(..).max_pages(n)`, then `client.use_infinite_query(path, q)` |
+| `data.pages.flatMap(p => p.items)` | `.items("items")` writes `<path>.items` |
+| `fetchNextPage()`, `fetchPreviousPage()`, `hasNextPage`, `isFetchingNextPage` | `client.fetch_next_page(h)`, `client.fetch_previous_page(h)`; the signals `hasNextPage`, `isFetchingNextPage` ... |
+| `useMutation({ mutationFn, mutationKey })` | `client.use_mutation("path", Mutation::new(\|vars\| ..).key(k))` |
+| `mutate(vars)`, `mutateAsync(vars)`, `reset()` | `client.mutate(h, vars)` (the result comes at a poll), `client.reset_mutation(h)` |
+| `onMutate: async vars => { ...; return ctx }` | `.on_mutate(\|qc, vars\| { ..; ctx })`: it runs at once in `mutate`; no `await` is needed |
+| `onError: (err, vars, ctx) => ..` | `.on_error(\|qc, err, vars, ctx\| ..)`: the rollback |
+| `onSuccess: (data, vars, ctx) => ..`, `onSettled: (data, err, vars, ctx) => ..` | `.on_success(\|qc, data, vars, ctx\| ..)`, `.on_settled(\|qc, data, err, vars, ctx\| ..)` |
+| `isPending`, `isError`, `error`, `data`, `variables`, `submittedAt` of a mutation | the signals `<path>.isPending`, `<path>.error.message`, `<path>.data`, `<path>.variables` ...; in code `client.mutation_result(h)` |
+| `queryClient.invalidateQueries({ queryKey, exact, refetchType, predicate })` | `client.invalidate_queries(key)`, or `Filter::key(k).exact().refetch_type(RefetchType::All).predicate(..)`. A key matches every key it starts |
+| `queryClient.setQueryData(key, updater)` | `client.set_query_data(key, \|old\| Some(new))`; `None` changes nothing |
+| `queryClient.getQueryData(key)` | `client.get_query_data(&key)` |
+| `queryClient.setQueriesData(filters, updater)`, `getQueriesData(filters)` | `client.set_queries_data(filter, \|old\| ..)`, `client.get_queries_data(filter)` |
+| `queryClient.cancelQueries(filters)` | `client.cancel_queries(filter)`: the fetch stops, its late answer is dropped |
+| `queryClient.refetchQueries`, `removeQueries`, `resetQueries`, `clear` | `client.refetch_queries`, `client.remove_queries`, `client.reset_queries`, `client.clear` |
+| `queryClient.prefetchQuery`, `fetchQuery`, `ensureQueryData` | `client.prefetch_query(q)`, `client.fetch_query(q)` and `client.ensure_query_data(q)` (a `Promise`) |
+| `useIsFetching()`, `useIsMutating()` | `client.is_fetching(filter)`, `client.is_mutating(key)`; as signals: `client.status_signals("net")` writes `net.isFetching` and `net.isMutating` |
+| `queryClient.getQueryState(key).isInvalidated`, `isStale` | `client.is_stale(&key)` |
+| `persistQueryClient`, `PersistQueryClientProvider` | `client.persist(Persister::new(storage))` |
+| `createSyncStoragePersister({ storage, key, throttleTime })`, `createAsyncStoragePersister` | `Persister::new(rf_net::Storage::open("app")?).key(k).throttle(d)` |
+| `maxAge`, `buster`, `dehydrateOptions.shouldDehydrateQuery` | `.max_age(d)`, `.buster(s)`, `.should_persist(\|key\| ..)` |
+| `persister.removeClient()` | `client.remove_persisted()` |
+
+## Check it works
+
+Test a screen headless, with a fake fetcher or rf-net's `MockTransport`. `client.settle(&mut ui)` polls until no fetch and no mutation is on its way. It waits for answers from rf-net's worker threads, and it moves the UI clock (`ui.set_time`) to each retry, so a test of retries takes no time:
+
+```rust
+// from: crates/rf-query/tests/query.rs#retry
+#[test]
+fn a_failed_fetch_is_tried_again_with_backoff_on_the_ui_clock() {
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    let tries = Rc::new(Cell::new(0));
+    let t = tries.clone();
+    // fails twice, then answers
+    let flaky = move |_| {
+        t.set(t.get() + 1);
+        let n = t.get();
+        async move { if n < 3 { Err(QueryError::status(503, "busy")) } else { Ok(Json::from("ok")) } }
+    };
+    let h = client.use_query("q", Query::new("flaky", flaky));
+    client.poll(&mut ui);
+    assert_eq!(tries.get(), 1);
+    // the first retry waits 1 s, the second 2 s (React Query's default delay)
+    assert_eq!(client.wake_at(), Some(1.0));
+    assert_eq!(client.result(h).failure_count, 1);
+    assert!(client.result(h).is_fetching()); // still fetching while it waits
+    // settle moves the UI clock to each retry: no sleep
+    assert!(client.settle(&mut ui));
+    assert_eq!(tries.get(), 3);
+    assert_eq!(ui.now(), 3.0);
+    assert_eq!(client.result(h).data, Some(Json::from("ok")));
+    assert_eq!(client.result(h).failure_count, 0);
+    // idle: no timer, no wake
+    assert_eq!(client.wake_at(), None);
+}
+```
+
+- With rf-testkit, put the client in your `Driver`: `frame` calls `client.poll(ui)`, `wake_at` returns `client.wake_at()`. After an action, call `client.settle(&mut app.ui)` and then `app.frame()` (the `settle` function of the screen above).
+- To see the state between a press and the answer, hold the answer: a mock handler that waits for the test (the `Server::hold` of `crates/rf-query/tests/screen.rs`), or a fetcher that returns a `Promise` the test resolves. Such a fetcher never settles by itself: use `client.poll` there.
+- Run the tests: `cargo test --release -p rf-query`.
+
+## Common mistakes
+
+- **No poll.** Nothing moves without `client.poll(&mut ui)` in the loop: answers wait, signals stay as they were.
+- **No waker.** Without `client.set_waker`, an answer waits for the next input or timer of the loop.
+- **Time between polls.** The client reads the clock at each poll. A call between polls (`fetch_query` after `ui.set_time` in a test) uses the time of the last poll.
+- **`set_key` with a fetcher that holds old values.** A fetcher made with `id` in it fetches that `id` again. Make a new `Query` and call `set_options`, or read the key from `ctx.key`.
+- **An optimistic update without `cancel_queries`.** A fetch that was on its way can land after `set_query_data` and overwrite the new row. Call `qc.cancel_queries(key)` first in `on_mutate`, as on the web.
+- **Milliseconds.** The web's times are milliseconds; rf-query takes a `Duration`: `staleTime: 30_000` is `Duration::from_millis(30_000)`.
+
+What rf-query does not have: Suspense (`useSuspenseQuery`), the callbacks of one `mutate(vars, { onSuccess })` call (put them on the `Mutation`), `structuralSharing` and `notifyOnChangeProps` (not needed: only changed signals are written), an `isStale` signal (staleness changes with time; read `client.is_stale(&key)`), `queryKeyHashFn`, `meta`, the devtools, and a cache shared between windows or processes. Write a gap to the port's `PORTING_GAPS.md` when an app needs one of them.
