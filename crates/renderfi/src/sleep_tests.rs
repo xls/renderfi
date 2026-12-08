@@ -177,7 +177,8 @@ fn a_layout_animation_that_pushes_visible_content_still_runs() {
     }
     let y1 = a.ui.screen_rect(a.node("seen")).unwrap().y;
     assert!(y1 > y0 + 10.0, "the row is pushed down: {y0} -> {y1}");
-    assert!(a.asleep("cv"), "under content-visibility: hidden it sleeps");
+    // (what is inside a skipped node is not even styled: it never starts)
+    assert!(a.asleep("cv") || a.ui.frame.never_styled(a.node("cv")), "under content-visibility: hidden it does not run");
 }
 
 /// A pulse in a `visibility: hidden` box whose children are hidden too

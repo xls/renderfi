@@ -194,6 +194,13 @@ a host outside the core.
 - Typing in big documents and terminals: cost proportional to the change.
   The display list follows the change too now (kept pieces, DESIGN 2.5):
   a typing frame of a 200x60 terminal is 0.07 ms of UI work.
+- A page of 20 cards (about 190 nodes each, pictures, text, nested flex
+  and a nested list) that lands at the end of a feed: under 4 ms of UI
+  work (`examples/feed_bench.rs`, `docs/perf-log.md` section 27). Met
+  with `content-visibility: auto` on the cards (3.5 ms: what is inside a
+  card out of view is not styled or laid out) and with a virtual repeat
+  (0.2 ms). Open: a plain repeat styles and lays out every new node
+  (13 ms), and a change above many cards moves all their boxes.
 - Memory: a hello-world window under 30 MB resident.
 - Binary: a hello-world app under 10 MB with fonts.
 - Measured on 2026-11-27 (`bench/`, against Electron, Qt Quick, Slint and

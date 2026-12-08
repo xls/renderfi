@@ -3220,6 +3220,91 @@ Not done:
   near the view. Left in `known()`, with seeds. Below `perspective()`
   and below other moving transforms such boxes are left out now.
 
+### 27. A page of cards that lands in a feed: what is out of view waits (2026-12-08)
+
+Gap 523 of the Litty port again: a page of 20 reels that lands costs
+tens of ms of `ui.update`. A bench of our own now stands for it:
+`examples/feed_bench.rs` with the page of `tests/common/feed_cards.rs`.
+A card has an avatar, a title and text, a grid of 4 pictures with
+captions on them, 6 tags, counts, 4 buttons with icons, a nested
+`<repeat>` of 5 comments and a reply row: 193 nodes. The sheet has
+rules that read the place of a card (`:first-child`, `:nth-child(odd)`,
+`:last-child`, `+`). Each page lands with one `splice_list` at the
+end, in a window of 393 x 852, one thread. The bench runs three forms
+of the feed: a plain `<repeat>`, cards with `content-visibility: auto;
+contain-intrinsic-size: auto 700px`, and a virtual `<repeat>`.
+
+Median of 7 runs, ms, a Ryzen desktop with a load of 14 to 17 from
+other builds (the runs of before and after one after the other).
+"Before" is c31b8e69e.
+
+| case | plain: before | plain: now | content-visibility: before | content-visibility: now | virtual |
+|---|---|---|---|---|---|
+| page 1 lands (0 to 20 cards, in view) | 14.2 | 13.0 | 18.2 | 4.9 | 5.0 |
+| page 2 lands (20 to 40) | 14.7 | 12.7 | 19.2 | 3.5 | 0.3 |
+| page 5 lands (80 to 100) | 19.3 | 15.0 | 25.7 | 4.1 | 0.2 |
+| 5 cards put in at 2 | 13.6 | 8.4 | 20.6 | 1.2 | 2.7 |
+| 5 cards taken out at 2 | 10.3 | 4.2 | 9.7 | 1.5 | 2.1 |
+| 5 cards taken out at the end | 6.1 | 1.4 | 7.0 | 0.8 | 0.1 |
+| a card moves | 7.2 | 1.7 | 6.7 | 0.3 | 1.1 |
+
+The parts of "page 2 lands", plain now: markup (the nodes of the rows
+and their bindings) 1.5, style 4.1 (4,022 nodes), layout 3.7 (2,965),
+text 1.7, the rest of the update 1.0, the display list 0.5.
+
+What was found and changed:
+
+- **The validity of form fields walked the page.** With the HTML
+  preset each change of the tree's structure checked every node of the
+  page for being a field (`html_validity`): 1.9 ms after 20 cards, 5.4
+  ms after 100, and in every frame that put in, took out or moved a
+  card. Now it checks the nodes that changed (new nodes among them), the
+  nodes below a node that moved, and the radios; and a table by type
+  says at once whether a node can be a field.
+- **`content-visibility: auto` did nothing in a page that scrolls with
+  the window when a card had positioned parts.** A parent with a lifted
+  node below it (here the captions on the pictures and the icons) was
+  taken as "drawn anywhere", so every card showed. Each such card holds
+  its own lifted nodes (paint and layout containment), so now only a
+  lifted node that no `content-visibility` child holds counts.
+- **What is inside a skipped node is not styled** until the node shows,
+  as in a browser. A card that lands out of view costs its own style
+  and box. When it comes near the view, the update that shows it styles
+  it inside, all of it. A box that is a piece of a text (an inline
+  span) is not skipped this way (its text lays out what is in it).
+- `ui.style` and `ui.apply` have zones for their steps now
+  (`ui.style.mark`, `ui.style.walk`, `ui.apply.html_validity`, ...), and
+  each list change has a zone `list <file>:<line>` (the row markup).
+
+How the work is found for a frame: `Ui::frame_report` (and
+`Ui::frame_causes`, causes.rs) says which list changes and signal
+writes the frame followed, the markup that made nodes for each, and the
+styles, layout and text of the frame:
+
+    frame: 1 updates, 8.36 ms: style 3.52 ms (4002 nodes styled, 3800 of them new), layout 3.43 ms (2965 laid out), text 1.40 ms; display list 0.22 ms
+      list feed.rows: 20 rows put in at 20; the row markup (<markup>:60) made 3800 nodes, 0 went, in 1.20 ms
+
+Not done:
+
+- A plain repeat still styles and lays out every new node: 13 ms for
+  3,860 nodes, about 1 µs a node for the style and as much for the
+  layout. A faster way would build a row from the row before it.
+- A change above many cards (5 cards taken out at 2) moves the boxes of
+  all cards below: 1.3 ms of `ui.text` and 0.8 ms of display list with
+  100 cards. Boxes are kept in window coordinates.
+- The display list of a plain feed grows with its cards (0.2 ms with 20,
+  1.5 ms with 100): each card has positioned parts, so every card is on
+  the path to a lifted node.
+- A virtual list that changes can lay out a row that comes into its
+  window with a wrong grid height (`list_splice_tests`, ignored; older
+  than this work).
+
+Tests: `src/list_splice_tests.rs` (random splices, moves and field
+changes against the list built at once: boxes and display lists, at the
+top and scrolled; a page that lands out of view styles 20 nodes, not
+3,860), `skip_tests` and `sleep_tests` (what is inside a skipped row
+is not styled before it shows).
+
 ## Tried, and what came of it
 
 | What | Result |

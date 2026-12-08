@@ -131,6 +131,7 @@ pub const METHODS: &[(&str, &str, &str)] = &[
     ("Profiler.enable", "interval?, zones?, minZoneMicros?, buffer?", "Send the app's trace records (rf-trace) to this connection as Profiler.data events, at most one per interval (milliseconds, default 100). zones false: frames, counters and events only. minZoneMicros: leave out shorter zones below the top level. buffer: the most bytes of packets that wait on the app's side while the connection is slow (default 4 MiB; then the oldest go). Tracing is on while a connection is subscribed. Returns the settings in use."),
     ("Profiler.disable", "", "Stop the Profiler.data events of this connection. Tracing goes off when nobody else wants it."),
     ("Profiler.getState", "", "tracing (records are made now), subscribers (connections with a stream) and polls (how often the trace was read for them)."),
+    ("Profiler.getFrames", "slowest?, limit?", "The last 32 frames that did work (an update or a list change), and what caused each: time, updates, ms (the updates), styleMs, layoutMs, textMs, displayListMs, styled, laidOut, causes (kind: list-change, list-set or signals; path, more, added, removed, moved, index, markup (file:line of the row markup), nodesMade, nodesGone, bindings, ms) and text (the same as lines). slowest true: the slowest first. limit: at most this many (default 32). For finding which markup and which state change made a frame slow."),
     ("Animation.getAnimations", "nodeId?, subtree?, finished?", "The transitions and keyframe animations there are: id, nodeId, description, kind (transition or animation), name, properties, from, to, startTime, delay, duration, easing, curve, iterations (null: infinite), iteration, progress, currentTime, direction, fill, playState (running, paused, finished), source (styleId, selector, sourceURL, line of the rule that gives it), keyframesLine; and the clock: time, playbackRate, paused. nodeId: only that node's (subtree true: and the nodes inside it); finished false: leave finished ones out."),
     ("Animation.getPlaybackState", "", "The animation clock: time, playbackRate, paused."),
     ("Animation.pause", "paused?", "Stop the animation clock (paused true, the default) or let it run again (false). Every transition and animation stands where it is."),
@@ -743,6 +744,52 @@ impl Agent {
                 let methods = METHODS.iter().map(|(name, params, doc)| Json::obj([("name", (*name).into()), ("params", (*params).into()), ("doc", (*doc).into())]));
                 let events = EVENTS.iter().map(|(name, doc)| Json::obj([("name", (*name).into()), ("doc", (*doc).into())]));
                 done(Ok(Json::obj([("methods", Json::arr(methods)), ("events", Json::arr(events))])))
+            }
+            "Profiler.getFrames" => {
+                let mut frames = ui.recent_frames();
+                if p.flag("slowest", false) {
+                    frames.sort_by_key(|f| std::cmp::Reverse(f.work.sum.layout_micros));
+                }
+                frames.truncate(params.get("limit").as_i64().map_or(32, |l| l.max(0) as usize));
+                let ms = |us: u128| Json::from(us as f64 / 1000.0);
+                let frames = frames.iter().map(|f| {
+                    let s = &f.work.sum;
+                    let causes = f.causes.iter().map(|c| {
+                        let kind = match c.kind {
+                            renderfi::CauseKind::ListChange => "list-change",
+                            renderfi::CauseKind::ListSet => "list-set",
+                            renderfi::CauseKind::Signals => "signals",
+                        };
+                        Json::obj([
+                            ("kind", kind.into()),
+                            ("path", c.path.as_str().into()),
+                            ("more", c.more.into()),
+                            ("added", c.added.into()),
+                            ("removed", c.removed.into()),
+                            ("moved", c.moved.into()),
+                            ("index", c.index.into()),
+                            ("markup", c.markup.as_str().into()),
+                            ("nodesMade", c.nodes_made.into()),
+                            ("nodesGone", c.nodes_gone.into()),
+                            ("bindings", c.bindings.into()),
+                            ("ms", (c.micros as f64 / 1000.0).into()),
+                        ])
+                    });
+                    Json::obj([
+                        ("time", f.time.into()),
+                        ("updates", f.work.updates.into()),
+                        ("ms", ms(s.layout_micros)),
+                        ("styleMs", ms(s.style_micros)),
+                        ("layoutMs", ms(s.flex_micros)),
+                        ("textMs", ms(s.text_micros)),
+                        ("displayListMs", ms(s.display_list_micros)),
+                        ("styled", s.styled.into()),
+                        ("laidOut", s.laid_out.into()),
+                        ("causes", Json::arr(causes)),
+                        ("text", f.report().into()),
+                    ])
+                });
+                done(Ok(Json::obj([("frames", Json::arr(frames))])))
             }
             "Profiler.enable" | "Profiler.disable" | "Profiler.getState" => Err(Error::failed("the profiler stream belongs to a connection: call this method over the socket (in the same process, read rf-trace with a Collector)")),
             // (the server keeps the subscriptions; a local client compares `versions`)

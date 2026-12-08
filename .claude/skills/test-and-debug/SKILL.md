@@ -101,7 +101,16 @@ RF_SEED=12345 cargo test --release -p renderfi --lib hidden_work -- --nocapture
 
 ## The profiler
 
-Start an app with `RF_PROFILE=open` (or `RF_TOOLS=1` and Ctrl+Shift+P). The viewer runs inside the app. This is for a person at the machine: an agent uses the benches and trace zones.
+Start an app with `RF_PROFILE=open` (or `RF_TOOLS=1` and Ctrl+Shift+P). The viewer runs inside the app. This is for a person at the machine: an agent uses the benches, the trace zones and the causes below.
+
+**Which markup and which state change made a frame slow.** `ui.frame_report()` after `prepare_frame` gives the frame's work and its causes as text; `ui.recent_frames()` keeps the last 32 frames that did work (`Profiler.getFrames` with `slowest: true` over the inspection protocol). Each list change names the list, the rows put in or taken out, the file and line of the row markup and the nodes it made; each round of signal writes names the first signal and the bindings it set again. In the profiler's flame chart the same list change is the zone `list <file>:<line>`.
+
+```text
+frame: 1 updates, 8.36 ms: style 3.52 ms (4002 nodes styled, 3800 nodes made), layout 3.43 ms (2965 laid out), text 1.40 ms; display list 0.22 ms
+  list feed.rows: 20 rows put in at 20; the row markup (news.rfml:31) made 3800 nodes, 0 went, in 1.20 ms
+```
+
+A page of rows that lands out of view should cost the rows' own boxes, not the nodes in them: give the rows `content-visibility: auto; contain-intrinsic-size: auto <height>`, or use a virtual `repeat` (`crates/renderfi/examples/feed_bench.rs` measures all three forms).
 
 | part of the viewer | what it shows |
 |---|---|

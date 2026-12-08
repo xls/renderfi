@@ -16,6 +16,7 @@
 //! ```
 
 mod access;
+mod causes;
 pub mod access_request;
 mod assets;
 mod pool;
@@ -138,6 +139,7 @@ pub use virtual_list::{ScrollToIndex, VirtualRange, Virtualizer};
 pub use signals::{BindingInfo, BindingKind, ENV_SIGNALS, Signal, SignalChange, SignalInfo, SignalKind, SignalLogState, SignalOp, SignalReader, SignalSender, SignalStats, SignalValue, SignalWrite, Watch, WatchId, WriteSource};
 pub use declarations::{DeclError, DeclTarget, plan_declaration, plan_style};
 pub use lang::{LanguageInfo, LanguageLayer, language_fallbacks, parse_language, placeholders};
+pub use causes::{CauseKind, FrameRecord, UpdateCause};
 pub use frame::{BoxModel, FrameStats, FrameWork, Highlight, Mark, NodeLayout, TextStats};
 pub use inspect::{STYLE_CATEGORIES, TOOL_SHEET, DeclState, EditChange, MatchedStyles, NodeSource, StyleDecl, StyleEdit, StyleRule, StyleTarget};
 pub use rf_core::Mode;
@@ -1702,6 +1704,7 @@ impl Ui {
     /// Frame boundary: apply queued changes, cascade, style and lay out.
     pub fn update(&mut self, width: f32, height: f32) -> FrameStats {
         rf_trace::zone!("ui.update");
+        self.note_frame_start(); // (when the work of a new frame begins: causes.rs)
         let _start = rf_trace::startup::span("ui update");
         // (the shared style tables keep the values this update makes until
         // the frame pinned the ones its boxes hold)
@@ -1739,29 +1742,29 @@ impl Ui {
             rf_trace::zone!("ui.apply.images");
             self.apply_loaded_images();
         }
-        self.exits_before_update(); // removed nodes whose exit motion is over (exit.rs)
+        { rf_trace::zone!("ui.apply.exits"); self.exits_before_update(); } // removed nodes whose exit motion is over (exit.rs)
         self.view_transition_tick(); // a view transition that is over (view_transition.rs)
-        self.prune_sources(); // of destroyed nodes (inspect.rs)
+        { rf_trace::zone!("ui.apply.prune_sources"); self.prune_sources(); } // of destroyed nodes (inspect.rs)
         if !self.scopes.is_empty() {
             self.end_scopes(); // work that belonged to destroyed nodes (scope.rs)
         }
-        self.sync_components(); // markup components (component.rs): new instances, changed props
-        self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
-        self.rich_sync(); // editable nodes (rich/): new ones, markup set by the app
-        self.run_type_hooks(); // new nodes of types with a hook: before they are styled
+        { rf_trace::zone!("ui.apply.components"); self.sync_components(); } // markup components (component.rs): new instances, changed props
+        { rf_trace::zone!("ui.apply.native"); self.native_sync(); } // native widgets (native.rs): new nodes, changed properties, frames
+        { rf_trace::zone!("ui.apply.rich"); self.rich_sync(); } // editable nodes (rich/): new ones, markup set by the app
+        { rf_trace::zone!("ui.apply.hooks"); self.run_type_hooks(); } // new nodes of types with a hook: before they are styled
         if self.html.is_some() {
-            self.html_tables(); // the places of table cells (html.rs)
-            self.html_validity(); // :valid and :invalid of the page's fields (html_validity.rs)
+            { rf_trace::zone!("ui.apply.html_tables"); self.html_tables(); } // the places of table cells (html.rs)
+            { rf_trace::zone!("ui.apply.html_validity"); self.html_validity(); } // :valid and :invalid of the page's fields (html_validity.rs)
         }
         if !self.ctx.tree().detached().is_empty() {
-            self.sync_pointer_states(); // :hover and :active of nodes that left (input.rs)
+            { rf_trace::zone!("ui.apply.pointer"); self.sync_pointer_states(); } // :hover and :active of nodes that left (input.rs)
         }
         if self.signals.pending() {
             self.flush_signals(); // what widgets and hooks wrote just now
         }
-        self.early_generated(); // ::before and ::after of the new nodes, where their content needs no style (generated.rs)
-        self.place_generated(); // ::before first, ::after last, also around new children (generated.rs)
-        self.native_adopt(); // native widgets of nodes the hooks above made
+        { rf_trace::zone!("ui.apply.early_generated"); self.early_generated(); } // ::before and ::after of the new nodes, where their content needs no style (generated.rs)
+        { rf_trace::zone!("ui.apply.place_generated"); self.place_generated(); } // ::before first, ::after last, also around new children (generated.rs)
+        { rf_trace::zone!("ui.apply.adopt"); self.native_adopt(); } // native widgets of nodes the hooks above made
         drop(apply);
         if self.input.gesture.is_some() {
             self.gesture_tick(); // a long press that is due (gesture.rs)
@@ -2363,6 +2366,8 @@ mod ime_tests;
 mod text_snap_tests;
 #[cfg(test)]
 mod incremental_tests;
+#[cfg(test)]
+mod list_splice_tests;
 #[cfg(test)]
 mod feed_landing_tests;
 // the guard against hidden work: extra content off screen costs a frame nothing
