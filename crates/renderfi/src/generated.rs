@@ -264,8 +264,16 @@ impl Ui {
                 if node.ty.0.wrapping_sub(base) < 2 {
                     continue;
                 }
-                let index = self.style_index.as_ref().filter(|_| !is(node.ty, atoms::INPUT));
                 let el = El { ctx: &self.ctx, id: host, env: &env };
+                // (a new node that no rule can fit by its id, classes and
+                // tag: it gets none, and it has none to take away)
+                if early && self.style_index.as_ref().is_some_and(|i| !i.generated_may_fit(el)) {
+                    if settles {
+                        settled.push(host);
+                    }
+                    continue;
+                }
+                let index = self.style_index.as_ref().filter(|_| !is(node.ty, atoms::INPUT));
                 let vars = self.frame.vars_of(host).map_or(&no_vars, |v| &**v);
                 let have = self.generated.of.get(&host).copied().unwrap_or_default();
                 let mut waits = false;

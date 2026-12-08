@@ -3272,6 +3272,12 @@ What was found and changed:
   and box. When it comes near the view, the update that shows it styles
   it inside, all of it. A box that is a piece of a text (an inline
   span) is not skipped this way (its text lays out what is in it).
+- **The early `::before` and `::after` of new nodes** (generated.rs)
+  found the place of each new node in the tree with a walk up, and asked
+  every new node both rules. Now one step per node, and a node that no
+  such rule can fit by its id, classes and tag
+  (`Index::generated_may_fit`) is passed over: 0.8 to 0.5 ms for 3,860
+  new nodes.
 - `ui.style` and `ui.apply` have zones for their steps now
   (`ui.style.mark`, `ui.style.walk`, `ui.apply.html_validity`, ...), and
   each list change has a zone `list <file>:<line>` (the row markup).
