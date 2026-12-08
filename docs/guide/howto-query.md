@@ -72,6 +72,34 @@ fn a_query_fetches_once_and_shares_its_data() {
 ```
 
 - **Mount and unmount.** `use_query` is the mount of the component. The decision to fetch is made at the next poll. Keep the handle and call `client.unmount(handle)` when the screen goes, or give the query an owner token: `.owner(&ui.scope(node))` or `.owner(&router.signal())`. A query that nothing uses stays in the cache for its `gc_time`, then goes.
+- **A blocking API client.** An app whose API client blocks (it waits for its answer) wraps the call in `rf_query::blocking(&ctx.signal, move |_| api.call())`: the call runs on a worker thread, the UI thread goes on, and a test's `settle` waits for the thread:
+
+```rust
+// from: crates/rf-query/tests/query.rs#blocking
+#[test]
+fn a_blocking_api_call_runs_on_a_worker_thread() {
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    // an API client of the app that blocks until its answer comes
+    let (answer, inbox) = std::sync::mpsc::channel::<i64>();
+    let inbox = std::sync::Arc::new(std::sync::Mutex::new(inbox));
+    let count = Query::new("count", move |ctx: rf_query::QueryContext| {
+        let inbox = inbox.clone();
+        rf_query::blocking(&ctx.signal, move |_signal| {
+            let n = inbox.lock().unwrap().recv().map_err(|_| QueryError::new("no answer"))?;
+            Ok(Json::from(n))
+        })
+    });
+    let h = client.use_query("count", count);
+    client.poll(&mut ui);
+    // the UI thread goes on while the call waits
+    assert!(client.result(h).is_loading());
+    answer.send(42).unwrap();
+    assert!(client.settle(&mut ui));
+    assert_eq!(client.result(h).data, Some(Json::from(42)));
+}
+```
+
 - **Props that change.** A render with other options is `client.set_options(handle, query)`: a new key moves the use to that query. `client.set_enabled(handle, bool)` is `enabled: !!id`.
 
 ### 3. The markup reads the result
@@ -599,6 +627,7 @@ Another way: no refetch at all after a write. Put the server's answer into the c
 | `queryKey: ["todos", id, { page }]` | `query_key!["todos", id, Json::obj([("page", Json::from(page))])]`; `"todos".into()` for one part. The order of an object's fields does not count |
 | `useQuery({ queryKey, queryFn })` | `client.use_query("todos", Query::new(key, fetcher))`; unmount: `client.unmount(h)` or `.owner(&token)` |
 | `queryFn: ({ queryKey, signal, pageParam }) => ...` | `move \|ctx: QueryContext\| async move { .. }`: `ctx.key`, `ctx.signal` (a `CancelToken`), `ctx.page_param` |
+| a `queryFn` around an API client that blocks (no web equivalent) | `rf_query::blocking(&ctx.signal, move \|_\| api.call())`: a worker thread |
 | `fetch(url).then(r => r.json())`, axios | `rf_query::fetch_json(&client, Request::get(url))`: a 4xx or 5xx is a `QueryError` with `status`, the body in `data` and its `message` |
 | `staleTime: 30_000`, `staleTime: Infinity` | `.stale_time(Duration::from_millis(30_000))`, `.stale_time(Duration::MAX)` |
 | `gcTime` (`cacheTime` in v4) | `.gc_time(d)` (5 minutes by default) |

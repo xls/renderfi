@@ -3,6 +3,7 @@
 use crate::error::QueryError;
 use rf_net::{Client, Request};
 use rf_util::Json;
+use rf_util::cancel::CancelToken;
 use std::future::Future;
 
 /// Send `request` with rf-net and give the JSON body, as the web's
@@ -28,4 +29,21 @@ pub fn fetch_json(client: &Client, request: Request) -> impl Future<Output = Res
         }
         Ok(r.json()?)
     }
+}
+
+/// A fetcher's future from a blocking call (an API client of the app that
+/// waits for its answer): `work` runs on a worker thread (rf-util's
+/// `spawn_blocking`), and the future ends with what it returns. The UI
+/// thread never waits, and a test's `settle` waits for the thread, not for
+/// a clock. `work` gets the fetch's signal to check (`token.check()`); when
+/// the fetch is cancelled the future ends at once. On the web there are no
+/// threads: `work` runs at once.
+///
+/// `Query::new(key, move |ctx| rf_query::blocking(&ctx.signal, move |_| api.todos()))`
+pub fn blocking<F>(signal: &CancelToken, work: F) -> impl Future<Output = Result<Json, QueryError>> + use<F>
+where
+    F: FnOnce(&CancelToken) -> Result<Json, QueryError> + Send + 'static,
+{
+    let done = rf_util::promise::spawn_blocking(signal, work);
+    async move { done.await.unwrap_or_else(|reason| Err(QueryError::new(format!("stopped: {reason}")))) }
 }

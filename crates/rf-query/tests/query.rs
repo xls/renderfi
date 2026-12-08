@@ -774,3 +774,28 @@ fn a_new_row_stays_until_the_cached_list_has_it() {
     assert_eq!(ui.list_keys("todos.data"), ["1"]);
 }
 // endregion
+
+// region: blocking
+#[test]
+fn a_blocking_api_call_runs_on_a_worker_thread() {
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    // an API client of the app that blocks until its answer comes
+    let (answer, inbox) = std::sync::mpsc::channel::<i64>();
+    let inbox = std::sync::Arc::new(std::sync::Mutex::new(inbox));
+    let count = Query::new("count", move |ctx: rf_query::QueryContext| {
+        let inbox = inbox.clone();
+        rf_query::blocking(&ctx.signal, move |_signal| {
+            let n = inbox.lock().unwrap().recv().map_err(|_| QueryError::new("no answer"))?;
+            Ok(Json::from(n))
+        })
+    });
+    let h = client.use_query("count", count);
+    client.poll(&mut ui);
+    // the UI thread goes on while the call waits
+    assert!(client.result(h).is_loading());
+    answer.send(42).unwrap();
+    assert!(client.settle(&mut ui));
+    assert_eq!(client.result(h).data, Some(Json::from(42)));
+}
+// endregion
