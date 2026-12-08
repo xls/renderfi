@@ -204,6 +204,7 @@ Short pages for one task each, step by step, with one tested example. Each has "
 | [Style a built-in widget or skin it](howto-style-a-widget.md) | `crates/rf-widgets/skins` |
 | [Build a UI in code, without markup](howto-ui-without-markup.md) (Rust, C++, Python) | `crates/renderfi/examples/guide_code_only.rs`, `examples/cpp/code_only.cpp` |
 | [Ship a widget as a plugin from its own repository](howto-plugin-repository.md) | `templates/plugin` |
+| [Port React Query (TanStack Query) hooks](howto-query.md): `useQuery`, `useMutation` with optimistic updates and rollback, `useInfiniteQuery`, invalidation, a persisted cache | `crates/rf-query/tests/screen.rs` |
 
 ## The guide
 
@@ -231,9 +232,10 @@ Short pages for one task each, step by step, with one tested example. Each has "
 | [app-kit.md](app-kit.md) | `rf-app-kit`: undo and redo, form validation; numbers and dates in the user's language |
 | [drawing.md](drawing.md) | `svg`, `image`, `canvas` and CPU 3D views |
 | [navigation.md](navigation.md) | `rf-router`: routes in markup (nested, index, redirects, not found, lazy pages), params and the query as data paths, links, back and forward, scroll and focus per entry, deep links, the browser's History API; porting React Router |
-| [async.md](async.md) | cancel tokens (`AbortController`), promises, work owned by a node or a route, cancel groups and awaitable requests from C, Python, C++ and Swift; porting `useEffect` fetches and React Query |
+| [async.md](async.md) | cancel tokens (`AbortController`), promises, work owned by a node or a route, cancel groups and awaitable requests from C, Python, C++ and Swift; porting `useEffect` fetches; React Query is [rf-query](howto-query.md) |
 | [credentials.md](credentials.md) | logins and secrets: the system's store (Keychain, Credential Manager, Secret Service, Android Keystore), the system's password picker and the website setup it needs (Associated Domains, Digital Asset Links), password managers that fill renderfi's fields |
 | [networking.md](networking.md) | `rf-net`: fetch and axios, WebSockets, Server-Sent Events and `localStorage` for ported web apps, through the OS network stacks; the UI executor; tests with a mock; the C API |
+| [howto-query.md](howto-query.md) | `rf-query`: React Query's cache of server data (query keys, stale and gc times, refetch on focus, reconnect and interval, retries, mutations with optimistic updates and rollback, infinite queries, a persisted cache) with results as signals; the table of every hook and `queryClient` call |
 | [assets.md](assets.md) | files: one binary with its markup, CSS, languages and images inside, `<link>`, `<include>`, `@import`, the network, loading remote UI safely (documents with a policy), hot reload |
 | [c-and-bindings.md](c-and-bindings.md) | C, C++ and Python, and the rules every binding follows |
 | [scripting.md](scripting.md) | script sections in markup (`<script type="...">`), the script host registry, how to write a host for a language, generated script bindings, the AngelScript host, plugins and hot reload |

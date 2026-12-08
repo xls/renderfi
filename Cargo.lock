@@ -545,6 +545,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-query"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-net",
+ "rf-testkit",
+ "rf-util",
+]
+
+[[package]]
 name = "rf-render"
 version = "0.1.0"
 dependencies = [

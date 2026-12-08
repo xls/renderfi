@@ -11,6 +11,7 @@ Make these lists before you write code. Mark each line `done`, `partial` or `mis
 | state | each store, context and `useState` that more than one component reads | stores, contexts, hooks |
 | routes | path, parameters, guards | the router setup |
 | network | each call: method, URL, body, how the answer is used; WebSockets; event streams | `fetch`, axios, query hooks |
+| server data (React Query, SWR) | each `useQuery`, `useInfiniteQuery` and `useMutation`: its key, options (`staleTime`, `enabled`, `select`, `retry`), callbacks (`onMutate`, `onError`, `onSettled`) and the keys it invalidates or sets; the client's `defaultOptions`; the persister and its `maxAge` and `buster` | search for `useQuery`, `useMutation`, `queryClient.`, `queryKey` |
 | storage | each key of `localStorage`, `sessionStorage`, IndexedDB, cookies | search for `Storage` and `indexedDB` |
 | CSS features | layout modes, at-rules, selectors, functions, units, animations | every stylesheet; search for `@`, `:has`, `float`, `position: sticky` |
 | browser APIs | observers, pointer capture, drag and drop, clipboard, timers, media, canvas | search for `Observer`, `addEventListener`, `navigator.` |

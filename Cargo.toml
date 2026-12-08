@@ -54,6 +54,7 @@ members = [
     "crates/rf-audio",
     "crates/rf-video",
     "crates/rf-store",
+    "crates/rf-query",
     "tools/rf-inspect",
     "tools/rf-inspect-ui",
     "tools/rf-intl-gen",

@@ -222,6 +222,12 @@ impl From<i64> for Json {
         Json::Int(v)
     }
 }
+/// A plain integer literal (`Json::from(5)`, `query_key!["todo", 5]`).
+impl From<i32> for Json {
+    fn from(v: i32) -> Json {
+        Json::Int(v as i64)
+    }
+}
 impl From<u64> for Json {
     fn from(v: u64) -> Json {
         Json::Int(v as i64)
