@@ -504,6 +504,15 @@ impl Ui {
                 Ok(()) => {}
             }
         }
+        // an HTML canvas is 300 x 150 by default: its `width` and `height`
+        // attributes are 300 and 150 when they are not given (HTML)
+        if html && tag == "canvas" {
+            for (name, v) in [("width", "300"), ("height", "150")] {
+                if !attrs.iter().any(|a| a.name == name) {
+                    self.size_hint(node, name, v);
+                }
+            }
+        }
 
         if let Some(f) = doc.file_of(i).filter(|_| doc.files.len() > 1) {
             // problems in an included file name the file

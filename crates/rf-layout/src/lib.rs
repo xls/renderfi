@@ -892,13 +892,22 @@ pub trait LayoutTree {
     }
 
     /// True when `node` is a replaced element (an image, an svg, a canvas):
-    /// its content has a natural size of its own. With a percentage width or
-    /// max-width it is compressible (CSS Sizing 3, 5.2.2): where the base of
-    /// the percentage is not known yet, it adds nothing to the min-content
-    /// size of its container, as in browsers. Default: false.
+    /// its content has a natural size of its own. An `auto` width does not
+    /// fill a block, the insets of an absolute box or a grid area (unless
+    /// it is `stretch`): it comes from `measure` (CSS 2 10.3.2), and min
+    /// and max sizes keep its ratio (CSS 2 10.4). Default: false.
     fn is_replaced(&self, node: Self::NodeId) -> bool {
         let _ = node;
         false
+    }
+
+    /// True when `node` is compressible (CSS Sizing 3, 5.2.2): with a
+    /// percentage width or max-width, where the base of the percentage is
+    /// not known yet, it adds nothing to the min-content size of its
+    /// container, as in browsers. Default: [`LayoutTree::is_replaced`]
+    /// (a form control may say so too).
+    fn is_compressible(&self, node: Self::NodeId) -> bool {
+        self.is_replaced(node)
     }
 
     /// True when [`LayoutTree::measure`] of this leaf, asked with a known
@@ -958,7 +967,7 @@ pub trait LayoutTree {
 /// - A baseline ([`AlignItems::Baseline`]) of a container is that of its
 ///   first item (flex, block) or the bottom of its box (grid, no items).
 /// - Root: an `Auto` width fills a `Definite` available width (like a CSS
-///   block); an `Auto` height is the content height. A specified size (Px, or
+///   block; not a replaced element, [`LayoutTree::is_replaced`]); an `Auto` height is the content height. A specified size (Px, or
 ///   Percent of a `Definite` available size) always wins. Root margins and
 ///   insets are ignored; the root rect is always at (0, 0).
 /// - `measure` receives **content-box** `known` sizes and available space
@@ -988,7 +997,9 @@ pub trait LayoutTree {
 ///   `measure`, except a grid, whose explicit tracks give it a size.
 /// - Block (`Display::Block`): every child is block-level (inline
 ///   formatting is not done here: renderfi lays out boxes in text itself).
-///   Auto widths fill the parent; when nothing fills them
+///   Auto widths fill the parent (a replaced element's does not: it is its
+///   natural width, or the width its height and ratio give; min and max
+///   keep its ratio, CSS 2 10.4); when nothing fills them
 ///   (root of a flex item, grid item) they are fit-content. Vertical margins
 ///   collapse between siblings, through a block's top/bottom edge (no
 ///   border/padding there; for the bottom also auto height and no min-height)

@@ -197,11 +197,14 @@ impl FrameState {
         // block), `k`: with both insets and a size of its own, where the
         // alignment puts it between them (0 the start, 1 the end; CSS
         // Align 3), `end_wins`: right to left (the end inset wins)
-        let axis = |insets: (L::Dimension, L::Dimension), m: (L::Dimension, L::Dimension), size: L::Dimension, min: L::Dimension, max: L::Dimension, k: Option<f32>, room: (f32, f32), at: f32, own: f32, end_wins: bool| {
+        // (`keep`: a replaced element is not stretched by its insets,
+        // unless it is `stretch` on that axis, CSS 2 10.3.8)
+        let replaced = replaced(ctx, node);
+        let axis = |insets: (L::Dimension, L::Dimension), m: (L::Dimension, L::Dimension), size: L::Dimension, min: L::Dimension, max: L::Dimension, k: Option<f32>, room: (f32, f32), at: f32, own: f32, end_wins: bool, keep: bool, across: bool| {
             let (s, e) = (len(insets.0, room.1), len(insets.1, room.1));
             let (ms, me) = (px(m.0), px(m.1));
             let mut w = own;
-            if let (Some(s), Some(e), L::Dimension::Auto, None) = (s, e, size, k) {
+            if let (Some(s), Some(e), L::Dimension::Auto, None, false) = (s, e, size, k, keep) {
                 w = (room.1 - s - e - ms - me).max(0.0);
                 if let Some(max) = len(max, room.1) {
                     w = w.min(max);
@@ -215,6 +218,19 @@ impl FrameState {
                     // (a box larger than the room stays in the block if it can, start first)
                     let at = room.0 + s + ms + k * (room.1 - s - e - ms - me - w);
                     if room.1 - s - e - ms - me < w { at.min(room.0 + room.1 - me - w).max(room.0 + ms) } else { at }
+                }
+                // (an auto margin takes the room left; both: half each, with
+                // too little room across the start keeps its margin, CSS 2
+                // 10.3.7; down both stay equal, 10.6.4)
+                (Some(s), Some(e)) if m.0 == L::Dimension::Auto || m.1 == L::Dimension::Auto => {
+                    let free = room.1 - s - e - ms - me - w;
+                    let extra = match (m.0 == L::Dimension::Auto, m.1 == L::Dimension::Auto) {
+                        (true, true) if across && free < 0.0 => if end_wins { free } else { 0.0 },
+                        (true, true) => free / 2.0,
+                        (true, false) => free,
+                        _ => 0.0,
+                    };
+                    room.0 + s + ms + extra
                 }
                 (Some(s), Some(_)) if !end_wins => room.0 + s + ms,
                 (Some(s), None) => room.0 + s + ms,
@@ -251,14 +267,14 @@ impl FrameState {
             true => measure(L::Size { width: None, height: (!measure_h).then_some(from_layout.height) }).width,
             false => from_layout.width,
         };
-        let (x, w) = axis((lay.inset.left, lay.inset.right), (lay.margin.left, lay.margin.right), lay.size.width, lay.min_size.width, lay.max_size.width, kx, (pad.x, pad.width), prect.x + from_layout.x, own_w, lay.rtl);
+        let (x, w) = axis((lay.inset.left, lay.inset.right), (lay.margin.left, lay.margin.right), lay.size.width, lay.min_size.width, lay.max_size.width, kx, (pad.x, pad.width), prect.x + from_layout.x, own_w, lay.rtl, replaced && lay.justify_self == L::AlignSelf::Auto, true);
         // (a height from the content follows a new width)
-        let stretched_h = both(lay.inset.top, lay.inset.bottom) && ky.is_none() && lay.size.height == L::Dimension::Auto;
+        let stretched_h = both(lay.inset.top, lay.inset.bottom) && ky.is_none() && lay.size.height == L::Dimension::Auto && !(replaced && lay.align_self == L::AlignSelf::Auto);
         let own_h = match measure_h || (w != from_layout.width && !stretched_h) {
             true => measure(L::Size { width: Some(w), height: None }).height,
             false => from_layout.height,
         };
-        let (y, h) = axis((lay.inset.top, lay.inset.bottom), (lay.margin.top, lay.margin.bottom), lay.size.height, lay.min_size.height, lay.max_size.height, ky, (pad.y, pad.height), prect.y + from_layout.y, own_h, false);
+        let (y, h) = axis((lay.inset.top, lay.inset.bottom), (lay.margin.top, lay.margin.bottom), lay.size.height, lay.min_size.height, lay.max_size.height, ky, (pad.y, pad.height), prect.y + from_layout.y, own_h, false, replaced && lay.align_self == L::AlignSelf::Auto, false);
         let want = L::Rect { x: x - prect.x, y: y - prect.y, width: w, height: h };
         if want != local.rect {
             let room = L::Size { width: Some(pad.width), height: Some(pad.height) };

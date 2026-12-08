@@ -6258,19 +6258,25 @@ impl<'a> Adapter<'a> {
     /// The border box an absolute box in the text being finished gets from
     /// its insets: on an axis with both insets and an `auto` size, the
     /// padding box of what it is placed against less the insets and the
-    /// margins. (Else it is as large as its content.)
+    /// margins. (Else it is as large as its content; a replaced element
+    /// is, unless it is `stretch` on that axis, CSS 2 10.3.8.)
     fn fill_of(&self, child: NodeId) -> (Option<f32>, Option<f32>) {
         let (Some((w, h)), Some(cs)) = (self.holder_of(child), self.computed(child)) else { return (None, None) };
         let l = &cs.layout;
         if !l.position.out_of_flow() || l.position == L::Position::Fixed {
             return (None, None);
         }
+        let replaced = L::LayoutTree::is_replaced(&self, child);
         let len = inset_len;
-        let axis = |a: L::Dimension, b: L::Dimension, size: L::Dimension, m: (L::Dimension, L::Dimension), of: f32| match (len(a, of), len(b, of)) {
+        let axis = |a: L::Dimension, b: L::Dimension, size: L::Dimension, m: (L::Dimension, L::Dimension), of: f32, own: L::AlignSelf| match (len(a, of), len(b, of)) {
+            _ if replaced && own == L::AlignSelf::Auto => None,
             (Some(a), Some(b)) if size == L::Dimension::Auto => Some((of - a - b - px(m.0) - px(m.1)).max(0.0)),
             _ => None,
         };
-        (axis(l.inset.left, l.inset.right, l.size.width, (l.margin.left, l.margin.right), w), axis(l.inset.top, l.inset.bottom, l.size.height, (l.margin.top, l.margin.bottom), h))
+        (
+            axis(l.inset.left, l.inset.right, l.size.width, (l.margin.left, l.margin.right), w, l.justify_self),
+            axis(l.inset.top, l.inset.bottom, l.size.height, (l.margin.top, l.margin.bottom), h, l.align_self),
+        )
     }
 
     /// A child of a text node as a box in the text: laid out on its own, as
@@ -6414,7 +6420,7 @@ impl<'a> Adapter<'a> {
         let c = self.inline_child(child, None, em);
         let pct = |d: L::Dimension| matches!(d, L::Dimension::Percent(_) | L::Dimension::Calc(..));
         match self.computed(child) {
-            Some(cs) if (pct(cs.layout.size.width) || pct(cs.layout.max_size.width)) && L::LayoutTree::is_replaced(&self, child) => {
+            Some(cs) if (pct(cs.layout.size.width) || pct(cs.layout.max_size.width)) && L::LayoutTree::is_compressible(&self, child) => {
                 let l = &cs.layout;
                 let min = match l.min_size.width {
                     L::Dimension::Px(v) => v,
@@ -6708,6 +6714,13 @@ pub(crate) enum NoImage {
     Missing { src: String, svg: bool, placeholder: Option<Graphic>, decoding: bool },
 }
 
+/// True when `node` is a replaced element for the layout
+/// ([`L::LayoutTree::is_replaced`]): an image, an svg or a canvas.
+fn replaced(ctx: &Context, node: NodeId) -> bool {
+    let reg = ctx.registry();
+    [reg.find(atoms::SVG), reg.find(atoms::IMAGE), reg.find(atoms::CANVAS)].into_iter().any(|t| is_kind(ctx, node, t))
+}
+
 /// The `width` and `height` attributes of an HTML img, video or canvas
 /// (`width-hint`, `height-hint`: see `Ui::size_hint`) when both are
 /// numbers above 0: its aspect ratio before (or without) a picture.
@@ -6964,7 +6977,8 @@ impl L::LayoutTree for &Adapter<'_> {
     fn style(&self, node: NodeId) -> &L::Style {
         &self.styles[node.index().unwrap()].as_ref().unwrap().style.layout
     }
-    /// Text, an image or svg, or a native widget: `measure` can have
+    /// Text, an image or svg, a native widget, or an HTML canvas (its
+    /// `width` and `height` are its natural size): `measure` can have
     /// something to say. A plain box never has.
     fn has_content(&self, node: NodeId) -> bool {
         text_leaf(self.ctx, node, self.types, self.styles)
@@ -6972,6 +6986,7 @@ impl L::LayoutTree for &Adapter<'_> {
             || self.native.as_ref().is_some_and(|n| n.store.borrow().has(node))
             || is_kind(self.ctx, node, self.image_type)
             || self.skips.skipped(node)
+            || (is_kind(self.ctx, node, self.ctx.registry().find(atoms::CANVAS)) && ratio_hints(self.ctx, node).is_some())
     }
 
     fn left_out(&self, node: NodeId) -> bool {
@@ -6997,13 +7012,18 @@ impl L::LayoutTree for &Adapter<'_> {
         blank && self.computed(node).is_some_and(|cs| cs.text.bits & (TextStyle::PRE_SPACES | TextStyle::BREAK_SPACES) == 0 && (cs.text.rare == 0 || cs.text.rare().text4 & rf_core::style::TextRare::KEEP_BREAKS == 0))
     }
 
-    /// Images, svg pictures and canvases (CSS replaced elements), and the
-    /// form controls that are compressible as they are (CSS Sizing 3,
-    /// 5.2.2): text fields, textareas and selects. With a percentage
-    /// width they add nothing to the min-content width of their box, as
-    /// in Chromium (a `width: 100%` select in a `1fr` grid cell).
+    /// Images, svg pictures and canvases (CSS replaced elements).
     fn is_replaced(&self, node: NodeId) -> bool {
-        is_kind(self.ctx, node, self.svg_type) || is_kind(self.ctx, node, self.image_type) || is_kind(self.ctx, node, self.ctx.registry().find(atoms::CANVAS)) || is_kind(self.ctx, node, self.types.input) || is_kind(self.ctx, node, self.types.select)
+        replaced(self.ctx, node)
+    }
+
+    /// The replaced elements, and the form controls that are compressible
+    /// as they are (CSS Sizing 3, 5.2.2): text fields, textareas and
+    /// selects. With a percentage width they add nothing to the
+    /// min-content width of their box, as in Chromium (a `width: 100%`
+    /// select in a `1fr` grid cell).
+    fn is_compressible(&self, node: NodeId) -> bool {
+        replaced(self.ctx, node) || is_kind(self.ctx, node, self.types.input) || is_kind(self.ctx, node, self.types.select)
     }
 
     /// The matrix the node is drawn with (as `space3d::transform_box`):
@@ -7037,7 +7057,11 @@ impl L::LayoutTree for &Adapter<'_> {
         }
         let before = shown_before(node.index().and_then(|i| self.styles.get(i)).and_then(Option::as_ref).filter(|l| l.id == node), self.states);
         if let Some(Ok(img) | Err(NoImage::Missing { placeholder: Some(img), .. })) = image_of(self.ctx, node, self.computed_icon(node), self.svg_type, self.vectors, self.images, None, before) {
-            let (w, h) = img.size_for(known.width, known.height);
+            let room = match available.width {
+                L::AvailableSpace::Definite(w) => Some(w),
+                _ => None,
+            };
+            let (w, h) = img.size_in(known.width, known.height, room);
             return Some(L::Size { width: w, height: h });
         }
         // a picture that is not there (yet), or a canvas: the ratio of its
@@ -11889,12 +11913,30 @@ impl FrameState {
             None => padding_box(text.0, text.1),
         };
         let len = inset_len;
+        // both insets and an auto margin: the margin takes the room left
+        // (both: half each; with too little room, across the start keeps
+        // its margin, CSS 2 10.3.7; down both stay equal, 10.6.4)
+        let auto = |d: L::Dimension| d == L::Dimension::Auto;
+        let share = |free: f32, s: bool, e: bool, across: bool| match (s, e) {
+            (true, true) if across && free < 0.0 => if l.rtl { free } else { 0.0 },
+            (true, true) => free / 2.0,
+            (true, false) => free,
+            _ => 0.0,
+        };
         let x = match (len(l.inset.left, cb.width), len(l.inset.right, cb.width)) {
+            (Some(left), Some(right)) if auto(l.margin.left) || auto(l.margin.right) => {
+                let free = cb.width - left - right - w - px(l.margin.left) - px(l.margin.right);
+                cb.x + left + px(l.margin.left) + share(free, auto(l.margin.left), auto(l.margin.right), true)
+            }
             (Some(left), _) => cb.x + left + px(l.margin.left),
             (None, Some(right)) => cb.x + cb.width - right - px(l.margin.right) - w,
             (None, None) => corner.0 + local.rect.x,
         };
         let y = match (len(l.inset.top, cb.height), len(l.inset.bottom, cb.height)) {
+            (Some(top), Some(bottom)) if auto(l.margin.top) || auto(l.margin.bottom) => {
+                let free = cb.height - top - bottom - h - px(l.margin.top) - px(l.margin.bottom);
+                cb.y + top + px(l.margin.top) + share(free, auto(l.margin.top), auto(l.margin.bottom), false)
+            }
             (Some(top), _) => cb.y + top + px(l.margin.top),
             (None, Some(bottom)) => cb.y + cb.height - bottom - px(l.margin.bottom) - h,
             (None, None) => corner.1 + local.rect.y,

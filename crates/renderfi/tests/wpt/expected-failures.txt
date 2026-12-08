@@ -91,8 +91,6 @@ css-flexbox/alignment/flex-align-baseline-overflow-002.html	10/12	baseline align
 css-flexbox/alignment/flex-align-baseline-overflow-003.html	5/12	baseline alignment in flex (first/last baseline, vertical writing modes)	#1: div offset-x 10, expected 40
 css-flexbox/balance/balance-negative-margin-002.html	3/4	negative margins of flex items	#2: div width 5, expected 10
 css-flexbox/fieldset-as-container-justify-center.tentative.html	1/1	a fieldset as a flex box (justify-content)	#1: div.item offset-y 50, expected 0
-css-flexbox/flex-aspect-ratio-img-column-011.html	3/10	aspect-ratio and the size of a replaced element (img)	#1: img width 100, expected 5
-css-flexbox/flex-aspect-ratio-img-row-005.html	2/4	aspect-ratio and the size of a replaced element (img)	#3: img client-width 200, expected 100
 css-flexbox/flex-base-size-ignores-min-max-width-003.html	6/6	flex base size of an <input> item	#1: input width 76.14, expected 100
 css-flexbox/flex-basis-014.html	1/9	flex-basis of a flex item whose child has aspect-ratio and height: 100%	#3: div.item width 0, expected 100
 css-flexbox/flex-container-max-content-002.tentative.html	1/24	min-content and max-content of a flex box with min-width items	#23: div.flex.min height 80, expected 45
@@ -110,16 +108,15 @@ css-position/position-absolute-margin-auto-001.html	1/1	auto margins of an absol
 css-sizing/aspect-ratio/aspect-ratio-minimum-size-single-axis-scroll-container.html	2/4	aspect-ratio and the size of a replaced element (img)	#2: div.target.inline.y-scroller width 100, expected 200
 css-sizing/aspect-ratio/box-sizing-dimensions.html	6/8	aspect-ratio and the size of a replaced element (img)	#1: img.item.aspect height 70, expected 90
 css-sizing/aspect-ratio/box-sizing-squashed.html	10/16	aspect-ratio and the size of a replaced element (img)	#2: img.item.horizontal width 40, expected 80
-css-sizing/aspect-ratio/replaced-element-042.html	2/4	aspect-ratio and the size of a replaced element (img)	#2: img width 70, expected 50
 css-sizing/contain-intrinsic-size/contain-intrinsic-size-029.html	4/8	contain-intrinsic-size on a button	#2: button.test.cis-height client-width 50, expected 0
 css-sizing/contain-intrinsic-size/contain-intrinsic-size-030.html	16/24	scroll containers: min size and the room of the scroll bar (renderfi's bars float over the content)	#1: div.test.small-contents.overflow-auto.cis-none client-width 14, expected 0
-css-sizing/keyword-sizes-on-abspos.html	23/60	sizing keywords: stretch, min-content, max-content, fit-content on min-/max- sizes	#8: div.test.min-width width 100, expected 90
+css-sizing/keyword-sizes-on-abspos.html	16/60	sizing keywords: stretch, min-content, max-content, fit-content on min-/max- sizes	#8: div.test.min-width width 100, expected 90
 css-sizing/keyword-sizes-on-flex-item-001.html	29/74	sizing keywords: stretch, min-content, max-content, fit-content on min-/max- sizes	#5: div.test.width width 150, expected 90
 css-sizing/keyword-sizes-on-flex-item-002.html	17/74	sizing keywords: stretch, min-content, max-content, fit-content on min-/max- sizes	#14: div.test.min-width width 100, expected 90
 css-sizing/keyword-sizes-on-inline-block.html	19/74	sizing keywords: stretch, min-content, max-content, fit-content on min-/max- sizes	#14: div.test.min-width width 100, expected 90
-css-sizing/keyword-sizes-on-replaced-element.html	17/84	sizing keywords: stretch, min-content, max-content, fit-content on min-/max- sizes	#49: img.test.width.stretch width 110, expected 190
+css-sizing/keyword-sizes-on-replaced-element.html	9/84	sizing keywords: stretch, min-content, max-content, fit-content on min-/max- sizes	#49: img.test.width.stretch width 110, expected 190
 css-sizing/stretch/aspect-ratio-1.html	1/4	sizing keywords: stretch, min-content, max-content, fit-content on min-/max- sizes	#2: div width 784, expected 200
-css-sizing/stretch/aspect-ratio-2.html	16/18	sizing keywords: stretch, min-content, max-content, fit-content on min-/max- sizes	#1: img width 20, expected 10
+css-sizing/stretch/aspect-ratio-2.html	15/18	sizing keywords: stretch, min-content, max-content, fit-content on min-/max- sizes	#1: img width 30, expected 10
 css-sizing/stretch/auto-margins-1.html	1/2	sizing keywords: stretch, min-content, max-content, fit-content on min-/max- sizes	#2: div width 25, expected 100
 css-sizing/stretch/block-height-001.html	9/18	sizing keywords: stretch, min-content, max-content, fit-content on min-/max- sizes	#1: div height 20, expected 100
 css-sizing/stretch/block-height-004.html	8/8	sizing keywords: stretch, min-content, max-content, fit-content on min-/max- sizes	#1: div.inner height 6, expected 100

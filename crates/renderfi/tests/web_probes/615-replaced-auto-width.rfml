@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- Gap 615 (the Litty port, a real iPhone): a block-level replaced element with width: auto takes
+     its width from its height and its ratio, else its natural width; it does not fill the block
+     (CSS 2 10.3.4 and 10.3.2, 10.4, 10.6.2; CSS Sizing 4 for the ratio of the width and height
+     attributes). Auto margins then center it. replaced/wide.svg is 60 x 30; replaced/ratio.svg
+     has only a viewBox (a ratio of 2, no natural size). Chromium (the same page as HTML, the
+     numbers are in web_probes.rs): renderfi made every block img 300 px wide. -->
+<html><head><style>
+body { margin: 0; }
+.cb { width: 300px; background: #eee; }
+.b { display: block; margin: 0 auto; }
+</style></head><body>
+<div class="cb" id="cb">
+  <img id="t" class="b" alt="" src="replaced/wide.svg" style="height: 72px; width: auto">
+  <img id="u" class="b" alt="" width="59" height="72" src="missing.webp" style="height: 72px; width: auto">
+  <img id="v" class="b" alt="" width="59" height="72" src="replaced/wide.svg" style="height: 72px; width: auto">
+  <img id="n" class="b" alt="" src="replaced/wide.svg">
+  <img id="w" class="b" alt="" src="replaced/wide.svg" style="width: 100px">
+  <img id="mw" class="b" alt="" src="replaced/wide.svg" style="max-width: 50px">
+  <img id="hmw" class="b" alt="" src="replaced/wide.svg" style="height: 72px; max-width: 100px">
+  <img id="mh" class="b" alt="" src="replaced/wide.svg" style="min-height: 100px">
+  <img id="xh" class="b" alt="" src="replaced/wide.svg" style="max-height: 20px">
+  <img id="mnw" class="b" alt="" src="replaced/wide.svg" style="min-width: 90px">
+  <img id="mxwh" class="b" alt="" src="replaced/wide.svg" style="max-width: 40px; min-height: 30px">
+  <img id="pw" class="b" alt="" src="replaced/wide.svg" style="width: 50%">
+  <img id="pmw" class="b" alt="" src="replaced/wide.svg" style="max-width: 50%; width: 400px; height: auto">
+  <img id="pb" class="b" alt="" src="replaced/wide.svg" style="height: 72px; padding: 10px; border: 2px solid red; box-sizing: border-box">
+  <img id="pc" class="b" alt="" src="replaced/wide.svg" style="height: 72px; padding: 10px; border: 2px solid red">
+  <img id="ua" class="b" alt="" width="59" height="72" src="missing.webp">
+  <img id="ub" class="b" alt="" width="59" height="72" src="missing.webp" style="padding: 5px; box-sizing: border-box; height: 72px">
+  <img id="r" class="b" alt="" src="replaced/ratio.svg">
+  <img id="rh" class="b" alt="" src="replaced/ratio.svg" style="height: 72px">
+  <img id="ml" alt="" src="replaced/wide.svg" style="display: block; height: 72px; margin-left: auto">
+  <img id="st" alt="" src="replaced/wide.svg" style="display: block; height: 72px">
+  <canvas id="c1" style="display: block; height: 72px"></canvas>
+  <canvas id="c2" width="60" height="30" style="display: block; height: 72px"></canvas>
+  <canvas id="c3" style="display: block"></canvas>
+  <video id="v1" style="display: block; height: 72px"></video>
+  <video id="v2" width="60" height="30" style="display: block; height: 72px"></video>
+  <svg id="s1" viewBox="0 0 60 30" style="display: block; height: 72px"><rect width="60" height="30"/></svg>
+  <svg id="s2" width="60" height="30" style="display: block"><rect width="60" height="30"/></svg>
+  <svg id="s3" viewBox="0 0 60 30" style="display: block"><rect width="60" height="30"/></svg>
+  <div style="position: relative; height: 80px">
+    <img id="a1" alt="" src="replaced/wide.svg" style="position: absolute; left: 0; top: 0; height: 72px">
+    <img id="a2" alt="" src="replaced/wide.svg" style="position: absolute; left: 0; right: 0; top: 0; margin: 0 auto; height: 40px">
+    <img id="a3" alt="" width="59" height="72" src="missing.webp" style="position: absolute; right: 0; top: 0; height: 36px">
+    <div id="a4" style="position: absolute; left: 0; right: 0; top: 0; width: 100px; height: 10px; margin: 0 auto; background: #0a0"></div>
+    <div id="a5" style="position: absolute; left: 0; top: 0; bottom: 0; width: 10px; height: 20px; margin: auto 0; background: #0a0"></div>
+  </div>
+  <div style="display: grid; grid-template-columns: 300px">
+    <img id="g1" alt="" src="replaced/wide.svg" style="height: 72px">
+    <img id="g2" alt="" src="replaced/wide.svg">
+    <img id="g3" alt="" src="replaced/wide.svg" style="justify-self: stretch; height: 20px">
+  </div>
+  <div id="line"><img id="i1" alt="" src="replaced/wide.svg" style="height: 72px"><img id="i2" alt="" width="59" height="72" src="missing.webp" style="height: 36px"></div>
+</div>
+</body></html>
