@@ -8,7 +8,8 @@ Server data that the web app keeps in React Query (TanStack Query) goes to `rf-q
 4. **A `useMutation`** becomes `client.use_mutation("path", Mutation::new(fetcher).on_mutate(..).on_error(..).on_settled(..))`; the callbacks get the client as `qc` and keep the web's code: `qc.cancel_queries(key)`, `qc.get_query_data(&key)`, `qc.set_query_data(key, |old| ..)`, `qc.invalidate_queries(key)`. The button's action calls `client.mutate(h, vars)`.
 5. **A persisted cache** (`PersistQueryClientProvider`) is `client.persist(Persister::new(rf_net::Storage::open("app")?).max_age(..).buster(BUILD_ID))`.
 6. **A hand-made fetch queue** (jobs with Visible, Near and Later priorities, a few workers, jobs dropped when a screen closes) is `Defaults { max_fetches: Some(n), .. }` with `.priority(Priority::NEAR)` per use and `client.set_priority(h, Priority::VISIBLE)` from the section's `on-intersect` action. Waiting fetches of a query whose last use unmounts are dropped; `.cancel_on_unmount(true)` also stops a running one.
-7. **Test each screen headless**: a fake fetcher or rf-net's `MockTransport`, then `client.settle(&mut ui)` (it moves the UI clock to retries). The screen test `crates/rf-query/tests/screen.rs` is the model.
+7. **A screen that reads an rf-store collection** (a port's old data layer, a data grid) keeps it: the query's `.show(..)` puts each result into the collection (the recipe `to_store` in step 9 of the guide page).
+8. **Test each screen headless**: a fake fetcher or rf-net's `MockTransport`, then `client.settle(&mut ui)` (it moves the UI clock to retries). The screen test `crates/rf-query/tests/screen.rs` is the model.
 
 Traps:
 

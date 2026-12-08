@@ -394,6 +394,83 @@ fn a_screen_that_closes_drops_its_waiting_fetches_and_may_cancel_running_ones() 
 }
 ```
 
+### 9. Results into an rf-store collection
+
+The signals of a use are the usual way to show a query. An app whose screens read a local [rf-store](data-store.md) (live queries with their own filters and sort, the data grid, a store that the old data layer filled) can keep it: give the query a `show` function that puts the result into a collection. `show` takes the place of the `<path>.data` signals; the status signals (`isPending`, `error.message` ...) are written as always. The writes go through the store's `Writer`, so they apply at the next `store.apply()` as one transaction. The function is small and belongs to the app, because it knows the collection's fields:
+
+```rust
+// from: crates/rf-query/tests/store.rs#to-store
+/// A `show` function for a query: each new result puts its items into a
+/// collection of the store, with the fields the collection has, and takes
+/// out the records that are not in the result any more. `items` names the
+/// array in the data ("" for data that is the array; for an infinite query
+/// the field of each page). The writes go through the store's `Writer`, so
+/// they apply at the next `store.apply()`, as one transaction.
+fn to_store(writer: rf_store::Writer, collection: &str, fields: &[&str], items: &str) -> impl Fn(&mut Ui, &str, &QueryResult) + 'static {
+    let (collection, items) = (collection.to_string(), items.to_string());
+    let fields: Vec<String> = fields.iter().map(|f| f.to_string()).collect();
+    let written: RefCell<HashSet<Key>> = RefCell::default();
+    move |_ui, _path, result| {
+        let Some(data) = &result.data else { return };
+        let pages: Vec<&Json> = if data.get("pages").is_null() { vec![data] } else { data.get("pages").items().iter().collect() };
+        let rows: Vec<&Json> = pages.iter().flat_map(|p| if items.is_empty() { p.items() } else { p.get(&items).items() }).collect();
+        let mut now = HashSet::new();
+        writer.write(|tx| {
+            for row in &rows {
+                let key = match row.get("id") {
+                    Json::Int(i) => Key::Int(*i),
+                    Json::Str(s) => Key::from(s.as_str()),
+                    _ => continue,
+                };
+                let values: Vec<(&str, Value)> = fields.iter().map(|f| (f.as_str(), rf_query::bind::value_of(row.get(f)))).collect();
+                tx.put(&collection, key.clone(), values);
+                now.insert(key);
+            }
+            for gone in written.borrow().difference(&now) {
+                tx.delete(&collection, gone.clone());
+            }
+        });
+        *written.borrow_mut() = now;
+    }
+}
+
+#[test]
+fn a_query_fills_a_store_collection() {
+    let mut store = Store::new();
+    store.define(Schema::new("todos").field("title", FieldKind::Text).field("done", FieldKind::Bool)).unwrap();
+    let open = store.live(&rf_store::Query::new("todos").filter(rf_store::Filter::eq("done", false)).sort("title")).unwrap();
+    let server = Rc::new(RefCell::new(Json::parse(r#"[{"id": 1, "title": "Milk", "done": false}, {"id": 2, "title": "Bread", "done": true}, {"id": 3, "title": "Eggs", "done": false}]"#).unwrap()));
+    let s = server.clone();
+    let todos = Query::new(query_key!["todos"], move |_| {
+        let answer = s.borrow().clone();
+        async move { Ok(answer) }
+    })
+    .show(to_store(store.writer(), "todos", &["title", "done"], ""));
+    let mut ui = Ui::new();
+    ui.set_time(0.0);
+    let mut client = QueryClient::new();
+    client.use_query("todos", todos);
+    // the app's loop: the client's poll, then the store's apply
+    client.settle(&mut ui);
+    store.apply();
+    assert_eq!(open.len(), 2);
+    // the status signals are written as always; the data is in the store
+    assert_eq!(ui.data("todos.isSuccess"), Some(&Value::Bool(true)));
+    assert_eq!(ui.data("todos.data"), None);
+    // the server changes: a refetch puts, patches and takes out records
+    *server.borrow_mut() = Json::parse(r#"[{"id": 1, "title": "Milk", "done": true}, {"id": 4, "title": "Tea", "done": false}]"#).unwrap();
+    client.invalidate_queries(query_key!["todos"]);
+    client.settle(&mut ui);
+    store.apply();
+    assert_eq!(store.count("todos"), 2);
+    let title = store.field("todos", "title").unwrap();
+    assert_eq!(open.read().iter().map(|r| r.text(title).to_string()).collect::<Vec<_>>(), ["Tea"]);
+    assert!(store.get("todos", &Key::Int(3)).is_none());
+}
+```
+
+Keep the mutations in rf-query (optimistic updates with `set_query_data` reach the store through the same `show`), and do not write the same collection from other code, or a refetch takes those records out.
+
 ## React Query → rf-query
 
 | React Query | rf-query |
@@ -440,6 +517,7 @@ fn a_screen_that_closes_drops_its_waiting_fetches_and_may_cancel_running_ones() 
 | `queryClient.getQueryState(key).isInvalidated`, `isStale` | `client.is_stale(&key)` |
 | a limit of fetches at once, sections on the screen first (no React Query option) | `Defaults { max_fetches: Some(n), .. }`, `.priority(Priority::NEAR)`, `client.set_priority(h, p)`; `isQueued` |
 | cancel on unmount (`signal` read in the `queryFn`) | waiting fetches are always dropped; `.cancel_on_unmount(true)` or `Defaults::cancel_on_unmount` for running ones |
+| a local store fed by the server data (rf-store) | `.show(to_store(store.writer(), "todos", &["title"], ""))`, step 9 |
 | `persistQueryClient`, `PersistQueryClientProvider` | `client.persist(Persister::new(storage))` |
 | `createSyncStoragePersister({ storage, key, throttleTime })`, `createAsyncStoragePersister` | `Persister::new(rf_net::Storage::open("app")?).key(k).throttle(d)` |
 | `maxAge`, `buster`, `dehydrateOptions.shouldDehydrateQuery` | `.max_age(d)`, `.buster(s)`, `.should_persist(\|key\| ..)` |
