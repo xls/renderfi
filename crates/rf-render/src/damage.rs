@@ -148,7 +148,7 @@ fn hash_render(h: &mut Hash128, r: &TextRender) {
         Smoothing::Gray => 1,
         Smoothing::Lcd(order) => 2 + order as u32,
     };
-    h.u32s(s << 1 | r.hint as u32, r.contrast.to_bits());
+    h.u32s(s << 2 | (r.snap as u32) << 1 | r.hint as u32, r.contrast.to_bits());
 }
 
 fn hash_paint(h: &mut Hash128, p: &Paint) {

@@ -3688,6 +3688,12 @@ Goal: small text (11 to 13 px at scale 1 to 1.75) as crisp as the system's.
   whole number of pixels (at least one), and all other points are
   interpolated. Line baselines are rounded to whole device pixels, so a line
   shares one grid.
+- **Placing** (`GlyphRun::place`), as Chrome and Skia do for upright text:
+  the baseline is rounded to a whole device pixel row after the scale and
+  any transform that only moves or scales (`TextRender::snap`), hinted or
+  not; `x` keeps 4 steps per pixel. Not snapped: text in a layout animation
+  (its boxes are not snapped either, so the text moves with them on quarter
+  pixels) and text read through a transform that turns or animates.
 - **One place for glyph pixels** (`rf-render/src/glyph.rs`), used by the CPU
   and the GPU backends, so they agree to a level or two. The cache key holds
   font, glyph, device size, position within the pixel (4 steps on x) and the
@@ -3712,7 +3718,8 @@ Goal: small text (11 to 13 px at scale 1 to 1.75) as crisp as the system's.
 - **CSS** (inherited, so `:root` sets app defaults and a theme can override):
   `font-smooth: auto | subpixel | grayscale | none` and `text-rendering: auto |
   optimizeLegibility | geometricPrecision | optimizeSpeed`
-  (`geometricPrecision` turns hinting off for animated or zoomed text).
+  (`geometricPrecision` turns hinting off for zoomed text; its baseline
+  is still snapped).
 - **The screen**: `Ui::set_subpixel_order` (C: `rfSetSubpixelOrder`). The
   platform layer reports it (`Window::subpixel`: Wayland `wl_output` geometry,
   X11 `Xft.rgba`, or `RF_SUBPIXEL`). It is per window: each window has its

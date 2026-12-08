@@ -136,7 +136,7 @@ fn command(rng: &mut Rng, p: &Parts) -> Cmd {
         6 | 7 => {
             let words = ["damage", "Hello, world", "fi ffl 0123", "WAVE Type", "a\nb"];
             let smoothing = *rng.pick(&[Smoothing::Gray, Smoothing::Gray, Smoothing::Lcd(SubpixelOrder::Rgb), Smoothing::None]);
-            let render = TextRender { smoothing, hint: rng.one_in(2), contrast: 0.5 };
+            let render = TextRender { smoothing, hint: rng.one_in(2), snap: rng.one_in(2), contrast: 0.5 };
             let size = *rng.pick(&[9.0, 12.0, 13.5, 22.0]);
             Cmd::Glyphs { color: color(rng), origin: (0.0, 0.0), glyphs: text(p, rng.pick(&words), coord(rng, W - 60.0), 10.0 + coord(rng, H - 20.0), size), render }
         }

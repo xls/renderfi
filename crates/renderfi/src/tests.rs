@@ -3144,7 +3144,7 @@ fn font_smooth_and_text_rendering_come_from_css_and_the_screen() {
         ui.display_list().cmds.iter().filter_map(|c| if let Cmd::Glyphs { render, .. } = c { Some(*render) } else { None }).collect()
     };
     let contrast = TextRender::CONTRAST;
-    let gray = TextRender { smoothing: Smoothing::Gray, hint: true, contrast };
+    let gray = TextRender { smoothing: Smoothing::Gray, hint: true, snap: true, contrast };
     let lcd = TextRender { smoothing: Smoothing::Lcd(SubpixelOrder::Rgb), ..gray };
     let off = TextRender { smoothing: Smoothing::None, ..gray };
 

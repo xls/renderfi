@@ -3,9 +3,15 @@
 //! Both backends use this module, so they show the same glyphs: the GPU
 //! backends keep the masks in their atlas, the CPU backend blends them itself.
 //!
+//! - **Placing** (as Chrome and Skia do for upright text): the baseline of a
+//!   run is on a whole device pixel row (`TextRender::snap`), after the
+//!   scale of the screen and any transform that only moves or scales. Along
+//!   `x` a glyph sits at one of [`SUBPIXEL_STEPS`] positions within a
+//!   pixel, so its spacing stays true and the glyph cache stays small. Only
+//!   text that moves or grows in a layout animation, or is drawn through a
+//!   transform that turns or animates, is placed on quarter pixels in `y`.
 //! - **Hinting** (`TextRender::hint`): the outline is fitted to the pixel rows
-//!   by `rf_text` (only `y` moves). Along `x` a glyph still sits at one of
-//!   [`SUBPIXEL_STEPS`] positions within a pixel.
+//!   by `rf_text` (only `y` moves).
 //! - **Smoothing**: gray coverage, coverage per color channel for LCD screens
 //!   ([`Smoothing::Lcd`]), or plain on/off pixels.
 //! - **Contrast** (`TextRender::contrast`): blending happens on encoded
@@ -58,8 +64,14 @@ pub enum Smoothing {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextRender {
     pub smoothing: Smoothing,
-    /// Fit the glyphs to the pixel rows (light hinting).
+    /// Fit the glyphs to the pixel rows (light hinting). Hinted text is
+    /// always snapped.
     pub hint: bool,
+    /// Put the baseline on a whole device pixel row. Off only for text
+    /// that moves or grows in a layout animation: its boxes are off the
+    /// pixel grid too, and a text that jumped from row to row would shake
+    /// against them.
+    pub snap: bool,
     /// 0 to 1: how much light text is strengthened and small stems are
     /// widened. 0 blends the plain coverage.
     pub contrast: f32,
@@ -72,7 +84,7 @@ impl TextRender {
 
 impl Default for TextRender {
     fn default() -> Self {
-        TextRender { smoothing: Smoothing::Gray, hint: true, contrast: TextRender::CONTRAST }
+        TextRender { smoothing: Smoothing::Gray, hint: true, snap: true, contrast: TextRender::CONTRAST }
     }
 }
 
@@ -184,7 +196,7 @@ pub struct GlyphKey {
     /// Bits of the size in device pixels per em.
     pub size: u32,
     pub sub_x: u8,
-    /// Quarter pixels down (0 for hinted text: its baseline is on a row).
+    /// Quarter pixels down (0 for snapped text: its baseline is on a row).
     pub sub_y: u8,
     pub mode: GlyphMode,
 }
@@ -195,6 +207,8 @@ pub struct GlyphRun {
     contrast: f32,
     smoothing: Smoothing,
     hint: bool,
+    /// The baseline goes on a whole pixel row.
+    snap: bool,
     /// The size (logical pixels) that `device_size` and `mode` are for.
     size: f32,
     device_size: u32,
@@ -218,7 +232,7 @@ impl GlyphRun {
             Smoothing::Lcd(_) if !lcd => Smoothing::Gray,
             s => s,
         };
-        GlyphRun { scale, contrast: render.contrast, smoothing, hint: render.hint, size: f32::NAN, device_size: 0, mode: GlyphMode::new(smoothing, render.hint, 0), offset: (0.0, 0.0) }
+        GlyphRun { scale, contrast: render.contrast, smoothing, hint: render.hint, snap: render.hint || render.snap, size: f32::NAN, device_size: 0, mode: GlyphMode::new(smoothing, render.hint, 0), offset: (0.0, 0.0) }
     }
 
     /// The run is drawn with a coverage per color channel.
@@ -244,11 +258,12 @@ impl GlyphRun {
             Smoothing::None => (round_i32(gx * self.scale), 0),
             _ => split_subpixel(gx * self.scale),
         };
-        // Hinted text sits on whole pixel rows (hinting fits it to them);
-        // unhinted text (moving, growing, geometricPrecision) on quarter
-        // pixels, so it moves smoothly.
+        // The baseline sits on a whole pixel row (hinting fits the glyphs
+        // to the rows, and unhinted upright text gets crisp tops and bottoms
+        // too); text in a layout animation sits on quarter pixels, so it
+        // moves smoothly with its boxes.
         let (y, sub_y) = match self.smoothing {
-            _ if self.hint => (round_i32(gy * self.scale), 0),
+            _ if self.snap => (round_i32(gy * self.scale), 0),
             Smoothing::None => (round_i32(gy * self.scale), 0),
             _ => split_subpixel(gy * self.scale),
         };
@@ -260,7 +275,8 @@ impl GlyphRun {
 /// The glyphs of a run inside a transform that only moves them, at their
 /// new places. `None`: the transform turns or scales. `device` maps the
 /// run's pixels to device pixels (so it holds `scale`). Text that is only
-/// moved stays on the pixel grid and is drawn like any other text, hinted.
+/// moved stays on the pixel grid and is drawn like any other text, with
+/// its baseline on a whole pixel row.
 pub(crate) fn moved(glyphs: &[GlyphInstance], origin: (f32, f32), device: &Transform, scale: f32) -> Option<Vec<GlyphInstance>> {
     if device[..4] != [scale, 0.0, 0.0, scale] {
         return None;
@@ -464,12 +480,18 @@ mod tests {
         let lcd = |order| TextRender { smoothing: Smoothing::Lcd(order), ..base };
         let (hinted, at) = place(&g, base, true);
         assert_eq!((at, hinted.sub_x, hinted.sub_y), ([3, 8], 1, 0), "x in quarter pixels, the baseline on a whole row");
-        // unhinted (moving) text: the baseline on quarter pixels too
-        let (loose, at) = place(&g, TextRender { hint: false, ..base }, true);
+        // unhinted text (geometricPrecision): the baseline on a whole row too
+        let (exact, at) = place(&g, TextRender { hint: false, ..base }, true);
+        assert_eq!((at, exact.sub_x, exact.sub_y), ([3, 8], 1, 0), "the baseline on a whole row");
+        // text in a layout animation: the baseline on quarter pixels
+        let (loose, at) = place(&g, TextRender { hint: false, snap: false, ..base }, true);
         assert_eq!((at, loose.sub_x, loose.sub_y), ([3, 7], 1, 2), "7.6 is 7 and two quarters");
+        // (hinting fits glyphs to the rows: hinted text is always snapped)
+        assert_eq!(place(&g, TextRender { snap: false, ..base }, true), place(&g, base, true));
         let keys = [
             hinted,
             place(&g, TextRender { hint: false, ..base }, true).0,
+            place(&g, TextRender { hint: false, snap: false, ..base }, true).0,
             place(&g, lcd(SubpixelOrder::Rgb), true).0,
             place(&g, lcd(SubpixelOrder::Bgr), true).0,
             place(&g, TextRender { contrast: 0.0, ..base }, true).0,

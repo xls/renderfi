@@ -13058,8 +13058,10 @@ impl FrameState {
     /// right for opaque text. `auto` also wants a known stripe order and a
     /// scale below 2 (above that the pixels are too small to gain from it).
     /// How a run of text is drawn. `moving`: the text is off the pixel
-    /// grid (it moves or grows, or a transform turns it): no hinting, so
-    /// it is placed on quarter pixels in both directions.
+    /// grid (it moves or grows, or a transform turns or scales it): no
+    /// hinting, and no snapping of the baseline to a pixel row, so it moves
+    /// smoothly with its boxes. (A transform that stays and only scales
+    /// still gets a snapped baseline from the renderer.)
     pub(crate) fn text_render(&self, t: &TextStyle, color: u32, moving: bool) -> rf_render::TextRender {
         use rf_render::Smoothing;
         use style::{FontSmooth, TextRendering};
@@ -13073,7 +13075,7 @@ impl FrameState {
             Some(order) if lcd && color >> 24 == 0xFF => Smoothing::Lcd(order),
             _ => Smoothing::Gray,
         };
-        rf_render::TextRender { smoothing, hint: !moving && t.rendering != TextRendering::GeometricPrecision, contrast: self.text_contrast.unwrap_or(rf_render::TextRender::CONTRAST) }
+        rf_render::TextRender { smoothing, hint: !moving && t.rendering != TextRendering::GeometricPrecision, snap: !moving, contrast: self.text_contrast.unwrap_or(rf_render::TextRender::CONTRAST) }
     }
 
     /// Identifies what the display list would show; changes whenever it would.

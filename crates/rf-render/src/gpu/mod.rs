@@ -1070,9 +1070,9 @@ impl Builder {
                 Cmd::Glyphs { color, origin, glyphs, render } if space == Space::Fixed => {
                     let m = self.clips[group].matrix();
                     match crate::glyph::moved(glyphs, *origin, &[m[0] * scale, m[1], m[2], m[3] * scale, m[4], m[5]], scale) {
-                        // only moved: still on the pixel grid, so hinted as usual
-                        // (gray: the shader for transforms has no LCD text)
-                        Some(moved) => self.push_glyphs(*color, &moved, render, fonts, scale, false, 0, (0.0, 0.0)),
+                        // only moved: still on the pixel grid, so the baseline is
+                        // snapped as usual (gray: the shader for transforms has no LCD text)
+                        Some(moved) => self.push_glyphs(*color, &moved, &TextRender { snap: true, ..*render }, fonts, scale, false, 0, (0.0, 0.0)),
                         None => self.push_fixed_glyphs(*color, &crate::glyph::placed(glyphs, *origin), fonts, scale),
                     }
                 }
@@ -1080,7 +1080,7 @@ impl Builder {
                 // pixel rows and color stripes of the screen do not turn or grow
                 // with the text), and the same sprites every frame.
                 Cmd::Glyphs { color, origin, glyphs, .. } if space.reads_sprites() => {
-                    let plain = TextRender { smoothing: Smoothing::Gray, hint: false, contrast: 0.0 };
+                    let plain = TextRender { smoothing: Smoothing::Gray, hint: false, snap: false, contrast: 0.0 };
                     self.push_glyphs(*color, glyphs, &plain, fonts, scale, false, KIND_LOCAL, *origin)
                 }
                 // (the offset is added to the origin first: see `Cmd::Glyphs`)

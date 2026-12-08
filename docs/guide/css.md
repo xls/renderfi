@@ -1882,7 +1882,7 @@ Text is fitted to the pixel rows (light hinting): the baseline, the height of sm
 | `text-rendering` | glyph shapes |
 |---|---|
 | `auto`, `optimizeLegibility` | hinted: crisp |
-| `geometricPrecision` | the exact outlines, no hinting. For text that is animated or zoomed, so it does not jump from row to row |
+| `geometricPrecision` | the exact outlines, no hinting (the baseline is still on a whole pixel row). For text that is zoomed, so its heights do not jump from row to row |
 | `optimizeSpeed` | hinted, and never LCD smoothing |
 
 LCD smoothing uses the red, green and blue stripes of the screen's pixels as extra resolution. It needs to know their order: the window layer reports it and the app passes it on with `ui.set_subpixel_order` (C: `rfSetSubpixelOrder`; apps that draw with `rf_app::Renderer` get this for free; `RF_SUBPIXEL=rgb` forces an order). Without an order all text is gray. `auto` uses LCD smoothing at a scale below 2. LCD text always falls back to gray where it would be wrong: text that is not opaque (an `opacity` or a color with alpha), a window that is not opaque, text inside a `transform` that turns, scales or animates, and GPUs without dual-source blending. Text inside such a transform is also drawn without hinting. A transform that only moves keeps LCD text. Each window has its own order: it can be on another screen.
@@ -1899,6 +1899,8 @@ LCD smoothing uses the red, green and blue stripes of the screen's pixels as ext
 The web writes `font-smooth` as `-webkit-font-smoothing` (or `font-smoothing`): `antialiased` is `grayscale`, `subpixel-antialiased` is `subpixel`, and `auto` and `none` are the same. Both spellings work.
 
 Set them on `:root` for the whole app. A theme can override them like any other rule.
+
+**Where glyphs go on the pixel grid.** renderfi places upright text as Chrome and Skia do. The baseline of each line goes to a whole device pixel row, after the screen's scale (1.25, 1.5, 2, 3) and any transform that only moves or scales the text. So the tops and bottoms of the glyphs are crisp at every scale, also with `geometricPrecision`. Along a line each glyph sits at one of four positions within a pixel (quarter device pixels): the spacing of the letters stays true, and a glyph has at most four pictures per size in the cache. A text moved by a fraction of a pixel (`translate(0, 0.3px)`, a translate animation) shows the same glyph pixels, a whole row higher or lower. Only two kinds of text are not snapped: text inside a transform that turns or animates (its pixels are drawn through the transform), and text whose box moves or grows in a layout animation (its box is off the pixel grid too, so the text moves smoothly with it on quarter pixels). Both are snapped again when they come to rest.
 
 ### Fonts, emoji and other scripts
 

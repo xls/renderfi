@@ -1173,7 +1173,10 @@ impl FatmapRenderer {
                             // animates (the GPU builder has the same rule).
                             Some(Some(moved)) => {
                                 let lcd = pass.lcd && pass.unmoved_grid == pass.transforms.len();
-                                self.text.draw(ctx, None, &run(moved, (0.0, 0.0), lcd))
+                                // (on the pixel grid: the baseline is snapped)
+                                let snapped = TextRender { snap: true, ..*render };
+                                let args = crate::fatmap_text::RunArgs { render: &snapped, ..run(moved, (0.0, 0.0), lcd) };
+                                self.text.draw(ctx, None, &args)
                             }
                             Some(None) => {
                                 let t = pass.transforms.last().expect("checked");

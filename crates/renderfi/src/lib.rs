@@ -2358,6 +2358,9 @@ impl Default for Ui {
 
 #[cfg(test)]
 mod ime_tests;
+// upright text on whole device pixel rows, at every scale
+#[cfg(all(test, feature = "cpu-renderer", not(target_arch = "wasm32")))]
+mod text_snap_tests;
 #[cfg(test)]
 mod incremental_tests;
 #[cfg(test)]
