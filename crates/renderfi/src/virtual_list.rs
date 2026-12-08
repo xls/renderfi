@@ -565,8 +565,10 @@ impl Ui {
     fn virt_anchor(&self, path: &str, node: NodeId, v: &Virt, cfg: &Config, old: bool) -> Option<(String, usize, f64)> {
         let (_, rel, _, _, scroll, _) = self.virt_view(node, cfg.x)?;
         // (at the start of its scroll range a box has no anchor: rows put
-        // in above the view show, as in CSS Scroll Anchoring 2.1, step 2)
-        if scroll <= 0.0 {
+        // in above the view show, as in CSS Scroll Anchoring 2.1, step 2.
+        // A list that sticks to its end (a chat) keeps what it shows when
+        // older rows come in at its start: that is what it is for.)
+        if scroll <= 0.0 && !cfg.stick {
             return None;
         }
         let line = v.lines.index_at(rel.max(0.0));
