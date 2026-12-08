@@ -445,6 +445,26 @@ fn an_infinite_query_pages_and_refetches_every_page() {
     assert_eq!(ui.data("feed.items.5.v"), Some(&Value::Int(2)));
     assert_eq!(client.get_query_data(&"feed".into()).unwrap().get("pageParams"), &Json::arr([0, 1, 2]));
 }
+
+// region: first-page
+#[test]
+fn a_field_of_the_first_page_is_a_signal() {
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    // each page says how many comments the thread has: data?.pages[0]?.total
+    let thread = Query::new("thread", |ctx: rf_query::QueryContext| {
+        let n = ctx.page_param.as_i64().unwrap_or(0);
+        async move { Ok(Json::obj([("items", Json::arr([n])), ("total", Json::from(12)), ("next", Json::from(n + 1))])) }
+    })
+    .infinite(0, |last, _, _| Some(last.get("next").clone()))
+    .items("items")
+    .first_page_field("total");
+    let h = client.use_infinite_query("thread", thread);
+    client.settle(&mut ui);
+    assert_eq!(ui.data("thread.total"), Some(&Value::Int(12)));
+    assert_eq!(client.result(h).first_page().map(|p| p.get("total")), Some(&Json::from(12)));
+}
+// endregion
 // endregion
 
 #[test]

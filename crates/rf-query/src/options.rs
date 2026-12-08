@@ -280,6 +280,7 @@ pub struct Query {
     pub(crate) show: Option<ShowFn>,
     pub(crate) priority: Priority,
     pub(crate) cancel_on_unmount: Option<bool>,
+    pub(crate) page_fields: Vec<String>,
 }
 
 impl Query {
@@ -316,7 +317,16 @@ impl Query {
             show: None,
             priority: Priority::VISIBLE,
             cancel_on_unmount: None,
+            page_fields: Vec::new(),
         }
+    }
+
+    /// Write a field of the first page as `<path>.<field>` (a total, a
+    /// title): the web's `data?.pages[0]?.total`. For a query that is not
+    /// infinite, the field of the data. Call it once per field.
+    pub fn first_page_field(mut self, field: &str) -> Query {
+        self.page_fields.push(field.into());
+        self
     }
 
     /// The fetch priority of this use (see [`Priority`]).

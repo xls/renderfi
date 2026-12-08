@@ -108,6 +108,16 @@ pub struct QueryResult {
 }
 
 impl QueryResult {
+    /// The first page of an infinite query's data (`data.pages[0]`), or
+    /// the data of another query.
+    pub fn first_page(&self) -> Option<&Json> {
+        let d = self.data.as_ref()?;
+        match d.get("pages") {
+            Json::Arr(pages) => pages.first(),
+            _ => Some(d),
+        }
+    }
+
     pub fn is_pending(&self) -> bool {
         self.status == Status::Pending
     }
@@ -1611,6 +1621,15 @@ impl QueryClient {
             set(ui, "isFetchNextPageError", Value::Bool(r.is_fetch_next_page_error));
             set(ui, "isFetchPreviousPageError", Value::Bool(r.is_fetch_previous_page_error));
             set(ui, "pageCount", Value::Int(r.data.as_ref().map_or(0, |d| d.get("pages").items().len()) as i64));
+        }
+        let first = r.first_page();
+        for f in &o.query.page_fields {
+            if let Some(part) = bind::path_part(f) {
+                let (new, old) = (first.map(|p| p.get(f)), o.shown.as_ref().and_then(|s| s.first_page()).map(|p| p.get(f)));
+                if new != old {
+                    bind::write_json(ui, &format!("{p}.{part}"), new.unwrap_or(&Json::Null), old, &o.query.row_key);
+                }
+            }
         }
         if let Some(show) = &o.query.show {
             show(ui, &p, &r);

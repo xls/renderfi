@@ -341,6 +341,48 @@ fn an_infinite_query_pages_and_refetches_every_page() {
     assert_eq!(ui.data("feed.items.5.v"), Some(&Value::Int(2)));
     assert_eq!(client.get_query_data(&"feed".into()).unwrap().get("pageParams"), &Json::arr([0, 1, 2]));
 }
+
+// region: first-page
+#[test]
+fn a_field_of_the_first_page_is_a_signal() {
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    // each page says how many comments the thread has: data?.pages[0]?.total
+    let thread = Query::new("thread", |ctx: rf_query::QueryContext| {
+        let n = ctx.page_param.as_i64().unwrap_or(0);
+        async move { Ok(Json::obj([("items", Json::arr([n])), ("total", Json::from(12)), ("next", Json::from(n + 1))])) }
+    })
+    .infinite(0, |last, _, _| Some(last.get("next").clone()))
+    .items("items")
+    .first_page_field("total");
+    let h = client.use_infinite_query("thread", thread);
+    client.settle(&mut ui);
+    assert_eq!(ui.data("thread.total"), Some(&Value::Int(12)));
+    assert_eq!(client.result(h).first_page().map(|p| p.get("total")), Some(&Json::from(12)));
+}
+```
+
+A field of the first page (`data?.pages[0]?.total`) is `.first_page_field("total")`: the signal `<path>.total`. In code, `client.result(h).first_page()`.
+
+```rust
+// from: crates/rf-query/tests/query.rs#first-page
+#[test]
+fn a_field_of_the_first_page_is_a_signal() {
+    let mut ui = ui();
+    let mut client = QueryClient::new();
+    // each page says how many comments the thread has: data?.pages[0]?.total
+    let thread = Query::new("thread", |ctx: rf_query::QueryContext| {
+        let n = ctx.page_param.as_i64().unwrap_or(0);
+        async move { Ok(Json::obj([("items", Json::arr([n])), ("total", Json::from(12)), ("next", Json::from(n + 1))])) }
+    })
+    .infinite(0, |last, _, _| Some(last.get("next").clone()))
+    .items("items")
+    .first_page_field("total");
+    let h = client.use_infinite_query("thread", thread);
+    client.settle(&mut ui);
+    assert_eq!(ui.data("thread.total"), Some(&Value::Int(12)));
+    assert_eq!(client.result(h).first_page().map(|p| p.get("total")), Some(&Json::from(12)));
+}
 ```
 
 A `repeat` with `on-end-reached="todos.more"` loads the next page when the list's end comes into view ([virtual lists](virtual-lists.md)).
@@ -690,6 +732,7 @@ fn a_write_keeps_its_idempotency_key_until_its_answer_is_known() {
 | a key that changes with a prop | `client.set_options(h, query)` (or `client.set_key(h, key)` when the fetcher reads `ctx.key`) |
 | `useQueries({ queries })` | one `use_query` for each |
 | `useInfiniteQuery({ initialPageParam, getNextPageParam, getPreviousPageParam, maxPages })` | `Query::new(..).infinite(initial, \|last, pages, last_param\| ..).previous_page(..).max_pages(n)`, then `client.use_infinite_query(path, q)` |
+| `data?.pages[0]?.total` | `.first_page_field("total")` writes `<path>.total`; `result.first_page()` |
 | `data.pages.flatMap(p => p.items)` | `.items("items")` writes `<path>.items` |
 | `fetchNextPage()`, `fetchPreviousPage()`, `hasNextPage`, `isFetchingNextPage` | `client.fetch_next_page(h)`, `client.fetch_previous_page(h)`; the signals `hasNextPage`, `isFetchingNextPage` ... |
 | `useMutation({ mutationFn, mutationKey })` | `client.use_mutation("path", Mutation::new(\|vars\| ..).key(k))` |
