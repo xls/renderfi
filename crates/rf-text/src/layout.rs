@@ -1787,15 +1787,15 @@ impl LineBox {
         // font (emoji, another script) never changes a line's height.
         if (it.flags & (F_TERM | F_LIG) == 0 || self.only_term) && self.last_metrics != it.style {
             self.last_metrics = it.style;
-            let (a, d, hl) = line_metrics(ctx, st);
+            let (above, below) = line_metrics(ctx, st);
             if st.line_top {
                 // (it hangs from the top of the line: the line is as high as its line)
                 self.tops = true;
-                self.top_h = self.top_h.max(hl + a + d + hl);
+                self.top_h = self.top_h.max(above + below);
                 return;
             }
-            self.max_top = self.max_top.max(hl + a + st.rise);
-            self.max_bottom = self.max_bottom.max(hl + d - st.rise);
+            self.max_top = self.max_top.max(above + st.rise);
+            self.max_bottom = self.max_bottom.max(below - st.rise);
             self.text = true;
         }
     }
@@ -1811,9 +1811,9 @@ impl LineBox {
         if self.text
             && let Some(st) = &ctx.strut
         {
-            let (a, d, hl) = line_metrics(ctx, st);
-            self.max_top = self.max_top.max(hl + a);
-            self.max_bottom = self.max_bottom.max(hl + d);
+            let (above, below) = line_metrics(ctx, st);
+            self.max_top = self.max_top.max(above);
+            self.max_bottom = self.max_bottom.max(below);
         }
         if !self.max_top.is_finite() || !self.max_bottom.is_finite() {
             self.max_top = 0.0;
@@ -1841,8 +1841,8 @@ impl LineBox {
                 let Some(it) = line.get(at).filter(|it| it.flags & F_INLINE == 0) else { continue };
                 let st = ctx.style(it.style);
                 if st.line_top {
-                    let (a, _, hl) = line_metrics(ctx, st);
-                    g.y += top + hl + a - baseline;
+                    let (above, _) = line_metrics(ctx, st);
+                    g.y += top + above - baseline;
                 }
             }
         }
@@ -1862,25 +1862,21 @@ impl LineBox {
     }
 }
 
-/// The ascent, the descent and the half-leading (half of what the line
-/// height adds to them) of text in style `st`.
-fn line_metrics(ctx: &Ctx, st: &TextStyle) -> (f32, f32, f32) {
+/// How far the line box of text in style `st` reaches above and below its
+/// baseline: the ascent and the descent with the leading (what the line
+/// height adds to them) shared out. As in Blink: the ascent and the
+/// descent are rounded to whole pixels (SimpleFontData), `line-height:
+/// normal` is those plus the rounded line gap, and the part of the leading
+/// above the text is half of it rounded down to a whole pixel
+/// (`CalculateLeadingSpace`), the rest goes below. So the baseline is a
+/// whole number of pixels under the top of the line box, as in Chrome.
+fn line_metrics(ctx: &Ctx, st: &TextStyle) -> (f32, f32) {
     let fd = ctx.fd(st.font.0);
-    if st.line_height > 0.0 {
-        let (a, d) = (fd.asc * st.size, fd.desc * st.size);
-        (a, d, (st.size * st.line_height - (a + d)) * 0.5)
-    } else {
-        normal_line(fd, st.size)
-    }
-}
-
-/// `line-height: normal`: the ascent, the descent and the half of the line
-/// gap of the font at `size` px. As in browsers (Blink rounds them in
-/// SimpleFontData), each of the three is rounded to whole pixels, so the
-/// line is round(ascent) + round(descent) + round(line gap) high.
-#[inline]
-fn normal_line(fd: &FontData, size: f32) -> (f32, f32, f32) {
-    ((fd.asc * size).round(), (fd.desc * size).round(), (fd.gap * size).round() * 0.5)
+    let (a, d) = ((fd.asc * st.size).round(), (fd.desc * st.size).round());
+    let height = if st.line_height > 0.0 { st.size * st.line_height } else { a + d + (fd.gap * st.size).round() };
+    let leading = height - (a + d);
+    let above = (leading * 0.5).floor();
+    (a + above, d + leading - above)
 }
 
 #[inline]

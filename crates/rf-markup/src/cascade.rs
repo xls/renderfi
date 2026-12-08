@@ -627,6 +627,28 @@ impl Index {
         self.generated.iter().any(|g| !g.is_empty())
     }
 
+    /// Could a `::before` or `::after` rule fit `host`: is one filed under
+    /// its id, a class of it or its tag, or under none? (No selector is
+    /// matched: a quick no for most nodes.)
+    pub(crate) fn generated_may_fit<E: Element>(&self, host: E) -> bool {
+        self.generated.iter().any(|b| {
+            if !b.universal.is_empty() || !b.parts.is_empty() {
+                return true;
+            }
+            if host.id().is_some_and(|id| b.by_id.contains_key(id)) || b.by_tag.contains_key(host.tag()) || host.tag_alias().is_some_and(|a| b.by_tag.contains_key(a)) {
+                return true;
+            }
+            if b.by_class.is_empty() {
+                return false;
+            }
+            match (host.attr("class"), host.lists_classes()) {
+                (Some(classes), true) => classes.split_ascii_whitespace().any(|c| b.by_class.contains_key(c)),
+                (None, true) => false,
+                _ => b.by_class.keys().any(|c| host.has_class(c)),
+            }
+        })
+    }
+
     /// The winning `content` of the `which` rules that fit `host`.
     pub(crate) fn generated_content<E: Element>(&self, host: E, which: crate::Generated, viewport: (f32, f32), vars: &Vars) -> Option<String> {
         let matched = self.generated_rules(host, which, viewport);

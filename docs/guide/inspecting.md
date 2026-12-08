@@ -499,6 +499,7 @@ A client asks for the app's trace records with `Profiler.enable`. From then on t
 | `Profiler.enable` | interval?, zones?, minZoneMicros?, buffer? | Send `Profiler.data` events to this connection (see above). Returns the settings in use. |
 | `Profiler.disable` | | Stop them. Tracing goes off when nobody else wants it. |
 | `Profiler.getState` | | `tracing` (records are made now), `subscribers`, `polls`. |
+| `Profiler.getFrames` | slowest?, limit? | The last 32 frames that did work, with what caused each: the list changes (path, rows put in, taken out and moved, `markup`: the file and line of the row markup, nodes made and gone, ms) and the rounds of signal writes (the first signal, bindings set again). With the style, layout and text times of the frame and a `text` form (`Ui::frame_report`). `slowest: true` puts the slowest first. Works without the stream (tracing need not be on). |
 
 | Event | When |
 |---|---|

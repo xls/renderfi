@@ -238,6 +238,8 @@ pub struct Tree {
     /// changes. Unlike `changed` and `detached` it is not cleared by a
     /// frame, so code that runs between frames can compare it.
     structure_version: u64,
+    /// Nodes inserted since the tree was made (never goes down).
+    inserted: u64,
 }
 
 impl Tree {
@@ -291,6 +293,7 @@ impl Tree {
         });
         self.changed.push(id);
         self.count += 1;
+        self.inserted += 1;
         self.structure_version += 1;
         Ok(())
     }
@@ -416,6 +419,12 @@ impl Tree {
 
     /// A number that grows whenever a node is added, removed or moved
     /// (see `Context::structure_version`).
+    /// How many nodes were inserted since the tree was made: the
+    /// difference of two reads is the nodes made between them.
+    pub fn inserted(&self) -> u64 {
+        self.inserted
+    }
+
     pub fn structure_version(&self) -> u64 {
         self.structure_version
     }

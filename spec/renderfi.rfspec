@@ -3340,6 +3340,16 @@ fn rfSetWindowMaximized -> RfResult thread=owner group=window "Make the window a
   in RfBool32 maximized ""
 end
 
+fn rfSetWindowZoom -> RfResult thread=owner group=window "Make the window's content larger or smaller, as a browser's zoom: 1 is 100 %, 1.5 is 150 %. Taken in 0.25 to 5. The layout gets the window's size divided by the zoom, in CSS px (@media (width) follows), the frame is drawn at the window's scale times the zoom (@media (resolution) follows), and text is rasterized again at that scale, so it stays sharp. Input positions, the input method's caret and the screen reader's boxes are converted on the way. The focused node, or else the content at the top of the scroll container in the middle of the window, keeps its place. The app gives the keys (Ctrl +, Ctrl -, Ctrl 0) and keeps the zoom for the next start if it wants. The positions of RF_APP_EVENT_FILE_DROP stay in window units."
+  in RfWindow window ""
+  in float zoom ""
+end
+
+fn rfGetWindowZoom -> RfResult thread=owner read group=window "The zoom of the window's content (rfSetWindowZoom): 1 is 100 %."
+  in RfWindow window ""
+  out float* pZoom ""
+end
+
 enum RfHaptic int32_t "A short feedback the user feels (rfPlayHaptic). The kinds of iOS; other systems play what is closest."
   RF_HAPTIC_SELECTION 0 "The selection moved to another value: a picker turned, a slider went a step, a toggle switched."
   RF_HAPTIC_LIGHT 1 "A light tap: something small snapped into place."

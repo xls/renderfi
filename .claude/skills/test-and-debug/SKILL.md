@@ -105,7 +105,9 @@ RF_SEED=12345 cargo test --release -p renderfi --lib hidden_work -- --nocapture
 
 ## The profiler
 
-Start an app with `RF_PROFILE=open` (or `RF_TOOLS=1` and Ctrl+Shift+P). The viewer runs inside the app. This is for a person at the machine: an agent uses the benches and trace zones.
+Start an app with `RF_PROFILE=open` (or `RF_TOOLS=1` and Ctrl+Shift+P). The viewer runs inside the app. This is for a person at the machine: an agent uses the benches, the trace zones and the causes below.
+
+**Which markup and which state change made a frame slow**: `ui.frame_report()` after `prepare_frame`, `ui.recent_frames()`, `Profiler.getFrames` over the protocol, and the zone `list <file>:<line>` in the flame chart. How to read them: [frame-causes.md](frame-causes.md).
 
 | part of the viewer | what it shows |
 |---|---|

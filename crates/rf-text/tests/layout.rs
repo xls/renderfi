@@ -65,10 +65,13 @@ fn single_line_positions() {
 fn baseline_half_leading() {
     let fc = coll();
     let l = lay(&fc, "x", None, TextAlign::Start);
-    // ascent 1.069em, descent 0.293em, line-height 1.2em.
-    let (a, d, lh) = (1.069 * 20.0, 0.293 * 20.0, 24.0);
-    let hl = (lh - (a + d)) / 2.0;
-    assert!((l.lines[0].baseline - (hl + a)).abs() < EPS);
+    // ascent 1.069em, descent 0.293em, line-height 1.2em. As in Blink the
+    // ascent and the descent are whole pixels (21 and 6) and the leading
+    // above is half of the rest, rounded down: floor(-3 / 2) = -2
+    let (a, d, lh) = ((1.069f32 * 20.0).round(), (0.293f32 * 20.0).round(), 24.0);
+    let above = ((lh - (a + d)) / 2.0).floor();
+    assert_eq!(l.lines[0].baseline, above + a);
+    assert_eq!(l.lines[0].baseline, 19.0);
 }
 
 /// Noto Sans with other vertical metrics: hhea and OS/2 typo ascender,
@@ -119,10 +122,11 @@ fn line_height_normal_rounds_like_browsers() {
     // px are 14.3 + 3.9, 14 + 4
     let l = normal_lines(with_metrics((1100, -300, 0), (945, -255, 0), false), "ab", 13.0)[0];
     assert_eq!((l.height, l.baseline), (18.0, 14.0));
-    // a line gap is rounded too and goes half above, half below: 945,
-    // -255 and 200 at 13 px are 12 + 3 + 3 (2.6)
+    // a line gap is rounded too: 945, -255 and 200 at 13 px are
+    // 12 + 3 + 3 (2.6); as in Blink the part above is half of it rounded
+    // down (1), the rest goes below
     let l = normal_lines(with_metrics((945, -255, 200), (945, -255, 200), true), "ab", 13.0)[0];
-    assert_eq!((l.height, l.baseline), (18.0, 13.5));
+    assert_eq!((l.height, l.baseline), (18.0, 13.0));
     // a number keeps its exact height
     let mut fc = FontCollection::new();
     fc.add(f());
@@ -351,9 +355,10 @@ fn rich_spans_mixed_sizes() {
     let ln = l.lines[0];
     // Height = max(size * line_height) for a single font family with equal metrics.
     assert!((ln.height - 28.0 * 1.2).abs() < EPS);
-    let (a, d) = (1.069 * 28.0, 0.293 * 28.0);
-    let hl = (33.6 - (a + d)) / 2.0;
-    assert!((ln.baseline - (hl + a)).abs() < EPS);
+    // (whole-pixel ascent and descent, the leading above rounded down, as in Blink)
+    let (a, d) = ((1.069f32 * 28.0).round(), (0.293f32 * 28.0).round());
+    let above = ((33.6 - (a + d)) / 2.0f32).floor();
+    assert!((ln.baseline - (above + a)).abs() < EPS);
     // The small text's own baseline would be higher; everything shares the line baseline.
     for g in &l.glyphs {
         assert_eq!(g.y, ln.baseline);
@@ -371,8 +376,8 @@ fn rich_spans_mixed_sizes() {
     assert!((l.lines[0].height - 48.0).abs() < EPS);
     assert!((l.lines[1].top - 48.0).abs() < EPS);
     assert!((l.lines[1].height - 12.0).abs() < EPS);
-    let (a, d) = (1.069 * 10.0, 0.293 * 10.0);
-    assert!((l.lines[1].baseline - (48.0 + (12.0 - (a + d)) / 2.0 + a)).abs() < EPS);
+    let (a, d) = ((1.069f32 * 10.0).round(), (0.293f32 * 10.0).round());
+    assert!((l.lines[1].baseline - (48.0 + ((12.0 - (a + d)) / 2.0f32).floor() + a)).abs() < EPS);
     assert!((l.height - 60.0).abs() < EPS);
 }
 

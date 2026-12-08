@@ -78,8 +78,8 @@ fn a_line_through_is_whole_and_an_overline_above_the_ink_too() {
 fn offset_thickness_and_position_still_work() {
     let text = "gap quay";
     let (ui, t) = texts(&[
-        (text, "text-decoration: underline; text-decoration-skip-ink: none; text-underline-offset: 5px; text-decoration-thickness: 3px"),
-        (text, "text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 3px"),
+        (text, "text-decoration: underline; text-decoration-skip-ink: none; text-underline-offset: 3px; text-decoration-thickness: 3px"),
+        (text, "text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 3px"),
         (text, "text-decoration: underline; text-underline-position: under; text-decoration-thickness: 2px"),
         (text, "text-decoration: underline; text-underline-offset: 12px"),
     ]);

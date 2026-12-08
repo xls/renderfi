@@ -2350,20 +2350,23 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         }
         if w.is_none() || h.is_none() {
             let aw = (cb.width - l.unwrap_or(0.0) - r.unwrap_or(0.0) - ml - mr).max(0.0);
-            let ah = (cb.height - t.unwrap_or(0.0) - b.unwrap_or(0.0) - mt - mb).max(0.0);
-            let mut out = self.compute(
-                c,
-                Inputs::measure(Size { width: w, height: h }, base, Size { width: Definite(aw), height: Definite(ah) }),
-            );
+            // (an auto height is the height of the content, as in CSS: the
+            // room below the box does not squeeze it, also not a flex
+            // column whose items could shrink)
+            let ah = match h {
+                Some(h) => Definite(h),
+                None => MaxContent,
+            };
+            let mut out = self.compute(c, Inputs::measure(Size { width: w, height: h }, base, Size { width: Definite(aw), height: ah }));
             // Shrink-to-fit: never narrower than the min-content width, also
             // when the insets leave no room (a label at `left: 100%` of its
             // parent stays one word wide, as in CSS)
             if w.is_none() {
-                let min = self.compute(c, Inputs::measure(Size { width: None, height: h }, base, Size { width: MinContent, height: Definite(ah) })).size.width;
+                let min = self.compute(c, Inputs::measure(Size { width: None, height: h }, base, Size { width: MinContent, height: ah })).size.width;
                 // (and as wide as the room when its text wraps there)
-                let fit = if min > out.size.width { Some(min) } else { self.fit_width(c, out.size.width, aw, h, base, Definite(ah)) };
+                let fit = if min > out.size.width { Some(min) } else { self.fit_width(c, out.size.width, aw, h, base, ah) };
                 if let Some(fit) = fit {
-                    out = self.compute(c, Inputs::measure(Size { width: Some(fit), height: h }, base, Size { width: Definite(fit), height: Definite(ah) }));
+                    out = self.compute(c, Inputs::measure(Size { width: Some(fit), height: h }, base, Size { width: Definite(fit), height: ah }));
                 }
             }
             w = Some(w.unwrap_or(out.size.width));

@@ -2236,6 +2236,13 @@ impl StyleIndex {
         &self.inner.counter_styles
     }
 
+    /// Could a `::before` or `::after` rule fit `host` at all? False: none
+    /// is filed under its id, classes or tag (and none under no name), so
+    /// it has no generated nodes. A quick test, no selector is matched.
+    pub fn generated_may_fit<E: Element>(&self, host: E) -> bool {
+        self.inner.generated_may_fit(host)
+    }
+
     /// The `content` value the `::before` or `::after` rules give the
     /// generated node of `host` (`var()` replaced with `vars`, the
     /// variables of `host`). `None`: no such rule matches, or none sets

@@ -101,6 +101,14 @@ impl rf_app::App for App {
         rf_app::tools::set_app_name(&mut ui, "showcase");
 
         let mut win = AppWindow::open(platform, &desc, Stage { ui, show }, None)?;
+        // the zoom of the last run (Ctrl +, Ctrl -)
+        let zoom = win.ui.show.saved().and_then(|s| s.get("zoom")?.parse::<f32>().ok());
+        if let Some(zoom) = zoom {
+            let Stage { ui, show } = &mut win.ui;
+            show.set_zoom(ui, zoom);
+            let zoom = show.zoom();
+            win.set_zoom(zoom);
+        }
         if let Some(p) = &placement {
             rf_app::SavedState::apply_window(p, &mut win.window);
         }
@@ -133,6 +141,7 @@ impl rf_app::App for App {
         let actions = win.access_actions(access);
         let Stage { ui, show } = &mut win.ui;
         show.take(ui, actions);
+        let mut zoom_to = None;
         for effect in show.take_effects() {
             match effect {
                 Effect::Profiler => {
@@ -149,8 +158,20 @@ impl rf_app::App for App {
                 Effect::Haptic => {
                     platform.haptic(pf::Haptic::Selection);
                 }
+                Effect::Zoom(zoom) => zoom_to = Some(zoom),
             }
         }
+        // region: zoom-effect
+        // the window's content larger or smaller (the toolbar's - 100% +
+        // and the Ctrl keys): layout, text and input follow. The zoom is
+        // kept for the next start, next to the window's place.
+        if let Some(zoom) = zoom_to {
+            win.set_zoom(zoom);
+            if let Some(saved) = win.ui.show.saved() {
+                saved.set("zoom", &zoom.to_string());
+            }
+        }
+        // endregion
         if auto_close.is_some_and(|after| started.elapsed() >= after) {
             return Flow::Exit;
         }

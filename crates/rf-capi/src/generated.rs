@@ -1106,6 +1106,8 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfFocusWindow = rfFocusWindow;
         const _: $crate::generated::PFN_rfSetWindowFullscreen = rfSetWindowFullscreen;
         const _: $crate::generated::PFN_rfSetWindowMaximized = rfSetWindowMaximized;
+        const _: $crate::generated::PFN_rfSetWindowZoom = rfSetWindowZoom;
+        const _: $crate::generated::PFN_rfGetWindowZoom = rfGetWindowZoom;
         const _: $crate::generated::PFN_rfPlayHaptic = rfPlayHaptic;
         const _: $crate::generated::PFN_rfPrepareHaptic = rfPrepareHaptic;
         const _: $crate::generated::PFN_rfSetPreventQuit = rfSetPreventQuit;
@@ -1436,6 +1438,7 @@ macro_rules! rf_proc_table {
             ("rfGetTypeInfo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetTypeInfo, unsafe extern "C" fn()>(rfGetTypeInfo) })),
             ("rfGetVirtualRange", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetVirtualRange, unsafe extern "C" fn()>(rfGetVirtualRange) })),
             ("rfGetWindowState", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetWindowState, unsafe extern "C" fn()>(rfGetWindowState) })),
+            ("rfGetWindowZoom", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetWindowZoom, unsafe extern "C" fn()>(rfGetWindowZoom) })),
             ("rfHitTest", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfHitTest, unsafe extern "C" fn()>(rfHitTest) })),
             ("rfInput", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfInput, unsafe extern "C" fn()>(rfInput) })),
             ("rfInsertChild", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfInsertChild, unsafe extern "C" fn()>(rfInsertChild) })),
@@ -1578,6 +1581,7 @@ macro_rules! rf_proc_table {
             ("rfSetWindowSize", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowSize, unsafe extern "C" fn()>(rfSetWindowSize) })),
             ("rfSetWindowTitle", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowTitle, unsafe extern "C" fn()>(rfSetWindowTitle) })),
             ("rfSetWindowVisible", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowVisible, unsafe extern "C" fn()>(rfSetWindowVisible) })),
+            ("rfSetWindowZoom", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowZoom, unsafe extern "C" fn()>(rfSetWindowZoom) })),
             ("rfShare", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfShare, unsafe extern "C" fn()>(rfShare) })),
             ("rfShowFileDialog", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfShowFileDialog, unsafe extern "C" fn()>(rfShowFileDialog) })),
             ("rfShowToast", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfShowToast, unsafe extern "C" fn()>(rfShowToast) })),
@@ -1920,6 +1924,8 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfFocusWindow", "owner"),
     ("rfSetWindowFullscreen", "owner"),
     ("rfSetWindowMaximized", "owner"),
+    ("rfSetWindowZoom", "owner"),
+    ("rfGetWindowZoom", "owner"),
     ("rfPlayHaptic", "owner"),
     ("rfPrepareHaptic", "owner"),
     ("rfSetPreventQuit", "owner"),

@@ -329,3 +329,64 @@ fn a_still_is_the_same_in_every_run() {
     assert_ne!(a, c);
     assert_eq!(css(".spin").resolve(app.ui()).len(), 1);
 }
+
+/// An app with a timer that repeats each second (a clock on the screen).
+struct Ticker {
+    ui: Ui,
+    /// When the next tick is due, on the UI clock.
+    next: f64,
+    ticks: u32,
+}
+
+impl WindowUi for Ticker {
+    fn ui(&self) -> &Ui {
+        &self.ui
+    }
+    fn ui_mut(&mut self) -> &mut Ui {
+        &mut self.ui
+    }
+    fn timeout(&self) -> Option<Duration> {
+        Some(Duration::from_secs_f64((self.next - self.ui.now()).max(0.0)))
+    }
+}
+
+fn ticker() -> AppDriver<Ticker> {
+    let mut app = AppDriver::open(Device::desktop().with_size(200, 100), |_| Ticker {
+        ui: ui_of(r#"<box id="fade" style="width: 100; height: 40; background-color: #ff8800; transition: opacity 300ms linear"/>"#),
+        next: 1.0,
+        ticks: 0,
+    });
+    app.on_turn(|t, _| {
+        while t.ui.now() >= t.next {
+            t.ticks += 1;
+            t.next += 1.0;
+        }
+    });
+    app
+}
+
+#[test]
+#[should_panic(expected = "for a timer")]
+fn settle_waits_for_every_timer() {
+    ticker().settle(Duration::from_secs(3));
+}
+
+#[test]
+fn settle_within_leaves_a_repeating_timer_out() {
+    let mut app = ticker();
+    let fade = app.node(&id("fade"));
+    app.run(1.2);
+    let ticks = app.app().ticks;
+    assert_eq!(ticks, 1, "the timer ticks on the test clock");
+    // a fade of 0.3 s: settle_within still waits for it, not for the next tick
+    app.ui_mut().set(fade, "opacity", 0.0).unwrap();
+    // (a change from outside the loop: the app asks the window for a frame)
+    let window = app.id();
+    app.send(rf_platform::Event::RedrawRequested { window });
+    let took = app.settle_within(Duration::from_millis(500), Duration::from_secs(3));
+    assert!(took >= Duration::from_millis(250), "the fade ran to its end: {took:?}");
+    assert!(app.busy_within(Duration::from_millis(500)).is_empty());
+    assert!(!app.busy().is_empty(), "the timer still waits");
+    assert!(app.app().ticks <= ticks + 1);
+    assert_eq!(app.ui().computed(fade, "opacity"), Some(0.0.into()));
+}

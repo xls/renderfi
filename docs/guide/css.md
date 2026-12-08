@@ -468,7 +468,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `text-shadow` | shadows separated by commas (any number): `x y [blur] [color]`, or `none` | none | yes |
 | `font-style` | `normal`, `italic`, `oblique` | `normal` | yes |
 | `font-family` | a list of families: `sans`, `mono`, or names like `"Noto Serif", serif` (see [Fonts, emoji and other scripts](#fonts-emoji-and-other-scripts)) | `sans` | yes |
-| `line-height` | a multiple of `font-size`, like `1.25`, a length (`20px`), or `normal`: the height the font asks for (its ascent, descent and line gap, each rounded to whole pixels, as in browsers) | `1.25` (the HTML preset: `normal`) | yes |
+| `line-height` | a multiple of `font-size`, like `1.25`, a length (`20px`), or `normal`: the height the font asks for (its ascent, descent and line gap, each rounded to whole pixels, as in browsers). As in Chrome, the ascent and descent are whole pixels and the space above the text is half of what the line adds, rounded down to a whole pixel (the rest goes below), so the baseline is a whole number of pixels under the top of the line | `1.25` (the HTML preset: `normal`) | yes |
 | `text-align` | `start`, `center`, `end`, `left`, `right`, `justify`. `start` is left, or right for right-to-left text | `start` | yes |
 | `direction` | `ltr`, `rtl` (see [Right to left](#right-to-left)) | `ltr` | yes |
 | `unicode-bidi` | `normal`, `embed`, `isolate`, `bidi-override`, `plaintext` (for the text of a text node) | `normal` | no |
@@ -1204,7 +1204,7 @@ They join with the other queries by `and`, `or` and `not`, and a name picks a na
 
 `contain-intrinsic-size: 300px 200px` gives the size the content counts as while the size of the box does not come from it. One length is for both directions.
 
-`content-visibility: auto` skips what is inside a node while the node is out of view. The nodes inside keep their styles. They are not laid out, not drawn and not hit, and they are no Tab stops. The node then has the size `contain-intrinsic-size` gives. It shows again when it comes within 200 pixels of the view, or when a node inside it gets the focus. What is inside is laid out in that same update. `auto` before the size (`contain-intrinsic-size: auto 24px`) keeps the size the content had when it last showed. A list then keeps its length when its rows go out of view. `content-visibility: hidden` skips always. Both also give the node `contain: layout paint`.
+`content-visibility: auto` skips what is inside a node while the node is out of view. The nodes inside are not laid out, not drawn and not hit, and they are no Tab stops. Nodes inside that were never shown are not styled either (as in a browser): a page of cards that lands under the view costs the cards themselves, not the nodes in them. Nodes that showed before keep their styles while they are skipped. It works in a scroll container and in a page that scrolls with the window. The node then has the size `contain-intrinsic-size` gives. It shows again when it comes within 200 pixels of the view, or when a node inside it gets the focus. What is inside is laid out in that same update. `auto` before the size (`contain-intrinsic-size: auto 24px`) keeps the size the content had when it last showed. A list then keeps its length when its rows go out of view. `content-visibility: hidden` skips always. Both also give the node `contain: layout paint`.
 
 ```css
 .row { content-visibility: auto; contain-intrinsic-size: auto 24px }
@@ -1214,9 +1214,9 @@ They join with the other queries by `and`, `or` and `not`, and a name picks a na
 When to use it:
 
 - You rarely need `contain` for speed. The layout stops by itself at the first box that keeps its size when something inside it changes: a label with a new text of the same height, a row of a list. See [What the layout costs](troubleshooting.md#what-the-layout-costs). `contain: strict` on a box with a set size saves the check of that size.
-- Use `content-visibility: auto` for a long list or a long page whose rows are real nodes. Rows out of view then cost one box each. A list from data is cheaper still as a [virtual list](virtual-lists.md) (`repeat` with `item-size` or `virtual`), which makes nodes only for the rows in view.
+- Use `content-visibility: auto` for a long list or a long page whose rows are real nodes, such as the cards of a feed. Rows out of view then cost one box each, and a row that comes out of view costs its own style and box. With `contain-intrinsic-size: auto 600px` a card that showed keeps its height. A page of 20 cards of 190 nodes that lands under the view takes about 3.5 ms instead of 13 ms (`examples/feed_bench.rs`). A list from data is cheaper still as a [virtual list](virtual-lists.md) (`repeat` with `item-size` or `virtual`), which makes nodes only for the rows in view.
 
-What differs from a browser: a node inside skipped content is found by `ui.find` but has no box, so `ui.layout(node)` gives none. A text selection inside does not keep the content shown. `contain-intrinsic-width`, `contain-intrinsic-height` and the event `contentvisibilityautostatechange` are not there. On a `text`, `image` or `svg` node and on a native widget `content-visibility` has no effect.
+What differs from a browser: a node inside skipped content is found by `ui.find` but has no box, so `ui.layout(node)` gives none. A node inside that was never shown has no style yet: `ui.computed` gives nothing for it (a browser works the style out when asked). A text selection inside does not keep the content shown. `contain-intrinsic-width`, `contain-intrinsic-height` and the event `contentvisibilityautostatechange` are not there. On a `text`, `image` or `svg` node and on a native widget `content-visibility` has no effect.
 
 ### @property
 

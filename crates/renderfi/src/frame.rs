@@ -321,12 +321,17 @@ pub(crate) struct Decoration {
     /// The color of a line of the first line or letter (first_line.rs),
     /// which `node` does not give; 0: `node`'s color.
     pub color: u32,
+    /// Whole pixels from the line's baseline down to `rect` (`rect.y` is
+    /// the baseline plus this). Painting puts the baseline on the pixel row
+    /// the glyphs go to and the line this many rows from it, so every line
+    /// of a text has its decoration the same rows away.
+    pub drop: f32,
 }
 
 impl PartialEq for Decoration {
     fn eq(&self, o: &Decoration) -> bool {
         // (two waves of one shape are equal, whatever their ids)
-        (self.rect, self.style, self.node, self.color) == (o.rect, o.style, o.node, o.color) && self.wave.as_ref().map(|w| &w.verbs) == o.wave.as_ref().map(|w| &w.verbs)
+        (self.rect, self.style, self.node, self.color, self.drop) == (o.rect, o.style, o.node, o.color, o.drop) && self.wave.as_ref().map(|w| &w.verbs) == o.wave.as_ref().map(|w| &w.verbs)
     }
 }
 
@@ -426,12 +431,15 @@ fn decorations(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, pieces: &
             tl.line_range(li, a, z, &mut |x0, x1| {
                 for (bit, up) in [(TextStyle::UNDERLINE, under), (TextStyle::OVERLINE, over), (TextStyle::LINE_THROUGH, through)] {
                     if lines & bit != 0 && x1 > x0 {
-                        let y = (line.baseline - st.rise - up).round();
+                        // whole pixels from the baseline: painting counts them from
+                        // the row the glyphs' baseline goes to (`paint_decorations`)
+                        let drop = (-up).round();
+                        let y = line.baseline - st.rise + drop;
                         let style = st.decoration_style() as u8;
                         let mut push = |x0: f32, x1: f32| {
                             let rect = Rect::new(x0, y, x1 - x0, thick);
                             let wave = (style == DECORATION_WAVY).then(|| Arc::new(wave_path(rect)));
-                            out.push(Decoration { rect, style, node, wave, color });
+                            out.push(Decoration { rect, style, node, wave, color, drop });
                         };
                         // (a wave is as high as three lines: cut at every
                         // letter it would be bits; it and a line through stay whole)
@@ -522,7 +530,7 @@ fn span_boxes(ctx: &Context, fonts: &FontCollection, set: &FontSet, tl: &TextLay
         let x0 = if has_left { x0 - left } else { x0 };
         let x1 = if has_right { x1 + right } else { x1 };
         let bits = SPAN_BOX | if has_left { SPAN_START } else { 0 } | if has_right { SPAN_END } else { 0 };
-        out.push(Decoration { rect: Rect::new(x0, y0, x1 - x0, y1 - y0), style: bits, node, wave: None, color: 0 });
+        out.push(Decoration { rect: Rect::new(x0, y0, x1 - x0, y1 - y0), style: bits, node, wave: None, color: 0, drop: 0.0 });
     }
 }
 
@@ -925,6 +933,9 @@ enum Visit {
 /// A box as (x0, y0, x1, y1), for culling: the parts of the display list
 /// that are outside the clip around them are not made (see `FrameState::ink_of`).
 type Bounds = [f32; 4];
+/// What `FrameState::skip_open` was made for: the key of the layers and the
+/// number of `content-visibility` nodes.
+type SkipOpenKey = (Option<(u64, usize, usize, usize)>, usize);
 /// Everything: what a subtree with a transform or a shadow may draw, and
 /// the clip where nothing is culled.
 const ALL: Bounds = [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY];
@@ -1820,6 +1831,8 @@ pub(crate) struct FrameState {
     /// The updates since the last display list (`FrameWork`), and whether
     /// that list was made: then the next update starts a new frame.
     pub(crate) work: FrameWork,
+    /// What the updates of the frame followed (causes.rs), kept as `work` is.
+    pub(crate) causes: crate::causes::Causes,
     /// The window size that `media` (which `@media` rules hold) is for.
     media_size: Option<(u32, u32)>,
     work_closed: bool,
@@ -2042,6 +2055,15 @@ pub(crate) struct FrameState {
     pub(crate) containers: Containers,
     /// The nodes with `content-visibility: auto` or `hidden` (skip.rs).
     pub(crate) skips: crate::skip::Skips,
+    /// For `skip_pass`: the parents of `skips` nodes on `lift_path` with a
+    /// lifted node below that no `content-visibility` child holds, made
+    /// for the layers and the number of `skips` nodes in the key.
+    skip_open: (Option<SkipOpenKey>, FastMap<NodeId, bool>),
+    /// Skipped `content-visibility` nodes whose children the style walk
+    /// did not go into: what is inside is styled when the node shows (as
+    /// in a browser). A card of a feed that lands out of view costs its
+    /// own style, not that of the nodes inside it.
+    style_deferred: FastSet<NodeId>,
     /// Nodes with an `inherit` that reads a declared value of a node
     /// above, with the properties it is for (None: any, or a value that
     /// reads the tree): they are styled again when what their parent
@@ -3178,11 +3200,14 @@ fn inline_corner(content: Rect, text: &TextStyle, at: &rf_text::InlinePos, b: Op
         false => (at.x + m.0, at.y + m.1),
     };
     // (in an anonymous item that is not on whole pixels, `page_pixels`:
-    // on whole pixels of the page, as an item of its own would be)
+    // on whole pixels of the page, as an item of its own would be. A half
+    // pixel goes down and right, also for a box above or left of the
+    // content box: a negative margin must not round the other way)
+    let whole = |v: f32| (v + 0.5).floor();
     if page_pixels {
-        return ((content.x + x).round(), (content.y + y).round());
+        return (whole(content.x + x), whole(content.y + y));
     }
-    (content.x + x.round(), content.y + y.round())
+    (content.x + whole(x), content.y + whole(y))
 }
 
 /// The box of an atomic inline as the lines of text `text` see it: in
@@ -7884,6 +7909,7 @@ impl FrameState {
         self.top.clear();
         self.containers.clear();
         self.skips.clear();
+        self.style_deferred.clear();
         self.inheriting.clear();
         self.tree_nodes.clear();
         self.tilt_nodes.clear();
@@ -7989,6 +8015,14 @@ impl FrameState {
                     self.containers.remove(&n);
                 }
                 self.skips.forget(n);
+                if !self.style_deferred.is_empty() {
+                    self.style_deferred.remove(&n);
+                }
+                // (what the layout kept of a node that is gone: its index
+                // may come back as a new node, which must not find it)
+                if ctx.node(n).is_none() {
+                    self.cache.forget(i);
+                }
                 if !self.inheriting.is_empty() {
                     self.inheriting.remove(&n);
                 }
@@ -8159,6 +8193,16 @@ impl FrameState {
                 None => self.style_node(ctx, pass, id, &inherited, !matching),
             };
             let changed = change != Inherit::Same;
+            // `content-visibility`: what is inside a skipped node is styled
+            // when it shows (skip_pass), all of it then
+            // (a box that is a piece of a text is laid out by the text: not it)
+            let piece = |s: &Self, k: NodeId| style_in(&s.layouts, k).is_none_or(|st| st.inline) || pass.types.text.is_some_and(|t| ctx.node(k).is_some_and(|x| ctx.registry().is_a(x.ty, t)));
+            if !self.skips.is_empty() && !n.children.is_empty() && self.skips.skipped(id) && !piece(self, id) && n.parent.is_none_or(|p| !piece(self, p)) {
+                self.style_deferred.insert(id);
+                continue;
+            }
+            let undeferred = !self.style_deferred.is_empty() && self.style_deferred.remove(&id);
+            let all = all || undeferred;
             // the children, or (when what they inherit is the same) the
             // ones that read a value this node declares (`inherit`)
             let all_children = all || changed;
@@ -8501,12 +8545,20 @@ impl FrameState {
         // parents first, siblings next to each other (their walks share
         // the ancestors in the filter)
         let parent = |id: NodeId| ctx.node(id).and_then(|n| n.parent).unwrap_or(NodeId::NULL);
-        let mut list: Vec<(u32, NodeId, NodeId)> = pass.marks.keys().chain(&pass.todo).filter_map(|&id| Some((depth_under(ctx, root, id)?, parent(id), id))).collect();
+        // (a node under a node that no update styled yet is styled in the
+        // walk of that node, or waits with it: a page of new rows is
+        // one walk per row, and the rows under a skipped node none)
+        let under_new = |id: NodeId| ctx.node(id).and_then(|n| n.parent).is_some_and(|p| self.never_styled(p));
+        let mut list: Vec<(u32, NodeId, NodeId)> = pass.marks.keys().chain(&pass.todo).filter(|&&id| !under_new(id)).filter_map(|&id| Some((depth_under(ctx, root, id)?, parent(id), id))).collect();
         list.sort_unstable();
         list.dedup();
         for (_, _, id) in list {
             // styled already: in the walk of a node styled before
             if self.styled_at[id.index().unwrap()] == self.epoch {
+                continue;
+            }
+            // inside a skipped node whose inside waits for its styles: styled when it shows
+            if !self.style_deferred.is_empty() && std::iter::successors(ctx.node(id).and_then(|n| n.parent), |&p| ctx.node(p).and_then(|n| n.parent)).any(|a| self.style_deferred.contains(&a)) {
                 continue;
             }
             let inherited = match ctx.node(id).and_then(|n| n.parent) {
@@ -8581,7 +8633,8 @@ impl FrameState {
                 if d > 0 && t.matches(el(id)) {
                     mark(id, MATCH);
                 }
-                if d < depth {
+                // (what is inside a node whose inside waits for its styles is all styled when it shows)
+                if d < depth && (self.style_deferred.is_empty() || !self.style_deferred.contains(&id)) {
                     stack.extend(n.children.iter().map(|&c| (c, d + 1)));
                 }
             }
@@ -11343,9 +11396,9 @@ impl FrameState {
             self.style_walk(ctx, &mut pass, root, top.clone());
         } else {
             self.list_awake();
-            self.mark_changes(ctx, &mut pass, root, same_size, &dirty, &states, &press);
+            { rf_trace::zone!("ui.style.mark"); self.mark_changes(ctx, &mut pass, root, same_size, &dirty, &states, &press); }
             pass.todo.extend(own_dirty.iter().copied().filter(|n| ctx.node(*n).is_some()));
-            self.walk_marked(ctx, &mut pass, root, &top);
+            { rf_trace::zone!("ui.style.walk"); self.walk_marked(ctx, &mut pass, root, &top); }
         }
         // Nodes that asked for their style once more while they were
         // styled (the children of a node that lays them out another way
@@ -11826,12 +11879,28 @@ impl FrameState {
         self.stats
     }
 
-    /// Add the update that `stats` is of to the work of the frame (`FrameWork`).
-    fn note_update(&mut self) {
+    /// The work of a frame goes on: after the display list of the last
+    /// frame, this starts the next one (its `work` and its causes).
+    /// The display list of the last frame was made: the next work starts
+    /// a new frame.
+    pub(crate) fn work_closed(&self) -> bool {
+        self.work_closed
+    }
+
+    /// True when a new frame started.
+    pub(crate) fn open_work(&mut self) -> bool {
         if self.work_closed {
+            self.causes.close(&self.work);
             self.work = FrameWork::default();
             self.work_closed = false;
+            return true;
         }
+        false
+    }
+
+    /// Add the update that `stats` is of to the work of the frame (`FrameWork`).
+    fn note_update(&mut self) {
+        self.open_work();
         let (s, w) = (self.stats, &mut self.work);
         w.updates += 1;
         if w.updates == 1 || s.layout_micros > w.largest.layout_micros {
@@ -13826,6 +13895,40 @@ impl FrameState {
     /// True: a node changed its state, update again now.
     pub(crate) fn skip_pass(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, focused: Option<NodeId>, view: u64, relayout: bool) -> bool {
         let mut skips = std::mem::take(&mut self.skips);
+        // The parents on `lift_path` whose lifted nodes below are not all
+        // held by a `content-visibility` child (which contains their paint
+        // and their place): what is inside such a parent may be drawn
+        // anywhere. A feed of cards with positioned parts (a badge, a
+        // caption on a picture) has a lifted node below the feed in every
+        // card, and each card holds its own.
+        let key = Some((self.layers_key, skips.len()));
+        if self.skip_open.0 != key {
+            self.skip_open = (key, FastMap::default());
+        }
+        if !self.lift_path.is_empty() {
+            for p in skips.parents() {
+                if !self.lift_path.contains(&p) || self.skip_open.1.contains_key(&p) {
+                    continue;
+                }
+                let open = self.lifted.iter().any(|&lifted| {
+                    // (the lifted node itself may be one of ours: its own place counts)
+                    let mut n = Some(lifted);
+                    let mut first = true;
+                    while let Some(a) = n {
+                        if a == p {
+                            return true;
+                        }
+                        if !first && skips.has(a) {
+                            return false;
+                        }
+                        first = false;
+                        n = ctx.node(a).and_then(|x| x.parent);
+                    }
+                    false
+                });
+                self.skip_open.1.insert(p, open);
+            }
+        }
         let flipped = {
             let local = self.local.borrow();
             // what can be seen of the inside of a parent
@@ -13840,7 +13943,7 @@ impl FrameState {
                 }
                 // (inside a node whose content is skipped: no boxes there)
                 let Some(l) = self.layout(p) else { return Inside::Nothing };
-                if self.lift_path.contains(&p) {
+                if self.lift_path.contains(&p) && self.skip_open.1.get(&p).copied().unwrap_or(true) {
                     return Inside::All;
                 }
                 match self.clip_of(scroll, &path, self.clip_skips(ctx, p)) {
@@ -13856,6 +13959,10 @@ impl FrameState {
         for &n in &flipped {
             self.layout_dirty.push(n);
             self.kept.touch(n);
+            // (what is inside gets its styles now)
+            if !self.style_deferred.is_empty() && self.style_deferred.contains(&n) && !self.skips.skipped(n) {
+                self.style_dirty.insert(n);
+            }
         }
         !flipped.is_empty()
     }
@@ -14427,6 +14534,7 @@ impl FrameState {
         // (the work of the frame ends with its list; a list with no
         // update before it is a frame of its own)
         if self.work_closed {
+            self.causes.close(&self.work);
             self.work = FrameWork::default();
         }
         self.work_closed = true;

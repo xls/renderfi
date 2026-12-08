@@ -330,7 +330,7 @@ fn stress_multiplies_the_demo() {
 fn reduced_motion_stops_the_demos() {
     let mut t = open_app();
     open_demo(&mut t, "transitions/easings");
-    t.click(text("Reduced motion"));
+    t.click(rf_testkit::id("reduced"));
     t.frame();
     assert!(t.ui.reduced_motion());
     // the easings demo stops its balls in `@media (prefers-reduced-motion: reduce)`
@@ -346,7 +346,7 @@ fn reduced_motion_stops_the_demos() {
     assert_ne!(stage_hash(&mut t), a, "the spinners still move with reduced motion");
     // without reduced motion the balls move again
     open_demo(&mut t, "transitions/easings");
-    t.click(text("Reduced motion"));
+    t.click(rf_testkit::id("reduced"));
     t.frame();
     let a = stage_hash(&mut t);
     t.advance(0.4);
@@ -1501,7 +1501,7 @@ fn the_morph_demo_morphs_each_example() {
     assert_eq!(t.ui.take_warnings(), Vec::<String>::new());
 
     // reduced motion: a press changes the shape at once
-    t.click(text("Reduced motion"));
+    t.click(rf_testkit::id("reduced"));
     t.frame();
     assert!(t.ui.reduced_motion());
     for ((press, shape, ..), closed) in cases.into_iter().zip(at_rest) {
