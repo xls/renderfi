@@ -236,3 +236,31 @@ fn the_browsers_steps_and_keys() {
     assert_eq!(zoom::shortcut(&key('a', true)), None);
     assert_eq!(zoom::Shortcut::Reset.apply(1.75), 1.0);
 }
+
+/// The test driver (`rf_app::testing::AppDriver`) at 150 %: on a desktop
+/// and on an iPhone (scale 3, touch), the layout is the window divided by
+/// the zoom, and a tap on an element (aimed in CSS px, sent in window
+/// units) reaches it.
+#[test]
+fn the_test_driver_at_150_percent() {
+    use rf_app::testing::{AppDriver, Device};
+    use rf_testkit::id;
+    for device in [Device::desktop(), Device::iphone()] {
+        let (width, _) = device.size;
+        let mut d = AppDriver::open(device, |_| {
+            let mut ui = Ui::with_threads(1);
+            let root = ui.load_markup(BOXES).unwrap();
+            ui.set_root(root).unwrap();
+            Stage { ui, seen: Vec::new() }
+        });
+        d.run_frames(2);
+        d.win.set_zoom(1.5);
+        d.run_frames(2);
+        let root = d.rect(&id("root"));
+        assert!((root.width - width as f32 / 1.5).abs() < 0.01, "{root:?}");
+        for target in ["c", "a", "b"] {
+            d.tap(id(target));
+        }
+        assert_eq!(d.app().seen, ["c", "a", "b"]);
+    }
+}

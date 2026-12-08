@@ -1,0 +1,16 @@
+[package]
+name = "rf-query"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "React Query (TanStack Query) for renderfi apps: a shared cache of server data with query keys, stale and gc times, refetch on focus, reconnect and interval, retries, mutations with optimistic updates and rollback, infinite queries and a persisted cache. Results are signals that markup reads. Optional: not part of the renderfi core."
+
+[dependencies]
+# renderfi without its default features: the app picks them.
+renderfi = { path = "../renderfi", default-features = false }
+rf-net = { path = "../rf-net" }
+rf-util = { path = "../rf-util" }
+
+[dev-dependencies]
+renderfi = { path = "../renderfi" }
+rf-testkit = { path = "../rf-testkit", default-features = false }

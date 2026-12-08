@@ -165,6 +165,9 @@ and the GPU backends are written in this repository.
   ([networking.md](docs/guide/networking.md)).
 - A local database with live queries and crash-safe saving in `rf-store`
   ([data-store.md](docs/guide/data-store.md)).
+- React Query's cache of server data in `rf-query`: queries, mutations
+  with optimistic updates and rollback, infinite queries, a saved cache
+  ([howto-query.md](docs/guide/howto-query.md)).
 - Undo and redo, form validation ([app-kit.md](docs/guide/app-kit.md)).
 
 ### Motion and input
@@ -507,7 +510,7 @@ RFML + CSS ──► renderfi Ui (signals, events) ──► named actions ─�
 | `rf-core`, `rf-markup`, `rf-layout`, `rf-text` | the node tree and style resolution, the RFML and CSS parser, CSS layout (flex, grid, block), fonts and text shaping |
 | `rf-render` and the GPU crates | the display list, the CPU renderer, and the backends `rf-vulkan`, `rf-d3d12`, `rf-metal`, `rf-webgpu` |
 | `rf-platform`, `rf-app` | native windows and input; the loop that joins a window, a renderer and a `Ui` |
-| `rf-widgets` and the optional crates | widgets, `rf-charts`, `rf-markdown`, `rf-math`, `rf-nodegraph`, `rf-terminal`, `rf-net`, `rf-store`, `rf-router`, `rf-intl`, `rf-audio`, `rf-video` |
+| `rf-widgets` and the optional crates | widgets, `rf-charts`, `rf-markdown`, `rf-math`, `rf-nodegraph`, `rf-terminal`, `rf-net`, `rf-store`, `rf-query`, `rf-router`, `rf-intl`, `rf-audio`, `rf-video` |
 | `rf-capi`, `rf-gen` | the C library, and the generator that makes the C header and every binding from `spec/renderfi.rfspec` |
 
 The core stays lean: new features go into optional crates and Cargo

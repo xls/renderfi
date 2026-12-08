@@ -4501,6 +4501,27 @@ through one `AssetSource` (renderfi `assets/`; guide: `docs/guide/assets.md`).
   place. A `HistoryHost` lets a browser own the history (the web build);
   the C API makes one router per context at `RF_NAVIGATE_START` and turns
   links into `RF_ACTION_NAVIGATE` actions.
+- **rf-query (optional, not in the core, 2026-12-08).** React Query's cache
+  of server data, because ports wrote it by hand and got it wrong (the
+  Litty port: what a write reads again, optimistic updates and rollback,
+  invalidation, persisted queries, paged "load more"). The names and the
+  rules are React Query's, so a port translates hook by hook (guide:
+  howto-query.md). Choices: the data is `rf_util::Json`, as on the web,
+  so `setQueryData` code and the persisted text keep their shape; a use
+  writes its result into signals under a path (the JSX names:
+  `isPending`, `error.message`, `data`), and a JSON array is a list for
+  `<repeat>`, keyed by `id`. Fetchers are closures that return futures
+  on rf-net's `UiExecutor`; `fetch_json` sends through rf-net. Every call
+  only changes the cache and starts work; `poll(ui)` takes answers, runs
+  due timers and writes signals, once per turn. Times are on the UI clock
+  (`ui.now()`), so tests with `ui.set_time` are exact, and `settle` moves
+  the clock to retries instead of sleeping. Garbage collection has no
+  timer of its own (it runs at a poll that comes anyway), so an idle
+  client has no timer at all. Persistence uses rf-net's `Storage` and the
+  web persister's format. Not taken: a typed cache (`Box<dyn Any>`),
+  because the web's code works on JSON and the persisted cache must be
+  JSON anyway; a data path per query key, because two screens that show
+  one query with different `select` need two paths.
 
 ### 6.4 Documents that are not trusted (`renderfi/src/sandbox.rs`)
 

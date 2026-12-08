@@ -13,6 +13,7 @@ Your app has a part. This table says which crate, function or markup does it in 
 | `MutationObserver` | none: only the app changes the tree. Watch the signal that changes it: `ui.watch(Watch::path("todos"), ...)` | [state.md](state.md#watches-work-outside-the-ui) |
 | timers (`setTimeout`, `setInterval`) | Rust: keep the due time, read `ui.now()`, and let the loop sleep until then (`AppWindow::timeout`). C and the bindings: `rfSetTimer` gives an `RF_ACTION_TIMER` action. The QuickJS host has `setTimeout` | [app-loop.md](app-loop.md#the-frame-clock), [c-and-bindings.md](c-and-bindings.md#what-the-c-api-can-do), [typescript.md](typescript.md#async-promises-timers-fetch) |
 | `fetch`, axios, WebSockets, Server-Sent Events | `rf-net`: `rf_net::Client::fetch`, `Client::websocket` | [networking.md](networking.md) |
+| React Query, SWR (`useQuery`, `useMutation`, `useInfiniteQuery`, `invalidateQueries`, a persisted cache) | `rf-query`: `client.use_query(path, Query::new(key, fetcher))`, results as signals | [howto-query.md](howto-query.md) |
 | `localStorage` | `rf_net::Storage::open("app")`; more data: the saving of `rf-store` | [networking.md](networking.md#storage) |
 | translations (i18next, react-intl messages) | language tables (`.lang` files), `ui.use_language("de")` | [themes-and-languages.md](themes-and-languages.md#languages) |
 | numbers and dates (`Intl`) | `rf-intl`: `rf_intl::NumberFormat`, `rf_intl::DateTimeFormat`; placeholders with a format in markup | [locale-formatting.md](locale-formatting.md) |

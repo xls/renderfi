@@ -47,6 +47,9 @@
 //!   [`ProfilerFiles`] gives the profiler the desktop's file dialogs.
 //! - [`AppWindow::set_zoom`] ([`zoom`]): the window's content larger or
 //!   smaller, as a browser's zoom (Ctrl +, Ctrl -, Ctrl 0).
+//! - `testing` (the feature `test-driver`): `AppDriver`, an app in its
+//!   real window path on the headless platform, as an iPhone, an Android
+//!   phone or a desktop runs it, on a test clock.
 //! - [`services`], [`wake_services`], [`parent_window`]: desktop services
 //!   (rf-services: file dialogs, notifications, single instance, opening
 //!   URLs) whose answers wake the event loop.
@@ -87,6 +90,8 @@ mod lifecycle;
 pub mod saved;
 pub mod render_thread;
 mod run;
+#[cfg(feature = "test-driver")]
+pub mod testing;
 #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
 mod web_text;
 pub mod zoom;

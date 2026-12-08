@@ -229,14 +229,14 @@ fn audit() {
             sheet.add(&stage(&mut t));
             t.click(rf_testkit::text("x1"));
             // reduced motion
-            t.click(rf_testkit::text("Reduced motion"));
+            t.click(rf_testkit::id("reduced"));
             t.click(rf_testkit::css("#replay"));
             run(&mut t, &mut watch, 0.5, "reduced");
             sheet.add(&stage(&mut t));
             try_control(&mut t);
             run(&mut t, &mut watch, 0.5, "reduced click");
             sheet.add(&stage(&mut t));
-            t.click(rf_testkit::text("Reduced motion"));
+            t.click(rf_testkit::id("reduced"));
             t.frame();
             let dir = out_dir();
             let _ = std::fs::create_dir_all(&dir);

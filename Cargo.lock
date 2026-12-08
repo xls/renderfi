@@ -181,6 +181,7 @@ dependencies = [
  "rf-inspect",
  "rf-inspector",
  "rf-metal",
+ "rf-net",
  "rf-platform",
  "rf-profiler",
  "rf-render",
@@ -531,6 +532,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-port"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-widgets",
+]
+
+[[package]]
 name = "rf-profiler"
 version = "0.1.0"
 dependencies = [
@@ -542,6 +551,16 @@ dependencies = [
  "rf-util",
  "rf-vulkan",
  "rf-widgets",
+]
+
+[[package]]
+name = "rf-query"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-net",
+ "rf-testkit",
+ "rf-util",
 ]
 
 [[package]]

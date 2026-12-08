@@ -215,6 +215,7 @@ pub const VARS: &[Var] = &[
     var(Tests, "RF_COSTS_COMPARE", Text, "now", "none", "The frame cost measurement of rf-vulkan measures these variants of the renderer in turns: `now,whole-shadows`. The test file lists them."),
     var(Tests, "RF_COSTS_OUT", Path, "not set", "none", "The frame cost measurement of rf-vulkan writes a picture of each page into this folder."),
     var(Tests, "RF_COSTS_ROUNDS", Number, "1", "none", "The frame cost measurement of rf-vulkan measures each variant this many times and prints its best time."),
+    var(Tests, "RF_DRIVER_LOG", Flag, "0", "none", "The app driver of `rf_app::testing` prints why each loop turn happens."),
     var(Tests, "RF_DUMP", Flag, "0", "none", "The modeler example of renderfi prints its node tree."),
     var(Tests, "RF_FRAMES", Text, "all", "none", "The guard against hidden work of renderfi looks at these kinds of frames alone: their numbers, with commas (`2,4`)."),
     var(Tests, "RF_FULL", Flag, "0", "none", "The template equivalence test of renderfi also prints the failing case as it was before the reduction."),
