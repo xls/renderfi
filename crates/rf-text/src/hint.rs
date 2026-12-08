@@ -422,6 +422,23 @@ fn zone_row(zone: &Zone, y: f32, k: f32, fuzz: f32) -> Option<f32> {
     Some(if is_round && over.abs() >= 0.75 { flat + over.round() } else { flat })
 }
 
+/// What FreeType adds to the x-height before it cuts it to a row (40/64).
+const X_HEIGHT_UP: f32 = 40.0 / 64.0;
+
+/// The vertical scale (pixels per font unit) that hinting fits to, for a
+/// size of `k` pixels per font unit. As FreeType's light hinting does
+/// (`af_latin_metrics_scale_dim`), the top of round small letters (the
+/// x-height with its overshoot) plus 40/64 pixel is cut to a row, and all
+/// heights are scaled by as much: the x-height goes up already from 3/8 of
+/// a pixel over a row, so small text is as tall as in Chrome and other
+/// programs on Linux (12 px Noto Sans: 7 rows, not 6).
+pub(crate) fn vertical_scale(zones: &Zones, k: f32) -> f32 {
+    let Some(x) = zones.x_height else { return k };
+    let shoot = x.flat.max(x.round) * k;
+    let fitted = (shoot + X_HEIGHT_UP).floor();
+    if shoot > 0.0 && fitted > 0.0 { k * fitted / shoot } else { k }
+}
+
 /// Stem thickness in whole pixels, at least one.
 fn stem_rows(width: f32) -> f32 {
     width.round().max(1.0)
@@ -606,10 +623,12 @@ fn hinted(font: &Font, glyph: GlyphId, fit_to: &Fit) -> Option<Outline> {
     let k = fit_to.ppem / upem;
     let mut o = Outline::of(font, glyph)?;
     if k > 0.0 && k.is_finite() && fit_to.hint {
-        let anchors = fit(&edges(&o, upem), font.zones(), upem, k);
+        // (the rows are fitted at FreeType's scale; the points go back to this size's units)
+        let ky = vertical_scale(font.zones(), k);
+        let anchors = fit(&edges(&o, upem), font.zones(), upem, ky);
         if !anchors.is_empty() {
             for p in &mut o.points {
-                p[1] = warp(&anchors, p[1] * k) / k;
+                p[1] = warp(&anchors, p[1] * ky) / k;
             }
         }
     }
@@ -855,8 +874,9 @@ mod tests {
             let f = font(name);
             for ppem in [9.0, 11.0, 12.0, 13.0, 14.0, 16.5, 19.25, 22.75] {
                 let k = ppem / 1000.0;
-                let x_row = (f.zones().x_height.unwrap().flat * k).round();
-                let cap_row = (f.zones().cap_height.unwrap().flat * k).round();
+                let ky = vertical_scale(f.zones(), k);
+                let x_row = (f.zones().x_height.unwrap().flat * ky).round();
+                let cap_row = (f.zones().cap_height.unwrap().flat * ky).round();
                 for ch in "xzvonesu".chars() {
                     let (lo, hi) = fitted(&f, ch, ppem).y_range();
                     assert!((hi * k - x_row).abs() < 1e-3, "{name} {ch} at {ppem}: top {}", hi * k);

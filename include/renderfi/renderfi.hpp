@@ -5136,7 +5136,7 @@ public:
     RfBool32 getDeviceTiltWanted() const { RfBool32 pWanted{}; check(ctx_, rfGetDeviceTiltWanted(ctx_, &pWanted), "rfGetDeviceTiltWanted"); return pWanted; }
     /// Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).
     RfResult setSubpixelOrder(RfSubpixelOrder order) const { return check(ctx_, rfSetSubpixelOrder(ctx_, order), "rfSetSubpixelOrder"); }
-    /// How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5.
+    /// How much of Chrome's text gamma on Linux (Skia's, which makes light text a little stronger) is used: 0 (plain coverage) to 1. The default is 1.
     RfResult setTextContrast(float contrast) const { return check(ctx_, rfSetTextContrast(ctx_, contrast), "rfSetTextContrast"); }
     /// Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets.
     RfResult setSkin(RfSkin skin) const { return check(ctx_, rfSetSkin(ctx_, skin), "rfSetSkin"); }
