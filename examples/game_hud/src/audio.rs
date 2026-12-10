@@ -1,359 +1,658 @@
-//! The game's sound, with rf-audio: short clips made in code at start (no
-//! sound files), one clip player track for each sound, and a loop for the
-//! crush shield's hum. The game only counts the sounds it wants
-//! (`Game::sfx`); each frame this plays them and clears the counts.
+//! The game's sound: SID-style chips (sid.rs) on an rf-audio output
+//! stream. Each sound effect is an "instrument": a small program that runs
+//! a hundred times a second and sets a voice's registers (pitch sweeps,
+//! arpeggios, pulse width sweeps, noise bursts, filter sweeps), as the
+//! sound effects of 8-bit games were made. The game only counts the sounds
+//! it wants (`Game::sfx`); each frame this sends them to the audio thread
+//! through a lock-free queue, and the audio thread runs the chips.
+//!
+//! The chips: the first plays the loops (the crush shield's slow pulse
+//! width drone and the tethers' ring-modulated buzz), three play the
+//! effects (nine voices, a filter each), and the fifth plays the music, a
+//! short loop of our own that is off by default (N turns it on).
 //!
 //! The stream has the `Ambient` category (docs/audio.md): on a phone the
 //! music of other apps goes on and the silent switch mutes the game, as a
-//! web page's sounds in Safari. Where there is no sound device (or no host
-//! yet, as on the web) the game runs silent.
+//! web page's sounds in Safari. Where there is no sound device the game
+//! runs silent.
 
-use crate::game::{Game, Sfx};
-use rf_audio::{AudioCategory, ChannelId, Clip, ClipPlayer, Host, Interp, Mixer, MixerConfig, PlayInfo, Source, Steal, Stream, StreamConfig};
-use std::sync::Arc;
+#![cfg_attr(not(feature = "sound"), allow(dead_code))]
 
-/// The open sound: the stream, its mixer, one track for each sound and
-/// one for the hum.
-pub struct Audio {
-    _stream: Stream,
-    _host: Host,
-    mixer: Mixer,
-    tracks: [ChannelId; Sfx::COUNT],
-    hum: ChannelId,
-    humming: bool,
-    /// The tethers' buzz, while a tether holds.
-    buzz: ChannelId,
-    buzzing: bool,
-    muted: bool,
-    /// A small random number for the pitch of each shot.
-    seed: u32,
+use crate::game::Sfx;
+use crate::sid::{BAND, GATE, HIGH, LOW, NOISE, PULSE, RING, SAW, Sid, TRI};
+
+/// What the game asks of the audio thread.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cmd {
+    /// Play a sound, this many semitones higher.
+    Play(Sfx, f32),
+    Hum(bool),
+    Buzz(bool),
+    Music(bool),
+    Mute(bool),
 }
 
-impl Audio {
-    /// The system's default output, or `None` (and the game is silent)
-    /// when there is none.
-    pub fn open() -> Option<Audio> {
-        let host = Host::new().map_err(|e| eprintln!("game-hud: no sound: {e}")).ok()?;
-        let config = StreamConfig { category: AudioCategory::Ambient, name: "game-hud".into(), ..Default::default() };
-        let mut made = None;
-        let stream = host
-            .open_output(&config, |info| {
-                let (mixer, processor) = Mixer::new(MixerConfig::for_stream(info));
-                made = Some(mixer);
-                Box::new(processor)
-            })
-            .map_err(|e| eprintln!("game-hud: no sound: {e}"))
-            .ok()?;
-        let mut mixer = made?;
-        let rate = mixer.config().sample_rate;
-        let mut tracks = [mixer.master(); Sfx::COUNT];
-        for (i, sfx) in Sfx::ALL.iter().enumerate() {
-            let samples = make(*sfx, rate);
-            let clip = Arc::new(Clip::from_planar(rate, &[&samples]));
-            let player = ClipPlayer { interp: Interp::Linear, max_voices: 8, max_starts: 16, steal: Steal::Oldest, ..ClipPlayer::new(clip) };
-            tracks[i] = mixer.add_track(&format!("{sfx:?}"), Source::clip_player(player)).ok()?;
-            let _ = mixer.set_gain(tracks[i], level(*sfx));
-        }
-        let hum = hum(rate);
-        let frames = hum.len() as u64;
-        let player = ClipPlayer { interp: Interp::Linear, max_voices: 1, max_starts: 4, steal: Steal::Oldest, ..ClipPlayer::new(Arc::new(Clip::from_planar(rate, &[&hum]))) };
-        let hum = mixer.add_track("hum", Source::clip_player(player)).ok()?;
-        let _ = mixer.set_loop(hum, Some((0, frames)));
-        let _ = mixer.set_gain(hum, 0.32);
-        let buzz_clip = buzz(rate);
-        let frames = buzz_clip.len() as u64;
-        let player = ClipPlayer { interp: Interp::Linear, max_voices: 1, max_starts: 4, steal: Steal::Oldest, ..ClipPlayer::new(Arc::new(Clip::from_planar(rate, &[&buzz_clip]))) };
-        let buzz = mixer.add_track("buzz", Source::clip_player(player)).ok()?;
-        let _ = mixer.set_loop(buzz, Some((0, frames)));
-        let _ = mixer.set_gain(buzz, 0.14);
-        let _ = mixer.set_gain(mixer.master(), 0.8);
-        mixer.commit();
-        Some(Audio { _stream: stream, _host: host, mixer, tracks, hum, humming: false, buzz, buzzing: false, muted: false, seed: 0x1234_5678 })
-    }
+// ---- instruments --------------------------------------------------------
 
-    /// Play what the game asked for since the last frame, start or stop
-    /// the hum, and follow the mute. Sends nothing when nothing changed.
-    pub fn update(&mut self, game: &mut Game) {
-        let mut sent = false;
-        if game.muted != self.muted {
-            self.muted = game.muted;
-            let _ = self.mixer.set_mute(self.mixer.master(), self.muted);
-            sent = true;
-        }
-        for (i, n) in game.sfx.iter_mut().enumerate() {
-            if *n == 0 {
-                continue;
-            }
-            // many at once play as one, a little louder; shots get a
-            // slightly different pitch each, so a burst does not drone
-            let gain = 1.0 + 0.2 * ((*n).min(4) - 1) as f32;
-            *n = 0;
-            if self.muted {
-                continue;
-            }
-            self.seed = self.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            let mut speed = 1.0 + ((self.seed >> 16) as f32 / 65536.0 - 0.5) * 0.08;
-            if Sfx::ALL[i] == Sfx::Chain {
-                // each link of a chain a step higher (a semitone)
-                speed = 2f32.powf(game.chain.min(12) as f32 / 12.0);
-            }
-            let _ = self.mixer.play(self.tracks[i], PlayInfo { speed, gain, ..PlayInfo::now() });
-            sent = true;
-        }
-        let hum = game.crushing && game.playing() && !self.muted;
-        if hum != self.humming {
-            self.humming = hum;
-            let _ = if hum { self.mixer.play(self.hum, PlayInfo::now()) } else { self.mixer.stop(self.hum, None) };
-            sent = true;
-        }
-        let buzz = game.tethered() && game.playing() && !self.muted;
-        if buzz != self.buzzing {
-            self.buzzing = buzz;
-            let _ = if buzz { self.mixer.play(self.buzz, PlayInfo::now()) } else { self.mixer.stop(self.buzz, None) };
-            sent = true;
-        }
-        if sent {
-            self.mixer.commit();
-        }
-    }
+/// A sound effect as a program for one voice, run at `TICK` Hz.
+pub struct Patch {
+    /// The waveform bits, the attack and decay, the sustain and release.
+    wave: u8,
+    ad: u8,
+    sr: u8,
+    /// The start pitch in Hz, and what each tick multiplies it by.
+    hz: f32,
+    slide: f32,
+    /// Semitones played in turn, each for `arp_ticks` ticks (a fast
+    /// arpeggio), round and round.
+    arp: &'static [i8],
+    arp_ticks: u8,
+    /// The pulse width (0 to 4095) and its change each tick (it bounces
+    /// between 0x100 and 0xF00).
+    pw: u16,
+    pw_step: i16,
+    /// Ticks with noise at the start (a click or a hit before the tone).
+    noise: u8,
+    /// Ticks the gate stays on, and ticks before the voice is free.
+    gate: u8,
+    len: u8,
+    /// The filter: a start cutoff (0: not filtered), its change each tick,
+    /// the resonance and the mode.
+    cut: u16,
+    cut_step: i16,
+    res: u8,
+    mode: u8,
+    /// How loud in the mix.
+    level: f32,
 }
 
-/// The level of each sound in the mix.
-fn level(s: Sfx) -> f32 {
+const BASE: Patch = Patch { wave: PULSE, ad: 0x00, sr: 0x08, hz: 440.0, slide: 1.0, arp: &[], arp_ticks: 1, pw: 0x800, pw_step: 0, noise: 0, gate: 4, len: 12, cut: 0, cut_step: 0, res: 0, mode: LOW, level: 0.5 };
+
+/// Instrument programs run this many times a second.
+const TICK: u32 = 100;
+
+/// The instrument of each sound. Lasers sweep down on a pulse; blasts are
+/// noise through a falling filter; level up and unlock are fast
+/// arpeggios.
+pub fn patch(s: Sfx) -> &'static Patch {
+    const CARBINE: Patch = Patch { pw: 0x300, hz: 1500.0, slide: 0.86, noise: 1, gate: 3, len: 10, level: 0.45, ..BASE };
+    const SCATTER: Patch = Patch { wave: NOISE, hz: 2600.0, slide: 0.94, sr: 0x09, gate: 2, len: 40, cut: 1700, cut_step: -45, res: 6, level: 0.8, ..BASE };
+    const RICOCHET: Patch = Patch { wave: TRI, hz: 1600.0, slide: 0.95, arp: &[0, 12], gate: 6, len: 16, level: 0.6, ..BASE };
+    const LMG: Patch = Patch { pw: 0x600, hz: 950.0, slide: 0.84, noise: 1, gate: 2, len: 7, level: 0.4, ..BASE };
+    const RAIL: Patch = Patch { wave: SAW, noise: 2, hz: 2400.0, slide: 0.8, sr: 0x0A, gate: 8, len: 45, cut: 2047, cut_step: -45, res: 10, level: 0.95, ..BASE };
+    const BEAM: Patch = Patch { pw: 0x200, pw_step: 140, hz: 180.0, arp: &[0, 7], gate: 9, len: 12, level: 0.32, ..BASE };
+    const SWARM: Patch = Patch { pw: 0x400, pw_step: 60, hz: 420.0, slide: 1.06, gate: 10, len: 22, level: 0.45, ..BASE };
+    const ARC: Patch = Patch { wave: NOISE, hz: 6000.0, slide: 0.97, gate: 6, len: 18, cut: 1800, cut_step: -60, res: 12, mode: BAND, level: 0.6, ..BASE };
+    const BOUNCE: Patch = Patch { wave: TRI, hz: 2600.0, slide: 0.97, gate: 2, len: 7, level: 0.35, ..BASE };
+    const HIT: Patch = Patch { wave: NOISE, hz: 3200.0, sr: 0x04, gate: 1, len: 5, level: 0.25, ..BASE };
+    const CRIT: Patch = Patch { hz: 1760.0, arp: &[0, 12], gate: 3, len: 8, level: 0.35, ..BASE };
+    const KILL: Patch = Patch { wave: NOISE, hz: 1300.0, slide: 0.9, sr: 0x07, gate: 3, len: 25, cut: 1400, cut_step: -50, res: 4, level: 0.6, ..BASE };
+    const BIG_KILL: Patch = Patch { wave: NOISE, hz: 600.0, slide: 0.95, sr: 0x0A, gate: 6, len: 70, cut: 1300, cut_step: -16, res: 8, level: 0.9, ..BASE };
+    const EXPLODE: Patch = Patch { wave: NOISE, hz: 900.0, sr: 0x09, gate: 4, len: 45, cut: 1500, cut_step: -35, res: 5, level: 0.8, ..BASE };
+    const RELOAD: Patch = Patch { wave: NOISE, hz: 4200.0, arp: &[0, 0, 0, 0, 0, -24, -24], sr: 0x04, gate: 7, len: 10, level: 0.3, ..BASE };
+    const LOADED: Patch = Patch { wave: TRI, hz: 880.0, arp: &[0, 12], arp_ticks: 2, noise: 1, gate: 4, len: 10, level: 0.4, ..BASE };
+    const DRY: Patch = Patch { pw: 0x100, hz: 3000.0, sr: 0x02, gate: 1, len: 3, level: 0.25, ..BASE };
+    const HURT: Patch = Patch { wave: SAW, hz: 330.0, slide: 0.93, arp: &[0, 1], gate: 10, len: 22, level: 0.55, ..BASE };
+    const SHIELD_ON: Patch = Patch { pw: 0x200, pw_step: 100, hz: 200.0, slide: 1.06, ad: 0x20, sr: 0x88, gate: 25, len: 45, cut: 400, cut_step: 40, res: 10, level: 0.6, ..BASE };
+    const SHIELD_OFF: Patch = Patch { hz: 800.0, slide: 0.94, sr: 0x88, gate: 18, len: 32, level: 0.45, ..BASE };
+    const CRUSH: Patch = Patch { wave: NOISE, hz: 420.0, sr: 0x05, gate: 2, len: 9, cut: 600, res: 6, level: 0.5, ..BASE };
+    const PULSE_FX: Patch = Patch { wave: TRI, hz: 130.0, slide: 0.97, noise: 2, sr: 0x0A, gate: 12, len: 45, level: 0.8, ..BASE };
+    const DASH: Patch = Patch { wave: NOISE, hz: 1500.0, slide: 1.08, sr: 0x06, gate: 6, len: 16, cut: 500, cut_step: 80, res: 4, mode: HIGH, level: 0.5, ..BASE };
+    const LEVEL_UP: Patch = Patch { pw: 0x800, hz: 523.25, arp: &[0, 4, 7, 12, 16, 19, 24], arp_ticks: 2, sr: 0x89, gate: 30, len: 50, level: 0.5, ..BASE };
+    const UNLOCK: Patch = Patch { pw: 0x400, pw_step: 50, hz: 392.0, arp: &[0, 7, 12, 16, 19, 24, 28, 31, 36], arp_ticks: 2, sr: 0x89, gate: 40, len: 70, level: 0.55, ..BASE };
+    const PICKUP: Patch = Patch { wave: TRI, hz: 1046.5, arp: &[0, 7, 12], arp_ticks: 2, gate: 6, len: 14, level: 0.45, ..BASE };
+    const WAVE: Patch = Patch { wave: SAW, hz: 220.0, arp: &[0, 0, 0, 5, 5, 5, 7, 7, 7, 12], arp_ticks: 3, sr: 0x99, gate: 30, len: 55, cut: 500, cut_step: 30, res: 8, level: 0.55, ..BASE };
+    const ENEMY_SHOT: Patch = Patch { hz: 700.0, slide: 0.93, gate: 3, len: 9, level: 0.28, ..BASE };
+    const CHARGE: Patch = Patch { wave: SAW, hz: 110.0, slide: 1.05, sr: 0x86, gate: 20, len: 32, level: 0.5, ..BASE };
+    const SWITCH: Patch = Patch { hz: 1200.0, arp: &[0, 5], gate: 2, len: 5, level: 0.28, ..BASE };
+    const ROCKET: Patch = Patch { wave: NOISE, hz: 900.0, ad: 0x20, sr: 0x08, gate: 10, len: 50, cut: 300, cut_step: 25, res: 4, mode: BAND, level: 0.7, ..BASE };
+    const ROCKET_BLAST: Patch = Patch { wave: NOISE, hz: 520.0, slide: 0.97, sr: 0x0B, gate: 10, len: 90, cut: 2047, cut_step: -22, res: 11, level: 1.0, ..BASE };
+    const MINE_DROP: Patch = Patch { wave: TRI, hz: 220.0, slide: 0.9, gate: 3, len: 12, level: 0.55, ..BASE };
+    const MINE_BEEP: Patch = Patch { hz: 1975.5, gate: 2, len: 5, level: 0.28, ..BASE };
+    const MINE_BLAST: Patch = Patch { wave: NOISE, hz: 450.0, sr: 0x0B, gate: 8, len: 80, cut: 2000, cut_step: -25, res: 10, level: 1.0, ..BASE };
+    const CORE_BLAST: Patch = Patch { wave: NOISE, hz: 320.0, slide: 0.98, sr: 0x0B, gate: 10, len: 90, cut: 1600, cut_step: -18, res: 13, level: 1.0, ..BASE };
+    const CHAIN: Patch = Patch { wave: TRI, hz: 660.0, arp: &[0, 12], gate: 6, len: 15, level: 0.5, ..BASE };
+    const FUSE: Patch = Patch { pw: 0x200, pw_step: 200, hz: 400.0, slide: 1.07, gate: 25, len: 30, level: 0.42, ..BASE };
+    const ZAP: Patch = Patch { wave: NOISE, hz: 8000.0, slide: 0.9, gate: 4, len: 14, cut: 1500, res: 14, mode: BAND, level: 0.55, ..BASE };
     match s {
-        Sfx::Hit => 0.25,
-        Sfx::Crit => 0.35,
-        Sfx::Lmg | Sfx::Carbine => 0.4,
-        Sfx::Beam => 0.35,
-        Sfx::Bounce | Sfx::MineBeep | Sfx::EnemyShot => 0.35,
-        Sfx::Crush => 0.5,
-        Sfx::CoreBlast => 0.8,
-        _ => 0.6,
+        Sfx::Carbine => &CARBINE,
+        Sfx::Scatter => &SCATTER,
+        Sfx::Ricochet => &RICOCHET,
+        Sfx::Lmg => &LMG,
+        Sfx::Rail => &RAIL,
+        Sfx::Beam => &BEAM,
+        Sfx::Swarm => &SWARM,
+        Sfx::Arc => &ARC,
+        Sfx::Bounce => &BOUNCE,
+        Sfx::Hit => &HIT,
+        Sfx::Crit => &CRIT,
+        Sfx::Kill => &KILL,
+        Sfx::BigKill => &BIG_KILL,
+        Sfx::Explode => &EXPLODE,
+        Sfx::Reload => &RELOAD,
+        Sfx::Loaded => &LOADED,
+        Sfx::Dry => &DRY,
+        Sfx::Hurt => &HURT,
+        Sfx::ShieldOn => &SHIELD_ON,
+        Sfx::ShieldOff => &SHIELD_OFF,
+        Sfx::Crush => &CRUSH,
+        Sfx::Pulse => &PULSE_FX,
+        Sfx::Dash => &DASH,
+        Sfx::LevelUp => &LEVEL_UP,
+        Sfx::Unlock => &UNLOCK,
+        Sfx::Pickup => &PICKUP,
+        Sfx::Wave => &WAVE,
+        Sfx::EnemyShot => &ENEMY_SHOT,
+        Sfx::Charge => &CHARGE,
+        Sfx::Switch => &SWITCH,
+        Sfx::Rocket => &ROCKET,
+        Sfx::RocketBlast => &ROCKET_BLAST,
+        Sfx::MineDrop => &MINE_DROP,
+        Sfx::MineBeep => &MINE_BEEP,
+        Sfx::MineBlast => &MINE_BLAST,
+        Sfx::CoreBlast => &CORE_BLAST,
+        Sfx::Chain => &CHAIN,
+        Sfx::Fuse => &FUSE,
+        Sfx::Zap => &ZAP,
     }
 }
 
-// ---- the synthesizer --------------------------------------------------
-
-/// The shape of a voice's wave.
+/// A patch that plays on an effect voice now.
 #[derive(Clone, Copy)]
-enum Wave {
-    Sine,
-    Square,
-    Saw,
-    Tri,
-    Noise,
+struct Playing {
+    patch: &'static Patch,
+    tick: u16,
+    hz: f32,
+    shift: f32,
+    pw: i32,
+    cut: i32,
 }
 
-/// One voice of a sound: a wave whose pitch glides from `f0` to `f1`
-/// (Hz), at `gain`, starting at `at` seconds, with an attack and an
-/// exponential decay (seconds to fall to about a third), and a low-pass
-/// filter (0..1, 1 is open) that makes noise dull or bright.
-#[derive(Clone, Copy)]
-struct Voice {
-    wave: Wave,
-    f0: f32,
-    f1: f32,
-    gain: f32,
-    at: f32,
-    attack: f32,
-    decay: f32,
-    tone: f32,
+// ---- the music ----------------------------------------------------------
+
+/// The music: four bars of sixteen steps in A minor, our own. A pulse
+/// bass, a fast chord arpeggio, and drums made of noise and a falling
+/// triangle. Notes are semitones above A1 (55 Hz); 0 is a rest.
+const STEP_TICKS: u32 = 12;
+const BASS: [[u8; 16]; 4] = [
+    [1, 0, 13, 0, 1, 0, 1, 13, 0, 1, 0, 13, 1, 0, 11, 0],
+    [9, 0, 21, 0, 9, 0, 9, 21, 0, 9, 0, 21, 9, 0, 8, 0],
+    [4, 0, 16, 0, 4, 0, 4, 16, 0, 4, 0, 16, 4, 0, 6, 0],
+    [11, 0, 23, 0, 11, 0, 11, 23, 0, 11, 13, 15, 16, 0, 15, 13],
+];
+/// The chord of each bar, as semitones above A3: A minor, F, C, G.
+const CHORDS: [[i8; 3]; 4] = [[0, 3, 7], [-4, 0, 3], [3, 7, 10], [-2, 2, 5]];
+/// Drums: 1 a kick, 2 a snare, 3 a hat.
+const DRUMS: [u8; 16] = [1, 0, 3, 0, 2, 0, 3, 1, 0, 1, 3, 0, 2, 0, 3, 3];
+
+fn semis(base: f32, n: f32) -> f32 {
+    base * (n / 12.0).exp2()
 }
 
-const fn voice(wave: Wave, f0: f32, f1: f32, gain: f32, decay: f32) -> Voice {
-    Voice { wave, f0, f1, gain, at: 0.0, attack: 0.002, decay, tone: 1.0 }
+// ---- the board: the chips and their drivers -------------------------------
+
+const LOOPS: usize = 0;
+const FX: [usize; 3] = [1, 2, 3];
+const MUSIC: usize = 4;
+
+/// All the chips and what plays on them. Plain data: it is made on the
+/// app's thread and moved to the audio thread, which only calls `command`
+/// and `sample` (no allocation).
+pub struct Board {
+    chips: [Sid; 5],
+    /// What plays on each effect voice, chip by chip.
+    playing: [[Option<Playing>; 3]; 3],
+    /// Samples to the next instrument tick, and samples a tick.
+    to_tick: u32,
+    tick_len: u32,
+    hum: bool,
+    hum_pw: i32,
+    hum_up: bool,
+    buzz: bool,
+    music: bool,
+    music_tick: u32,
+    muted: bool,
+    /// Ticks since start, to find the oldest voice to take.
+    now: u32,
 }
 
-/// Add `v` into `out` at `rate` samples a second.
-fn add(out: &mut [f32], rate: f32, v: Voice) {
-    let start = (v.at * rate) as usize;
-    let len = out.len().saturating_sub(start);
-    let mut phase = 0.0f32;
-    let mut low = 0.0f32;
-    let mut seed = 0x9E37_79B9u32 ^ (v.f0 as u32).wrapping_mul(2_654_435_761);
-    let ratio = (v.f1.max(1.0) / v.f0.max(1.0)).ln();
-    for i in 0..len {
-        let t = i as f32 / rate;
-        let k = i as f32 / len.max(1) as f32;
-        let f = v.f0.max(1.0) * (ratio * k).exp();
-        phase = (phase + f / rate).fract();
-        let x = match v.wave {
-            Wave::Sine => (phase * std::f32::consts::TAU).sin(),
-            Wave::Square => {
-                if phase < 0.5 {
-                    0.7
-                } else {
-                    -0.7
+impl Board {
+    pub fn new(rate: u32) -> Board {
+        let mut b = Board {
+            chips: std::array::from_fn(|_| Sid::new(rate)),
+            playing: [[None; 3]; 3],
+            to_tick: 0,
+            tick_len: (rate / TICK).max(1),
+            hum: false,
+            hum_pw: 0x200,
+            hum_up: true,
+            buzz: false,
+            music: false,
+            music_tick: 0,
+            muted: false,
+            now: 0,
+        };
+        // the loops' chip: voice 0 the hum through a low pass; voices 1
+        // and 2 the buzz, 2 ring-modulated by 1 (1 itself stays silent)
+        let l = &mut b.chips[LOOPS];
+        l.set_hz(0, 55.0);
+        l.set_adsr(0, 0x80, 0xF8);
+        l.voices[0].level = 0.5;
+        l.route = 1;
+        l.set_filter(520, 7);
+        l.set_hz(1, 93.0);
+        l.set_control(1, TRI);
+        l.set_hz(2, 340.0);
+        l.set_adsr(2, 0x40, 0xA6);
+        l.voices[2].level = 0.4;
+        // the music's chip: bass through a low pass, the arpeggio, drums
+        let m = &mut b.chips[MUSIC];
+        m.set_adsr(0, 0x05, 0x48);
+        m.voices[0].pw = 0x500;
+        m.voices[0].level = 0.6;
+        m.set_adsr(1, 0x00, 0x8A);
+        m.voices[1].pw = 0x300;
+        m.voices[1].level = 0.3;
+        m.set_adsr(2, 0x00, 0x05);
+        m.voices[2].level = 0.45;
+        m.route = 1;
+        m.set_filter(700, 9);
+        b
+    }
+
+    pub fn command(&mut self, cmd: Cmd) {
+        match cmd {
+            Cmd::Play(s, shift) => self.play(patch(s), shift),
+            Cmd::Hum(on) => {
+                self.hum = on;
+                self.chips[LOOPS].set_control(0, if on { PULSE | GATE } else { PULSE });
+            }
+            Cmd::Buzz(on) => {
+                self.buzz = on;
+                self.chips[LOOPS].set_control(2, if on { TRI | RING | GATE } else { TRI | RING });
+            }
+            Cmd::Music(on) => {
+                self.music = on;
+                self.music_tick = 0;
+                if !on {
+                    for v in 0..3 {
+                        let c = self.chips[MUSIC].voices[v].control & !GATE;
+                        self.chips[MUSIC].set_control(v, c);
+                    }
                 }
             }
-            Wave::Saw => (phase * 2.0 - 1.0) * 0.7,
-            Wave::Tri => 1.0 - 4.0 * (phase - 0.5).abs(),
-            Wave::Noise => {
-                seed ^= seed << 13;
-                seed ^= seed >> 17;
-                seed ^= seed << 5;
-                (seed as f32 / u32::MAX as f32) * 2.0 - 1.0
+            Cmd::Mute(on) => self.muted = on,
+        }
+    }
+
+    /// Start `p` on a free effect voice; a filtered sound takes a chip
+    /// whose filter is free. With no free voice, the oldest sound stops.
+    fn play(&mut self, p: &'static Patch, shift: f32) {
+        let filtered = p.cut > 0;
+        let busy_filter = |row: &[Option<Playing>; 3]| row.iter().flatten().any(|q| q.patch.cut > 0);
+        let mut best: Option<(usize, usize, u32)> = None;
+        for c in 0..3 {
+            if filtered && busy_filter(&self.playing[c]) {
+                continue;
+            }
+            for v in 0..3 {
+                let score = match &self.playing[c][v] {
+                    None => u32::MAX,
+                    Some(q) => q.tick as u32,
+                };
+                if best.is_none_or(|b| score > b.2) {
+                    best = Some((c, v, score));
+                }
+            }
+        }
+        // every filter busy: take the oldest filtered sound's voice
+        let (c, v) = match best {
+            Some((c, v, _)) => (c, v),
+            None => {
+                let mut pick = (0, 0, 0);
+                for c in 0..3 {
+                    for v in 0..3 {
+                        if let Some(q) = &self.playing[c][v]
+                            && q.patch.cut > 0
+                            && q.tick as u32 >= pick.2
+                        {
+                            pick = (c, v, q.tick as u32);
+                        }
+                    }
+                }
+                (pick.0, pick.1)
             }
         };
-        low += (x - low) * v.tone;
-        let env = (t / v.attack).min(1.0) * (-t / v.decay).exp();
-        out[start + i] += low * env * v.gain;
+        if filtered {
+            // the chip's filter is this sound's now
+            for q in self.playing[c].iter_mut() {
+                if q.is_some_and(|q| q.patch.cut > 0) {
+                    *q = None;
+                }
+            }
+        }
+        let chip = &mut self.chips[FX[c]];
+        chip.set_control(v, 0);
+        chip.set_adsr(v, p.ad, p.sr);
+        chip.voices[v].level = p.level;
+        // its program starts at the next tick
+        self.playing[c][v] = Some(Playing { patch: p, tick: 0, hz: p.hz, shift, pw: p.pw as i32, cut: p.cut as i32 });
+    }
+
+    /// One tick of the program of effect voice `v` of chip `c`.
+    fn run_voice(&mut self, c: usize, v: usize) {
+        let Some(q) = &mut self.playing[c][v] else { return };
+        let p = q.patch;
+        let chip = &mut self.chips[FX[c]];
+        if q.tick >= p.len as u16 {
+            chip.set_control(v, p.wave);
+            if q.tick >= p.len as u16 + 40 || chip.quiet(v) {
+                self.playing[c][v] = None;
+            }
+            q_tick_up(&mut self.playing[c][v]);
+            return;
+        }
+        let step = if p.arp.is_empty() { 0.0 } else { p.arp[(q.tick as usize / p.arp_ticks.max(1) as usize) % p.arp.len()] as f32 };
+        chip.set_hz(v, semis(q.hz, step + q.shift));
+        q.hz *= p.slide;
+        chip.voices[v].pw = q.pw.clamp(0, 0xFFF) as u16;
+        q.pw += p.pw_step as i32;
+        if q.pw > 0xF00 || q.pw < 0x100 {
+            // a pulse width sweep bounces
+            q.pw = q.pw.clamp(0x100, 0xF00);
+        }
+        let wave = if (q.tick as u8) < p.noise { NOISE } else { p.wave };
+        let gate = if q.tick < p.gate as u16 { GATE } else { 0 };
+        chip.set_control(v, wave | gate);
+        if p.cut > 0 {
+            chip.route |= 1 << v;
+            chip.mode = p.mode;
+            chip.set_filter(q.cut.clamp(0, 2047) as u16, p.res);
+            q.cut += p.cut_step as i32;
+        } else {
+            chip.route &= !(1 << v);
+        }
+        q.tick += 1;
+    }
+
+    /// One tick of every program, the loops and the music.
+    fn tick(&mut self) {
+        self.now = self.now.wrapping_add(1);
+        for c in 0..3 {
+            for v in 0..3 {
+                self.run_voice(c, v);
+            }
+        }
+        if self.hum {
+            // the drone: its pulse width sweeps slowly up and down
+            self.hum_pw += if self.hum_up { 14 } else { -14 };
+            if !(0x200..=0xE00).contains(&self.hum_pw) {
+                self.hum_up = !self.hum_up;
+            }
+            self.chips[LOOPS].voices[0].pw = self.hum_pw.clamp(0, 0xFFF) as u16;
+        }
+        if self.music {
+            self.music_step();
+        }
+    }
+
+    /// The music, one tick.
+    fn music_step(&mut self) {
+        let t = self.music_tick;
+        self.music_tick = (t + 1) % (STEP_TICKS * 64);
+        let (step, sub) = ((t / STEP_TICKS) as usize, t % STEP_TICKS);
+        let (bar, beat) = (step / 16, step % 16);
+        let m = &mut self.chips[MUSIC];
+        // the bass: a note at its step, the gate off before the next
+        if sub == 0 {
+            let n = BASS[bar][beat];
+            if n > 0 {
+                m.set_hz(0, semis(55.0, n as f32 - 1.0));
+                m.set_control(0, PULSE | GATE);
+            }
+        } else if sub == STEP_TICKS - 3 {
+            m.set_control(0, PULSE);
+        }
+        // the bass's pulse width moves through the bar
+        m.voices[0].pw = 0x300 + ((t % (STEP_TICKS * 16)) * 8) as u16;
+        // the arpeggio: the bar's chord, a note each tick
+        let chord = CHORDS[bar];
+        m.set_hz(1, semis(220.0, chord[(t % 3) as usize] as f32 + if (t / 3).is_multiple_of(2) { 12.0 } else { 0.0 }));
+        m.set_control(1, PULSE | GATE);
+        // the drums
+        match (DRUMS[beat], sub) {
+            (1, 0) => {
+                m.set_hz(2, 180.0);
+                m.set_control(2, TRI | GATE);
+            }
+            (1, 1..=4) => m.set_hz(2, 180.0 * 0.7f32.powi(sub as i32)),
+            (2, 0) => {
+                m.set_hz(2, 2600.0);
+                m.set_control(2, NOISE | GATE);
+            }
+            (3, 0) => {
+                m.set_hz(2, 9000.0);
+                m.set_control(2, NOISE | GATE);
+            }
+            (_, 2) => m.set_control(2, m.voices[2].control & !GATE),
+            _ => {}
+        }
+    }
+
+    /// The next sample of the mix.
+    pub fn sample(&mut self) -> f32 {
+        if self.to_tick == 0 {
+            self.to_tick = self.tick_len;
+            self.tick();
+        }
+        self.to_tick -= 1;
+        if self.muted {
+            return 0.0;
+        }
+        // a chip with every voice silent costs nothing
+        let mut s = 0.0;
+        for c in &mut self.chips {
+            if !c.idle() {
+                s += c.sample();
+            }
+        }
+        (s * 0.7).clamp(-1.0, 1.0)
     }
 }
 
-/// A sound of `seconds` from `voices`, faded out at its end and kept
-/// under full scale.
-fn render(seconds: f32, rate: u32, voices: &[Voice]) -> Vec<f32> {
-    let r = rate as f32;
-    let mut out = vec![0.0; (seconds * r) as usize];
-    for v in voices {
-        add(&mut out, r, *v);
-    }
-    let fade = (0.01 * r) as usize;
-    let n = out.len();
-    for i in 0..fade.min(n) {
-        out[n - 1 - i] *= i as f32 / fade as f32;
-    }
-    let peak = out.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-    if peak > 0.95 {
-        let k = 0.95 / peak;
-        out.iter_mut().for_each(|s| *s *= k);
-    }
-    out
-}
-
-/// A voice that starts later.
-fn later(mut v: Voice, at: f32) -> Voice {
-    v.at = at;
-    v
-}
-
-/// A voice through a low-pass filter (smaller `tone`: duller).
-fn dull(mut v: Voice, tone: f32) -> Voice {
-    v.tone = tone;
-    v
-}
-
-/// Make the clip of sound `s`.
-pub fn make(s: Sfx, rate: u32) -> Vec<f32> {
-    use Wave::*;
-    match s {
-        Sfx::Carbine => render(0.12, rate, &[dull(voice(Noise, 1.0, 1.0, 0.6, 0.018), 0.5), voice(Square, 240.0, 90.0, 0.35, 0.03)]),
-        Sfx::Scatter => render(0.4, rate, &[dull(voice(Noise, 1.0, 1.0, 0.9, 0.08), 0.35), voice(Sine, 130.0, 42.0, 0.8, 0.09)]),
-        Sfx::Ricochet => render(0.2, rate, &[voice(Tri, 950.0, 380.0, 0.5, 0.06), dull(voice(Noise, 1.0, 1.0, 0.3, 0.015), 0.6)]),
-        Sfx::Lmg => render(0.1, rate, &[dull(voice(Noise, 1.0, 1.0, 0.6, 0.016), 0.4), voice(Square, 170.0, 70.0, 0.4, 0.028)]),
-        Sfx::Rail => render(0.6, rate, &[voice(Saw, 2200.0, 180.0, 0.45, 0.15), voice(Sine, 70.0, 40.0, 0.8, 0.15), dull(voice(Noise, 1.0, 1.0, 0.4, 0.04), 0.7)]),
-        Sfx::Beam => render(0.13, rate, &[Voice { attack: 0.01, ..voice(Saw, 110.0, 112.0, 0.45, 0.5) }, Voice { attack: 0.01, ..voice(Square, 221.0, 219.0, 0.2, 0.5) }]),
-        Sfx::Swarm => render(0.3, rate, &[dull(Voice { attack: 0.03, ..voice(Noise, 1.0, 1.0, 0.5, 0.1) }, 0.25), voice(Square, 300.0, 620.0, 0.2, 0.08)]),
-        Sfx::Arc => render(0.22, rate, &[dull(voice(Noise, 1.0, 1.0, 0.6, 0.05), 0.9), voice(Saw, 1500.0, 800.0, 0.3, 0.06), later(dull(voice(Noise, 1.0, 1.0, 0.4, 0.03), 0.9), 0.06)]),
-        Sfx::Bounce => render(0.1, rate, &[voice(Sine, 2400.0, 1700.0, 0.5, 0.03)]),
-        Sfx::Hit => render(0.06, rate, &[dull(voice(Noise, 1.0, 1.0, 0.5, 0.008), 0.6), voice(Sine, 620.0, 500.0, 0.3, 0.015)]),
-        Sfx::Crit => render(0.1, rate, &[voice(Sine, 1250.0, 1250.0, 0.4, 0.03), voice(Sine, 1870.0, 1870.0, 0.3, 0.025)]),
-        Sfx::Kill => render(0.3, rate, &[dull(voice(Noise, 1.0, 1.0, 0.7, 0.05), 0.4), voice(Sine, 320.0, 55.0, 0.7, 0.07)]),
-        Sfx::BigKill => render(0.8, rate, &[voice(Sine, 95.0, 30.0, 1.0, 0.25), dull(voice(Noise, 1.0, 1.0, 0.8, 0.2), 0.2)]),
-        Sfx::Explode => render(0.4, rate, &[dull(voice(Noise, 1.0, 1.0, 0.8, 0.1), 0.25), voice(Sine, 110.0, 38.0, 0.7, 0.1)]),
-        Sfx::Reload => render(0.16, rate, &[dull(voice(Noise, 1.0, 1.0, 0.5, 0.006), 0.8), later(voice(Tri, 400.0, 300.0, 0.3, 0.02), 0.07)]),
-        Sfx::Loaded => render(0.14, rate, &[dull(voice(Noise, 1.0, 1.0, 0.6, 0.008), 0.7), later(voice(Tri, 900.0, 900.0, 0.3, 0.02), 0.04)]),
-        Sfx::Dry => render(0.05, rate, &[voice(Square, 1800.0, 1600.0, 0.25, 0.006)]),
-        Sfx::Hurt => render(0.3, rate, &[voice(Square, 230.0, 110.0, 0.45, 0.08), dull(voice(Noise, 1.0, 1.0, 0.5, 0.05), 0.3)]),
-        Sfx::ShieldOn => render(0.45, rate, &[Voice { attack: 0.05, ..voice(Sine, 180.0, 620.0, 0.6, 0.25) }, voice(Square, 90.0, 180.0, 0.2, 0.2)]),
-        Sfx::ShieldOff => render(0.4, rate, &[voice(Sine, 600.0, 140.0, 0.5, 0.15)]),
-        Sfx::Crush => render(0.14, rate, &[dull(voice(Noise, 1.0, 1.0, 0.8, 0.04), 0.15), voice(Square, 72.0, 55.0, 0.4, 0.05)]),
-        Sfx::Pulse => render(0.6, rate, &[voice(Sine, 90.0, 40.0, 0.9, 0.2), dull(Voice { attack: 0.02, ..voice(Noise, 1.0, 1.0, 0.5, 0.15) }, 0.3)]),
-        Sfx::Dash => render(0.25, rate, &[dull(Voice { attack: 0.03, ..voice(Noise, 1.0, 1.0, 0.6, 0.07) }, 0.5)]),
-        Sfx::LevelUp => render(0.75, rate, &[voice(Tri, 523.0, 523.0, 0.5, 0.1), later(voice(Tri, 659.0, 659.0, 0.5, 0.1), 0.1), later(voice(Tri, 784.0, 784.0, 0.5, 0.1), 0.2), later(voice(Tri, 1047.0, 1047.0, 0.6, 0.2), 0.3)]),
-        Sfx::Unlock => render(1.0, rate, &[
-            voice(Square, 392.0, 392.0, 0.3, 0.1),
-            later(voice(Square, 523.0, 523.0, 0.3, 0.1), 0.1),
-            later(voice(Square, 659.0, 659.0, 0.3, 0.1), 0.2),
-            later(voice(Square, 784.0, 784.0, 0.35, 0.3), 0.3),
-            later(voice(Sine, 1568.0, 1568.0, 0.25, 0.3), 0.3),
-            later(voice(Sine, 2093.0, 2093.0, 0.2, 0.25), 0.42),
-        ]),
-        Sfx::Pickup => render(0.16, rate, &[voice(Sine, 880.0, 1320.0, 0.5, 0.05)]),
-        Sfx::Wave => render(0.7, rate, &[dull(Voice { attack: 0.02, ..voice(Saw, 220.0, 220.0, 0.4, 0.15) }, 0.2), later(dull(Voice { attack: 0.02, ..voice(Saw, 330.0, 330.0, 0.4, 0.2) }, 0.2), 0.2)]),
-        Sfx::EnemyShot => render(0.16, rate, &[voice(Sine, 520.0, 240.0, 0.4, 0.05)]),
-        Sfx::Charge => render(0.35, rate, &[Voice { attack: 0.05, ..voice(Saw, 110.0, 420.0, 0.5, 0.15) }, dull(voice(Noise, 1.0, 1.0, 0.3, 0.1), 0.3)]),
-        Sfx::Switch => render(0.08, rate, &[dull(voice(Noise, 1.0, 1.0, 0.4, 0.005), 0.8), voice(Tri, 640.0, 640.0, 0.3, 0.015)]),
-        Sfx::Rocket => render(0.5, rate, &[dull(Voice { attack: 0.01, ..voice(Noise, 1.0, 1.0, 0.8, 0.15) }, 0.2), voice(Saw, 80.0, 160.0, 0.3, 0.12)]),
-        Sfx::RocketBlast => render(0.6, rate, &[dull(voice(Noise, 1.0, 1.0, 1.0, 0.14), 0.18), voice(Sine, 85.0, 30.0, 0.9, 0.16)]),
-        Sfx::MineDrop => render(0.2, rate, &[voice(Sine, 160.0, 120.0, 0.5, 0.04), later(dull(voice(Noise, 1.0, 1.0, 0.4, 0.01), 0.6), 0.03)]),
-        Sfx::MineBeep => render(0.08, rate, &[voice(Square, 1760.0, 1760.0, 0.25, 0.03)]),
-        Sfx::CoreBlast => render(1.0, rate, &[voice(Sine, 60.0, 24.0, 1.0, 0.3), dull(voice(Noise, 1.0, 1.0, 0.9, 0.25), 0.1), voice(Saw, 240.0, 60.0, 0.25, 0.15)]),
-        Sfx::Chain => render(0.25, rate, &[voice(Tri, 660.0, 990.0, 0.5, 0.08), later(voice(Sine, 1320.0, 1320.0, 0.25, 0.06), 0.06)]),
-        Sfx::Fuse => render(0.5, rate, &[voice(Square, 300.0, 1200.0, 0.3, 0.2), dull(Voice { attack: 0.05, ..voice(Noise, 1.0, 1.0, 0.3, 0.2) }, 0.7)]),
-        Sfx::Zap => render(0.25, rate, &[dull(voice(Noise, 1.0, 1.0, 0.8, 0.04), 0.95), voice(Square, 1800.0, 600.0, 0.35, 0.05), later(dull(voice(Noise, 1.0, 1.0, 0.5, 0.03), 0.95), 0.07)]),
-        Sfx::MineBlast => render(0.9, rate, &[dull(voice(Noise, 1.0, 1.0, 1.0, 0.22), 0.12), voice(Sine, 70.0, 26.0, 1.0, 0.25), voice(Square, 140.0, 50.0, 0.2, 0.1)]),
+fn q_tick_up(q: &mut Option<Playing>) {
+    if let Some(q) = q {
+        q.tick += 1;
     }
 }
 
-/// The crush shield's hum: one second that loops without a seam (every
-/// part has a whole number of cycles in it).
-fn hum(rate: u32) -> Vec<f32> {
-    let r = rate as f32;
-    (0..rate)
-        .map(|i| {
-            let t = i as f32 / r;
-            let tau = std::f32::consts::TAU;
-            let wobble = 0.75 + 0.25 * (tau * 6.0 * t).sin();
-            ((tau * 55.0 * t).sin() * 0.5 + (tau * 110.0 * t).sin() * 0.25 + (tau * 165.0 * t).sin() * 0.12) * wobble
-        })
-        .collect()
+// ---- the stream -----------------------------------------------------------
+
+#[cfg(feature = "sound")]
+mod stream {
+    use super::{Board, Cmd};
+    use crate::game::{Game, Sfx};
+    use rf_audio::rt::{Producer, ring};
+    use rf_audio::{AudioCategory, Host, Stream, StreamConfig};
+
+    /// The open sound: the stream and the queue to its board.
+    pub struct Audio {
+        _stream: Stream,
+        _host: Host,
+        queue: Producer<Cmd>,
+        hum: bool,
+        buzz: bool,
+        music: bool,
+        muted: bool,
+    }
+
+    impl Audio {
+        /// The system's default output, or `None` (and the game is silent)
+        /// when there is none.
+        pub fn open() -> Option<Audio> {
+            let host = Host::new().map_err(|e| eprintln!("game-hud: no sound: {e}")).ok()?;
+            let config = StreamConfig { category: AudioCategory::Ambient, name: "game-hud".into(), ..Default::default() };
+            let (queue, mut commands) = ring::<Cmd>(256);
+            let stream = host
+                .open_output(&config, move |info| {
+                    let mut board = Board::new(info.sample_rate);
+                    Box::new(move |out: &mut [f32], channels: usize, _: &rf_audio::CallbackInfo| {
+                        while let Some(cmd) = commands.pop() {
+                            board.command(cmd);
+                        }
+                        for frame in out.chunks_mut(channels.max(1)) {
+                            let s = board.sample();
+                            frame.iter_mut().for_each(|x| *x = s);
+                        }
+                    })
+                })
+                .map_err(|e| eprintln!("game-hud: no sound: {e}"))
+                .ok()?;
+            Some(Audio { _stream: stream, _host: host, queue, hum: false, buzz: false, music: false, muted: false })
+        }
+
+        /// Send what the game asked for since the last frame: the sounds,
+        /// the loops, the music and the mute. Sends nothing when nothing
+        /// changed.
+        pub fn update(&mut self, game: &mut Game) {
+            for (cmd, state) in [
+                (Cmd::Mute(game.muted), &mut self.muted),
+                (Cmd::Music(game.music), &mut self.music),
+                (Cmd::Hum(game.crushing && game.playing()), &mut self.hum),
+                (Cmd::Buzz(game.tethered() && game.playing()), &mut self.buzz),
+            ] {
+                let on = matches!(cmd, Cmd::Mute(true) | Cmd::Music(true) | Cmd::Hum(true) | Cmd::Buzz(true));
+                if on != *state && self.queue.push(cmd).is_ok() {
+                    *state = on;
+                }
+            }
+            for (i, n) in game.sfx.iter_mut().enumerate() {
+                if *n == 0 {
+                    continue;
+                }
+                *n = 0;
+                let s = Sfx::ALL[i];
+                // each link of a chain a step higher
+                let shift = if s == Sfx::Chain { game.chain.min(12) as f32 } else { 0.0 };
+                let _ = self.queue.push(Cmd::Play(s, shift));
+            }
+        }
+    }
 }
 
-/// The tethers' buzz: one second of a thin electric hum that loops
-/// without a seam (whole cycles), with a flutter.
-fn buzz(rate: u32) -> Vec<f32> {
-    (0..rate).map(|i| buzz_at(i as f32 / rate as f32)).collect()
-}
+#[cfg(feature = "sound")]
+pub use stream::Audio;
 
-/// The buzz at `t` seconds.
-fn buzz_at(t: f32) -> f32 {
-    let tau = std::f32::consts::TAU;
-    let saw = |f: f32| ((t * f).fract() * 2.0 - 1.0) * 0.5;
-    (saw(120.0) * 0.5 + saw(240.0) * 0.3 + (tau * 360.0 * t).sin() * 0.2) * (0.7 + 0.3 * (tau * 15.0 * t).sin())
+/// Without the feature `sound`: no sound.
+#[cfg(not(feature = "sound"))]
+pub struct Audio;
+
+#[cfg(not(feature = "sound"))]
+impl Audio {
+    pub fn open() -> Option<Audio> {
+        None
+    }
+    pub fn update(&mut self, game: &mut crate::game::Game) {
+        game.sfx = [0; Sfx::COUNT];
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Every sound is made, short, not silent and under full scale.
+    const RATE: u32 = 48_000;
+
+    fn run(b: &mut Board, seconds: f32) -> Vec<f32> {
+        (0..(seconds * RATE as f32) as usize).map(|_| b.sample()).collect()
+    }
+
+    /// Every sound plays: not silent, under full scale, and its voice is
+    /// free again a moment after it ends.
     #[test]
-    fn every_sound_is_made() {
+    fn every_sound_plays_and_ends() {
         for s in Sfx::ALL {
-            let clip = make(s, 48_000);
-            let peak = clip.iter().fold(0.0f32, |m, x| m.max(x.abs()));
-            assert!(!clip.is_empty() && clip.len() <= 48_000, "{s:?}: {} samples", clip.len());
-            assert!(peak > 0.05 && peak <= 0.96, "{s:?}: peak {peak}");
-            assert!(clip.iter().all(|x| x.is_finite()));
-            assert!(clip.last().unwrap().abs() < 1e-3, "{s:?} ends at silence");
+            let mut b = Board::new(RATE);
+            b.command(Cmd::Play(s, 0.0));
+            let out = run(&mut b, 0.5);
+            let peak = out.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            assert!(peak > 0.02 && peak <= 1.0, "{s:?}: peak {peak}");
+            run(&mut b, 1.5);
+            assert!(b.playing.iter().flatten().all(|q| q.is_none()), "{s:?} freed its voice");
         }
         for (i, s) in Sfx::ALL.iter().enumerate() {
             assert_eq!(*s as usize, i, "Sfx::ALL is in order");
         }
     }
 
-    /// The hum loops without a click: its end meets its start.
+    /// The same commands give the same samples.
     #[test]
-    fn the_hum_loops_without_a_seam() {
-        assert!(buzz(48_000).len() == 48_000 && (buzz_at(0.0) - buzz_at(1.0)).abs() < 0.01, "the buzz: one second starts as it ends");
-        let h = hum(48_000);
-        let (first, last) = (h[0], h[h.len() - 1]);
-        assert!((first - last).abs() < 0.02, "{first} {last}");
+    fn the_board_is_deterministic() {
+        let play = || {
+            let mut b = Board::new(RATE);
+            b.command(Cmd::Music(true));
+            b.command(Cmd::Hum(true));
+            for s in [Sfx::Rail, Sfx::MineBlast, Sfx::Unlock] {
+                b.command(Cmd::Play(s, 0.0));
+            }
+            run(&mut b, 0.4)
+        };
+        assert_eq!(play(), play());
     }
 
-    /// A made sound plays through a mixer run by hand (no device).
+    /// Twelve sounds at once: nine voices play, the oldest give way, and
+    /// two blasts with filters never share a chip's filter.
     #[test]
-    fn a_sound_plays_through_the_mixer() {
-        let (mut mixer, mut processor) = Mixer::new(MixerConfig { sample_rate: 48_000, max_frames: 256, ..MixerConfig::default() });
-        let clip = Arc::new(Clip::from_planar(48_000, &[&make(Sfx::Carbine, 48_000)]));
-        let t = mixer.add_track("carbine", Source::clip_player(ClipPlayer::new(clip))).unwrap();
-        mixer.commit();
-        mixer.play(t, PlayInfo::now()).unwrap();
-        mixer.commit();
-        let mut out = vec![0.0f32; 512];
-        processor.render(&mut out, 2);
-        assert!(out.iter().any(|s| s.abs() > 0.01), "the shot is heard");
+    fn many_sounds_share_the_voices() {
+        let mut b = Board::new(RATE);
+        for _ in 0..6 {
+            b.command(Cmd::Play(Sfx::Lmg, 0.0));
+            b.command(Cmd::Play(Sfx::RocketBlast, 0.0));
+        }
+        run(&mut b, 0.01);
+        for row in &b.playing {
+            assert!(row.iter().flatten().filter(|q| q.patch.cut > 0).count() <= 1);
+        }
+        assert_eq!(b.playing.iter().flatten().filter(|q| q.is_some()).count(), 9);
+    }
+
+    /// Mute is silence; the loops and the music start and stop.
+    #[test]
+    fn mute_loops_and_music() {
+        let mut b = Board::new(RATE);
+        b.command(Cmd::Hum(true));
+        b.command(Cmd::Buzz(true));
+        b.command(Cmd::Music(true));
+        assert!(run(&mut b, 0.5).iter().any(|s| s.abs() > 0.02));
+        b.command(Cmd::Mute(true));
+        assert!(run(&mut b, 0.1).iter().all(|s| *s == 0.0));
+        b.command(Cmd::Mute(false));
+        for c in [Cmd::Hum(false), Cmd::Buzz(false), Cmd::Music(false)] {
+            b.command(c);
+        }
+        let tail = run(&mut b, 2.0);
+        assert!(tail[tail.len() - 4800..].iter().all(|s| s.abs() < 0.01), "all quiet again");
+    }
+
+    /// What a second of sound costs on this machine, with every chip busy:
+    /// the loops, the music and nine effects.
+    /// `cargo test --release -p game-hud -- --ignored --nocapture synth_cost`
+    #[test]
+    #[ignore]
+    fn synth_cost() {
+        let mut b = Board::new(RATE);
+        for c in [Cmd::Hum(true), Cmd::Buzz(true), Cmd::Music(true)] {
+            b.command(c);
+        }
+        let begin = renderfi::time::Instant::now();
+        let mut sum = 0.0;
+        for second in 0..10 {
+            for s in [Sfx::MineBlast, Sfx::Unlock, Sfx::Rail, Sfx::Arc, Sfx::Lmg, Sfx::Beam, Sfx::Kill, Sfx::Swarm, Sfx::Zap] {
+                b.command(Cmd::Play(s, second as f32));
+            }
+            sum += run(&mut b, 1.0).iter().sum::<f32>();
+        }
+        let ms = begin.elapsed().as_secs_f64() * 1000.0 / 10.0;
+        eprintln!("synth cost: {ms:.2} ms of CPU per second of sound at {RATE} Hz, 5 chips ({:.2}% of one core) [{sum}]", ms / 10.0);
     }
 }

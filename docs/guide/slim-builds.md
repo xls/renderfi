@@ -379,6 +379,7 @@ How to play:
 | Space | dash: a quick dodge, nothing hits you while you dash; cooldown 2.5 s |
 | 1 to 9, 0, the wheel | take a weapon in hand (when you have it) |
 | M | sound on and off (the sound button in the HUD too) |
+| N | a short chip-music loop on and off (off at first) |
 | Tab or I | inventory: the arrows select, Enter or a click uses an item or takes a weapon in hand |
 | Escape | pause: Resume, Restart, Quit (the arrows and Enter, or the mouse) |
 
@@ -457,11 +458,16 @@ rectangles only, so the GPU draws boxes and fills no paths), copies the
 game state into the HUD (only the values that changed) and draws the
 frame: the scene under the HUD. When the program ends it prints how long
 its frames took on the CPU (`--demo` lets the game play itself, for a
-busy screen). The sounds are short clips made in code at start (no sound
-files), one rf-audio clip player for each, and a loop for the crush
-shield's hum, on an output stream of the `Ambient` category
-([audio.md](../audio.md)); where there is no sound device the game is
-silent. `--shots DIR` (with `--features shots`: it needs the CPU
+busy screen). The sounds come from a small synthesizer in the manner of
+the C64's SID chip (`sid.rs`: three voices a chip with triangle, saw,
+pulse and noise, ADSR envelopes with the SID's rate table, ring
+modulation, hard sync and a multimode filter), five chips on one rf-audio
+output stream of the `Ambient` category ([audio.md](../audio.md)). Each
+sound effect is a small program that sets a voice's registers a hundred
+times a second (pitch sweeps, arpeggios, pulse width and filter sweeps);
+the crush shield hums with a slow pulse width drone, the tethers buzz
+with ring modulation, and N plays a short music loop of our own. No sound
+files; where there is no sound device the game is silent. `--shots DIR` (with `--features shots`: it needs the CPU
 renderer) plays twelve scripted scenes with a fixed seed and clock (a
 fight, the crush shield, the inventory, the pause menu, game over,
 rockets, the beam, mines, enemy layers, a new weapon, a chain of bursts,

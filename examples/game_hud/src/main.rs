@@ -23,7 +23,8 @@
 //! - Enemies come in waves and drop pickups: ammo, medkits, shield cells
 //!   and charge cells. Tab or I opens the inventory: the arrows and
 //!   Enter, or the mouse, use an item or take a weapon in hand.
-//! - M or the sound button mutes. Escape pauses (Resume, Restart, Quit).
+//! - M or the sound button mutes; N plays a short chip-music loop (off at
+//!   first). Escape pauses (Resume, Restart, Quit).
 //!   At no health the game is over; the best score stays while the
 //!   program runs.
 //!
@@ -73,23 +74,12 @@
 //! custom renderer of `rf_render::gpu::RenderTargets` (the modeler's 3D
 //! viewport) are the hooks.
 
-#[cfg(feature = "sound")]
 mod audio;
-/// Without the feature `sound`: no sound.
-#[cfg(not(feature = "sound"))]
-mod audio {
-    pub struct Audio;
-    impl Audio {
-        pub fn open() -> Option<Audio> {
-            None
-        }
-        pub fn update(&mut self, _game: &mut crate::game::Game) {}
-    }
-}
 mod dial;
 mod game;
 mod hud;
 mod scene;
+mod sid;
 
 use game::Game;
 use hud::Hud;

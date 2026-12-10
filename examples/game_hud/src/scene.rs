@@ -397,16 +397,11 @@ fn enemy(list: &mut DisplayList, t: f32, e: &Enemy, c: V, r: f32, z: f32) {
         circle(list, c, r * k, 0xFFFFC8F8);
     }
     let l = &e.life;
-    // armor: six plates around the body; one falls off for each sixth lost
+    // armor: an amber ring that hugs the body, inside the shield's
+    // bubble; it fades as the armor goes, as the shield's ring does
     if l.armor_max > 0.0 && l.armor > 0.0 {
-        let plates = (l.armor / l.armor_max * 6.0).ceil() as i32;
-        for i in 0..plates {
-            let a = i as f32 * TAU / 6.0 + 0.3;
-            let p = c + V::angle(a) * (r * 1.08);
-            turn(list, p, a + std::f32::consts::FRAC_PI_2);
-            list.rect(Rect::new(p.x - r * 0.42, p.y - 2.0 * z, r * 0.84, 4.0 * z), 1.0, Fill::Solid(0xFFC9A55A));
-            list.pop_transform();
-        }
+        let k = l.armor / l.armor_max;
+        ring(list, c, r * 1.12, 2.5 * z, fade(0xFFE0B860, 0.3 + 0.6 * k));
     }
     // shield: a bubble, brighter while it holds more, and a ripple on a hit
     if l.shield > 0.0 {
@@ -456,8 +451,11 @@ fn bullet(list: &mut DisplayList, game: &Game, look: Look, c: V, vel: V, z: f32,
             circle(list, c, 2.2 * z, 0xFFFFF0C8);
         }
         Look::Rail => {
-            line(list, back(0.03), c, 7.0 * z, 0x404C9DFF);
-            line(list, back(0.03), c, 2.6 * z, 0xFFE8F4FF);
+            // a thick, long streak of light
+            line(list, back(0.06), c, 16.0 * z, 0x304C9DFF);
+            line(list, back(0.05), c, 8.0 * z, 0x808CC8FF);
+            line(list, back(0.04), c, 3.4 * z, 0xFFF4FAFF);
+            circle(list, c, 6.0 * z, 0xFFFFFFFF);
         }
         Look::Missile => {
             line(list, back(0.05), c, 3.0 * z, 0x80FF9A3C);

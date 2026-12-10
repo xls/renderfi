@@ -424,10 +424,10 @@ pub const WEAPONS: [Weapon; 10] = [
     Weapon { name: "VX-9 Carbine", code: "VX9", rarity: "rare", text: "Automatic. 9 rounds a second, 30 in a magazine.", level: 1, rate: 9.0, damage: 14.0, pellets: 1, spread: 0.045, speed: 1150.0, life: 0.9, pierce: 1, bounces: 0, homing: 0.0, splash: 0.0, mag: 30, reload: 1.3, cost: 1, fire: Fire::Shot, look: Look::Slug, sound: Sfx::Carbine, dmg: Dmg::Kinetic },
     Weapon { name: "Breach scattergun", code: "SG", rarity: "epic", text: "Seven pellets a shot. Deadly up close, 8 shells.", level: 2, rate: 1.7, damage: 12.0, pellets: 7, spread: 0.30, speed: 950.0, life: 0.38, pierce: 1, bounces: 0, homing: 0.0, splash: 0.0, mag: 8, reload: 1.6, cost: 2, fire: Fire::Shot, look: Look::Pellet, sound: Sfx::Scatter, dmg: Dmg::Kinetic },
     Weapon { name: "Ricochet launcher", code: "RC", rarity: "rare", text: "Heavy discs that bounce off the walls three times and go through two enemies.", level: 3, rate: 3.2, damage: 26.0, pellets: 1, spread: 0.03, speed: 820.0, life: 2.4, pierce: 2, bounces: 3, homing: 0.0, splash: 0.0, mag: 12, reload: 1.5, cost: 2, fire: Fire::Shot, look: Look::Disc, sound: Sfx::Ricochet, dmg: Dmg::Kinetic },
-    Weapon { name: "Talon rockets", code: "RK", rarity: "rare", text: "Slow rockets that fly straight and burst. Quick enemies can dodge them.", level: 4, rate: 1.6, damage: 45.0, pellets: 1, spread: 0.0, speed: 390.0, life: 3.0, pierce: 1, bounces: 0, homing: 0.0, splash: 70.0, mag: 6, reload: 1.8, cost: 3, fire: Fire::Shot, look: Look::Rocket, sound: Sfx::Rocket, dmg: Dmg::Blast },
+    Weapon { name: "Talon rockets", code: "RK", rarity: "rare", text: "Slow rockets that fly straight and burst wide and hard. Quick enemies can dodge them.", level: 4, rate: 1.6, damage: 80.0, pellets: 1, spread: 0.0, speed: 390.0, life: 3.0, pierce: 1, bounces: 0, homing: 0.0, splash: 130.0, mag: 6, reload: 1.8, cost: 3, fire: Fire::Shot, look: Look::Rocket, sound: Sfx::Rocket, dmg: Dmg::Blast },
     Weapon { name: "Hammer LMG", code: "LMG", rarity: "epic", text: "100 rounds at 13 a second. The reload is long: almost 4 seconds.", level: 5, rate: 13.0, damage: 11.0, pellets: 1, spread: 0.10, speed: 1250.0, life: 0.8, pierce: 1, bounces: 0, homing: 0.0, splash: 0.0, mag: 100, reload: 3.8, cost: 1, fire: Fire::Shot, look: Look::Tracer, sound: Sfx::Lmg, dmg: Dmg::Pierce },
     Weapon { name: "Lure mines", code: "MN", rarity: "epic", text: "Drops a mine that pulls the enemies near it in, then bursts. 5 a load.", level: 6, rate: 1.5, damage: 110.0, pellets: 1, spread: 0.0, speed: 0.0, life: 7.0, pierce: 0, bounces: 0, homing: 0.0, splash: 140.0, mag: 5, reload: 3.0, cost: 6, fire: Fire::Mine, look: Look::Rail, sound: Sfx::MineDrop, dmg: Dmg::Blast },
-    Weapon { name: "Lance rail rifle", code: "RL", rarity: "legendary", text: "Slow and strong. Each shot goes through 5 enemies.", level: 7, rate: 1.6, damage: 75.0, pellets: 1, spread: 0.0, speed: 2300.0, life: 0.8, pierce: 5, bounces: 0, homing: 0.0, splash: 0.0, mag: 6, reload: 1.9, cost: 4, fire: Fire::Shot, look: Look::Rail, sound: Sfx::Rail, dmg: Dmg::Pierce },
+    Weapon { name: "Lance rail rifle", code: "RL", rarity: "legendary", text: "Slow and heavy: one slug kills almost anything and goes through 5 enemies and their armor.", level: 7, rate: 1.0, damage: 750.0, pellets: 1, spread: 0.0, speed: 2300.0, life: 0.8, pierce: 5, bounces: 0, homing: 0.0, splash: 0.0, mag: 5, reload: 2.0, cost: 6, fire: Fire::Shot, look: Look::Rail, sound: Sfx::Rail, dmg: Dmg::Pierce },
     Weapon { name: "Sunder beam", code: "SB", rarity: "legendary", text: "A wide beam to the wall. It burns every enemy in its way. 4 seconds a charge.", level: 8, rate: 10.0, damage: 16.0, pellets: 1, spread: 0.0, speed: 0.0, life: 0.0, pierce: 0, bounces: 0, homing: 0.0, splash: 0.0, mag: 40, reload: 2.6, cost: 1, fire: Fire::Beam, look: Look::Rail, sound: Sfx::Beam, dmg: Dmg::Energy },
     Weapon { name: "Swarm pod", code: "SW", rarity: "epic", text: "Three missiles a shot that find their target and burst.", level: 9, rate: 1.8, damage: 22.0, pellets: 3, spread: 0.9, speed: 560.0, life: 2.5, pierce: 1, bounces: 0, homing: 5.0, splash: 75.0, mag: 8, reload: 2.0, cost: 3, fire: Fire::Shot, look: Look::Missile, sound: Sfx::Swarm, dmg: Dmg::Blast },
     Weapon { name: "Arc caster", code: "AC", rarity: "legendary", text: "Lightning that jumps from the enemy in front to four more.", level: 10, rate: 3.5, damage: 26.0, pellets: 1, spread: 0.5, speed: 520.0, life: 0.0, pierce: 5, bounces: 0, homing: 0.0, splash: 0.0, mag: 20, reload: 1.8, cost: 2, fire: Fire::Arc, look: Look::Rail, sound: Sfx::Arc, dmg: Dmg::Energy },
@@ -804,6 +804,8 @@ pub struct Game {
     wheel: f32,
     /// The sound is off (M, or the HUD's sound button).
     pub muted: bool,
+    /// The music loop plays (N; off at first).
+    pub music: bool,
 
     pub pos: V,
     vel: V,
@@ -918,6 +920,7 @@ impl Game {
             firing: false,
             wheel: 0.0,
             muted: false,
+            music: false,
             pos: ARENA * 0.5,
             vel: V::default(),
             aim: -std::f32::consts::FRAC_PI_2,
@@ -1000,7 +1003,7 @@ impl Game {
     /// pointer stay.
     pub fn restart(&mut self) {
         let mut game = Game::new(self.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
-        (game.best, game.view, game.mouse, game.muted) = (self.best, self.view, self.mouse, self.muted);
+        (game.best, game.view, game.mouse, game.muted, game.music) = (self.best, self.view, self.mouse, self.muted, self.music);
         game.camera = game.pos;
         *self = game;
     }
@@ -1682,6 +1685,11 @@ impl Game {
                     gone = b.pierce == 0;
                     let push = b.vel.norm() * 60.0;
                     self.enemies[k].vel += push;
+                    if self.bullets[i].look == Look::Rail {
+                        let at = self.enemies[k].pos;
+                        self.burst(at, 12, 480.0, 0xFFE8F4FF);
+                        self.rings.push(Ring { pos: at, age: 0.0, life: 0.25, radius: 70.0, color: 0xFF8CC8FF });
+                    }
                     self.hurt_enemy(k, damage * if crit { 2.0 } else { 1.0 }, crit, ty);
                     if splash > 0.0 {
                         let rocket = self.bullets[i].look == Look::Rocket;
@@ -1733,6 +1741,15 @@ impl Game {
     fn burst_damage(&mut self, at: V, radius: f32, damage: f32, except: u32, sound: Sfx) {
         self.rings.push(Ring { pos: at, age: 0.0, life: 0.3, radius, color: 0xFFFFB070 });
         self.burst(at, 10 + radius as usize / 10, 320.0 + radius, 0xFFFFB070);
+        if sound == Sfx::RocketBlast {
+            // a rocket's payoff: a second, wider ring, a hot core, more
+            // fire and a shake
+            self.rings.push(Ring { pos: at, age: 0.0, life: 0.5, radius: radius * 1.25, color: 0xFFFF6A3C });
+            self.rings.push(Ring { pos: at, age: 0.0, life: 0.18, radius: radius * 0.45, color: 0xFFFFF4D0 });
+            self.burst(at, 18, 520.0, 0xFFFF6A3C);
+            self.burst(at, 8, 180.0, 0xFFFFF4D0);
+            self.shake = (self.shake + 9.0).min(18.0);
+        }
         self.cue(sound);
         let mut k = self.enemies.len();
         while k > 0 {
@@ -1772,6 +1789,14 @@ impl Game {
                     self.bullets.push(Bullet { pos: muzzle, vel: V::angle(a) * speed, life: w.life, damage: w.damage, pierce: w.pierce, bounces: w.bounces, homing: w.homing, splash: w.splash, dmg: w.dmg, look: w.look, foe: false, last: 0 });
                 }
                 self.particle(muzzle, V::angle(self.aim) * 120.0, 0.08, 10.0, 0xFFFFE08A);
+                if w.look == Look::Rail {
+                    // a heavy slug: a flash at the muzzle, a kick back
+                    // and a small shake of the screen
+                    self.rings.push(Ring { pos: muzzle, age: 0.0, life: 0.2, radius: 60.0, color: 0xFFB8DCFF });
+                    self.burst(muzzle, 10, 420.0, 0xFFE8F4FF);
+                    self.vel += V::angle(self.aim) * -260.0;
+                    self.shake = (self.shake + 6.0).min(18.0);
+                }
             }
             Fire::Beam => self.beam(muzzle, w.damage),
             Fire::Arc => self.arc(muzzle, w.damage, w.speed, w.spread, w.pierce),
@@ -2043,7 +2068,7 @@ impl Game {
                 e.ripple = 0.18;
                 (0xFF6CB4FF, 3)
             }
-            Layer::Armor => (0xFFB8B4A8, 5),
+            Layer::Armor => (0xFFE0B860, 3),
             Layer::Health => {
                 e.flash = 0.07;
                 (if crit { 0xFFFFC54D } else { 0xFFFFE9C0 }, 3)
@@ -2340,7 +2365,7 @@ impl Game {
     /// many times a second, and the game would look as if it did not take
     /// the key.
     pub fn key(&mut self, key: &Key, repeat: bool) -> bool {
-        let toggles = matches!(key, Key::Escape | Key::Tab | Key::Enter | Key::Space | Key::Char('i' | 'q' | 'e' | 'r' | 'm' | '0'..='9'));
+        let toggles = matches!(key, Key::Escape | Key::Tab | Key::Enter | Key::Space | Key::Char('i' | 'q' | 'e' | 'r' | 'm' | 'n' | '0'..='9'));
         if repeat && toggles {
             return true;
         }
@@ -2349,6 +2374,10 @@ impl Game {
         }
         if *key == Key::Char('m') {
             self.muted = !self.muted;
+            return true;
+        }
+        if *key == Key::Char('n') {
+            self.music = !self.music;
             return true;
         }
         match self.mode {
@@ -3258,7 +3287,7 @@ mod tests {
         game.clips[6] = 0;
         game.reload();
         run(&mut game, WEAPONS[6].reload as f64 + 0.05);
-        assert_eq!((game.clips[6], game.reserve), (2, 2), "two rail slugs of 4 each");
+        assert_eq!((game.clips[6], game.reserve), (1, 4), "one rail slug of 6");
         assert_eq!(game.reserve_rounds(), 0);
     }
 
