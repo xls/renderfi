@@ -158,6 +158,7 @@ Three more things differ from native code:
 | Assets | a bundle in the program (`rf_bundle`), or `fetch`: `ui.set_assets(HttpAssets::new())` loads paths relative to the page, `ui.set_url_source(HttpAssets::new())` loads URLs |
 | Pointer lock, full screen | the browser's (it only gives them after a click) |
 | Screen readers | a hidden copy of the accessibility tree in the page, with ARIA roles (see below) |
+| Sound | rf-audio's Web Audio host: one `AudioContext`, an `AudioWorklet` per output stream that the page's main thread fills, about 40 ms ahead; the context's rate (see [Sound](#sound)) |
 
 ### The device's tilt
 
@@ -180,6 +181,33 @@ The page tells the app about its life (`rf_platform::Lifecycle`, see [the guide]
 | `Online`, `Offline` | `online` and `offline`; `Platform::online` reads `navigator.onLine` |
 
 The app's turn runs inside the page's event, so a save on `QuitRequested` (to `localStorage`) is done before the page goes. `rf_app::SavedState` keeps its values in `localStorage` under `renderfi.saved-state.<app>`.
+
+### Sound
+
+rf-audio (an optional crate) plays through Web Audio: `Host::new()` gives
+the `WebAudio` host, with one output, `web-output`. The details and the
+reasons are in [audio.md](../audio.md#the-web).
+
+- **The first gesture.** A browser plays no sound before the user did
+  something in the page. The page's `AudioContext` is made when the
+  first stream opens and starts suspended; the loader resumes it at the
+  first pointer down, pointer up, key down or touch end anywhere in the
+  page. A sound asked for before that plays silently (it is dropped, not
+  kept for later), with no error.
+- **The design.** An `AudioWorklet` plays from a queue that the main
+  thread fills: the program's memory cannot be shared with the worklet
+  without the headers `Cross-Origin-Opener-Policy` and
+  `Cross-Origin-Embedder-Policy`, which GitHub Pages cannot send. The
+  app's audio callback runs on the main thread, in buffers of 256 frames.
+- **Latency.** The queue holds about 40 ms, so a frame that drops makes
+  no gap. `StreamInfo::latency_frames` adds the browser's own output
+  latency: about 56 ms in all in headless Chromium on Linux.
+- **The rate** is the context's (often 48000 or 44100 Hz); the stream
+  reports it, and the mixer resamples clips.
+- **A hidden tab** plays on or stops as the browser decides; the host
+  never resumes the context by itself.
+- It needs a secure page (`https://` or `localhost`). There is no input
+  (microphone) yet.
 
 ### Fonts, emoji and other scripts
 
@@ -401,6 +429,7 @@ program, so a new build of the app does not download it again.
 | The WebGPU renderer | `crates/rf-webgpu` (`js.rs`: the calls; `renderer.rs`, `targets.rs`) |
 | The shaders | `shaders/wgsl/ui.vert.wgsl`, `ui.frag.wgsl` (made from the GLSL by rf-shadergen) |
 | The sprite rasterizer | `crates/rf-render/src/raster.rs` |
+| Sound | `crates/rf-audio/src/device/web.rs`, `audioImports` in `web/renderfi.js` |
 | The loader | `web/renderfi.js`, `web/index.html` |
 
 The program and the page talk through plain C functions. The program
@@ -549,6 +578,14 @@ input and End moves the caret there; that Escape (`finish_autofill(false)`)
 empties and removes the form; and that Enter sends the form: one `submit`
 event, stopped, with the values, then the `<form>` is gone and the
 textarea has the focus again.
+
+It also runs `web/tests/audio.mjs` on the audio probe (`web-audio`, a
+program of `examples/web_hello`: rf-audio's mixer plays a quiet 440 Hz
+tone). A script that runs before the loader puts an `AnalyserNode` after
+every `AudioWorkletNode`. The test checks that the stream has the
+context's rate, that before a gesture the context is suspended and
+nothing plays, and that after a click on the canvas the worklet plays the
+tone for a second with no break.
 
 What no test covers: the rest of the DOM side of `renderfi.js` in a real
 browser (the browser's own pointer and key events beyond the clicks

@@ -3,7 +3,8 @@
 //!
 //! One [`Host`] is one way to reach the sound system: PipeWire or ALSA on
 //! Linux, WASAPI on Windows, CoreAudio on macOS and iOS, AAudio on Android,
-//! or the null host (no device, for tests and machines without sound). Every host gives the same
+//! Web Audio in a browser, or the null host (no device, for tests and
+//! machines without sound). Every host gives the same
 //! public types; the OS code lives in one module per OS behind one `cfg`,
 //! like `rf-platform` (DESIGN.md §6.1).
 //!
@@ -28,6 +29,9 @@ mod android;
 mod apple;
 #[cfg(target_os = "linux")]
 mod linux;
+// Web Audio (wasm32). Always declared: its pure logic is tested on every
+// OS.
+pub mod web;
 #[cfg(windows)]
 mod windows;
 
@@ -54,6 +58,9 @@ pub enum HostKind {
     /// Android: AAudio (`libaaudio.so` of the NDK), low-latency streams on
     /// the route the system picks.
     AAudio,
+    /// The web (wasm32): Web Audio, an `AudioWorklet` that the page's main
+    /// thread fills (see [`web`]).
+    WebAudio,
 }
 
 impl HostKind {
@@ -72,12 +79,15 @@ impl HostKind {
         if cfg!(target_os = "android") {
             v.push(HostKind::AAudio);
         }
+        if cfg!(target_arch = "wasm32") {
+            v.push(HostKind::WebAudio);
+        }
         v.push(HostKind::Null);
         v
     }
 
     /// The host for a name, any case: `pipewire` (or `pw`), `alsa`,
-    /// `wasapi`, `coreaudio`, `aaudio`, `null`.
+    /// `wasapi`, `coreaudio`, `aaudio`, `webaudio` (or `web`), `null`.
     pub fn from_name(name: &str) -> Option<HostKind> {
         Some(match name.to_ascii_lowercase().as_str() {
             "pipewire" | "pw" => HostKind::PipeWire,
@@ -85,6 +95,7 @@ impl HostKind {
             "wasapi" => HostKind::Wasapi,
             "coreaudio" => HostKind::CoreAudio,
             "aaudio" => HostKind::AAudio,
+            "webaudio" | "web" => HostKind::WebAudio,
             "null" => HostKind::Null,
             _ => return None,
         })
@@ -94,7 +105,8 @@ impl HostKind {
 /// A device, as its host names it: a PipeWire node name, an ALSA PCM name,
 /// a WASAPI endpoint id, a CoreAudio device UID (macOS), `ios-output` or
 /// `ios-input` (iOS has one device each way), `android-output` or
-/// `android-input` (the same on Android), or a null device name.
+/// `android-input` (the same on Android), `web-output` (the web), or a
+/// null device name.
 /// It stays the same when the device comes back (unplugged and plugged in).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct DeviceId(pub String);
@@ -428,7 +440,7 @@ impl StreamStatus {
         self.xruns.fetch_add(1, Ordering::Relaxed);
     }
     /// `n` xruns that the system counted (AAudio). Audio thread safe.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "android", target_arch = "wasm32")), allow(dead_code))]
     pub(crate) fn add_xruns(&self, n: u32) {
         if n > 0 {
             self.xruns.fetch_add(n, Ordering::Relaxed);
@@ -496,7 +508,7 @@ pub struct Host {
 impl Host {
     /// The best host of this OS that works here: PipeWire, then ALSA on
     /// Linux; WASAPI on Windows; CoreAudio on macOS and iOS; AAudio on
-    /// Android. Never the null host: ask for it with [`Host::null`].
+    /// Android; Web Audio in a browser. Never the null host: ask for it with [`Host::null`].
     pub fn new() -> Result<Host, Error> {
         let mut last = Error::unavailable("this OS has no audio host");
         for kind in HostKind::available() {
@@ -530,6 +542,8 @@ impl Host {
             HostKind::CoreAudio => apple::host(events.clone())?,
             #[cfg(target_os = "android")]
             HostKind::AAudio => android::host(events.clone())?,
+            #[cfg(target_arch = "wasm32")]
+            HostKind::WebAudio => web::host(events.clone())?,
             #[allow(unreachable_patterns)]
             other => return Err(Error::unavailable(format!("{other:?} is not on this OS"))),
         };
@@ -682,6 +696,7 @@ mod tests {
         assert_eq!(HostKind::from_name("PipeWire"), Some(HostKind::PipeWire));
         assert_eq!(HostKind::from_name("alsa"), Some(HostKind::Alsa));
         assert_eq!(HostKind::from_name("AAudio"), Some(HostKind::AAudio));
+        assert_eq!(HostKind::from_name("WebAudio"), Some(HostKind::WebAudio));
         assert_eq!(HostKind::from_name("jack"), None);
     }
 }

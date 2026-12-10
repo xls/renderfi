@@ -6,8 +6,8 @@
 //!
 //! - [`device`]: sound devices through the OS's own APIs, with no crates:
 //!   PipeWire and ALSA (opened at run time) on Linux, WASAPI on Windows,
-//!   CoreAudio on macOS and iOS, AAudio on Android, and a null host for
-//!   tests.
+//!   CoreAudio on macOS and iOS, AAudio on Android, Web Audio in a
+//!   browser, and a null host for tests.
 //! - [`Mixer`] and [`Processor`]: a real-time mixer graph. The app changes
 //!   it on its own thread; the audio thread only runs it. Between them are
 //!   lock-free queues; changes to the shape of the graph are compiled on

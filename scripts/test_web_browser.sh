@@ -1,10 +1,10 @@
 #!/bin/sh
 # Test web builds in a real browser: headless Chromium.
 #
-#   scripts/test_web_browser.sh             # build the modeler and the autofill probe, then test them
-#   scripts/test_web_browser.sh --no-build  # test the builds in out/web/modeler and out/web/web-autofill
+#   scripts/test_web_browser.sh             # build the modeler, the autofill probe and the audio probe, then test them
+#   scripts/test_web_browser.sh --no-build  # test the builds in out/web/modeler, out/web/web-autofill and out/web/web-audio
 #
-# Deno runs two tests. Each serves its build on a free port of this machine
+# Deno runs three tests. Each serves its build on a free port of this machine
 # (scripts/serve_web.py), starts Chromium without a window (--headless=new)
 # and works with the page through the DevTools protocol, as a user does
 # (web/tests/chromium.mjs):
@@ -17,6 +17,10 @@
 #   examples/web_hello): the hidden <form> of a sign-in, typing into its
 #   inputs, a fill as the browser does it, Tab, and the submit that lets
 #   the browser offer to save the password.
+# - web/tests/audio.mjs, the audio probe (web-audio, a program of
+#   examples/web_hello): rf-audio's Web Audio host waits for the first
+#   gesture, then its AudioWorklet plays a tone (samples that are not
+#   silent, with no break).
 #
 # Each step must work, and the console must have no error.
 #
@@ -44,8 +48,10 @@ if [ "$1" != "--no-build" ]; then
     mkdir -p out/web/test
     scripts/build_web.sh modeler > out/web/test/modeler-browser.build.log 2>&1 || { cat out/web/test/modeler-browser.build.log; exit 1; }
     RF_WEB_NAME=web-autofill scripts/build_web.sh web-hello web-autofill > out/web/test/web-autofill.build.log 2>&1 || { cat out/web/test/web-autofill.build.log; exit 1; }
+    RF_WEB_NAME=web-audio scripts/build_web.sh web-hello web-audio > out/web/test/web-audio.build.log 2>&1 || { cat out/web/test/web-audio.build.log; exit 1; }
 fi
 status=0
 "$deno" run --allow-all --quiet web/tests/browser.mjs out/web/modeler out/web/test/browser || status=1
 "$deno" run --allow-all --quiet web/tests/autofill.mjs out/web/web-autofill || status=1
+"$deno" run --allow-all --quiet web/tests/audio.mjs out/web/web-audio || status=1
 exit $status

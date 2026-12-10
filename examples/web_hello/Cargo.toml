@@ -32,10 +32,18 @@ path = "src/events.rs"
 name = "web-autofill"
 path = "src/autofill.rs"
 
+# A probe for sound: rf-audio plays a tone through Web Audio. The browser
+# test checks that it waits for the first gesture, then plays
+# (web/tests/audio.mjs).
+[[bin]]
+name = "web-audio"
+path = "src/audio.rs"
+
 [dependencies]
 renderfi = { path = "../../crates/renderfi", default-features = false }
 rf-app = { path = "../../crates/rf-app", default-features = false }
 rf-platform = { path = "../../crates/rf-platform" }
+rf-audio = { path = "../../crates/rf-audio", default-features = false }
 
 # The reference of the web tests reads the GPU builder's frames.
 [dev-dependencies]
