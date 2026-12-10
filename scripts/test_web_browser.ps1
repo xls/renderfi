@@ -1,13 +1,13 @@
 # Test web builds in a real browser (headless Chromium or Chrome), on
 # Windows. The same as scripts/test_web_browser.sh.
 #
-#   scripts\test_web_browser.ps1             # build the modeler and the autofill probe, then test them
-#   scripts\test_web_browser.ps1 --no-build  # test the builds in out\web\modeler and out\web\web-autofill
+#   scripts\test_web_browser.ps1             # build the modeler, the autofill probe and the audio probe, then test them
+#   scripts\test_web_browser.ps1 --no-build  # test the builds in out\web\modeler, out\web\web-autofill and out\web\web-audio
 #
 # When scripts are not allowed to run:
 #   powershell -ExecutionPolicy Bypass -File scripts\test_web_browser.ps1
 #
-# Deno runs two tests. Each serves its build on a free port of this machine
+# Deno runs three tests. Each serves its build on a free port of this machine
 # (scripts\serve_web.py), starts the browser without a window
 # (--headless=new) and works with the page through the DevTools protocol,
 # as a user does (web\tests\chromium.mjs):
@@ -20,6 +20,10 @@
 #   examples\web_hello): the hidden <form> of a sign-in, typing into its
 #   inputs, a fill as the browser does it, Tab, and the submit that lets
 #   the browser offer to save the password.
+# - web\tests\audio.mjs, the audio probe (web-audio, a program of
+#   examples\web_hello): rf-audio's Web Audio host waits for the first
+#   gesture, then its AudioWorklet plays a tone (samples that are not
+#   silent, with no break).
 #
 # Each step must work, and the console must have no error.
 #
@@ -68,11 +72,19 @@ try {
         } finally {
             Remove-Item Env:RF_WEB_NAME
         }
+        $env:RF_WEB_NAME = "web-audio"
+        try {
+            Build-Web "out\web\test\web-audio.build.log" @("web-hello", "web-audio")
+        } finally {
+            Remove-Item Env:RF_WEB_NAME
+        }
     }
     $status = 0
     & $deno run --allow-all --quiet web/tests/browser.mjs out/web/modeler out/web/test/browser
     if ($LASTEXITCODE -ne 0) { $status = 1 }
     & $deno run --allow-all --quiet web/tests/autofill.mjs out/web/web-autofill
+    if ($LASTEXITCODE -ne 0) { $status = 1 }
+    & $deno run --allow-all --quiet web/tests/audio.mjs out/web/web-audio
     if ($LASTEXITCODE -ne 0) { $status = 1 }
     exit $status
 } finally {
