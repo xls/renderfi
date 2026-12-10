@@ -61,7 +61,7 @@ when hello, slim or the game HUD grows over its limit.
 | build | what is in | binary (MiB) | resident (MiB) |
 |---|---|---|---|
 | hello | core only: `font-sans`, PNG and JPEG (it shares its package with slim); rf-app without tools, GPU renderer only | 5.35 | 8 |
-| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 5.37 | 9 |
+| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget; rf-audio for its sound (feature `sound`) | 5.37 | 9 |
 | slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 5.77 | 15 |
 | full | the modeler: every default feature (no CPU renderer), every widget, the tools (`dist`) | 17.37 | 30 |
 
@@ -362,7 +362,9 @@ its real size.
 
 `examples/game_hud` is a small game on core renderfi alone: a top-down
 arena shooter with a HUD over it. It uses no rf-widgets and no developer
-tools, only renderfi, rf-app and rf-platform.
+tools, only renderfi, rf-app and rf-platform, and rf-audio for its sound
+(the Cargo feature `sound`, on by default; without it the game is
+silent).
 
 How to play:
 
@@ -372,35 +374,73 @@ How to play:
 | mouse | aim (the crosshair follows the pointer) |
 | left button | fire; hold it for auto-fire |
 | R | reload (the bar in the ammo panel shows the progress) |
-| Q | overdrive: for 5 seconds you move faster and fire faster and harder; cooldown 15 s |
+| Q | overdrive, the crush shield: a ring around the ship grinds the enemies that touch it, pushes them back and stops their shots; no contact damage while it is on. It runs on a meter that fills with time and kills; Q again turns it off |
 | E | pulse: hurts the enemies near you and pushes them back; cooldown 8 s |
 | Space | dash: a quick dodge, nothing hits you while you dash; cooldown 2.5 s |
-| 1, 2, 3 | take a weapon in hand (when you have it) |
+| 1 to 9, 0, the wheel | take a weapon in hand (when you have it) |
+| M | sound on and off (the sound button in the HUD too) |
 | Tab or I | inventory: the arrows select, Enter or a click uses an item or takes a weapon in hand |
 | Escape | pause: Resume, Restart, Quit (the arrows and Enter, or the mouse) |
 
-Enemies come in waves from the edges of the arena and chase you: drones
-(fast and weak), raiders, spitters (they keep away and fire) and brutes
-(big and strong, one in each third wave). Enemies that touch you or hit
-you take the shield first, then health. The shield charges again after a
-short pause in damage; health only comes back with a medkit. Killed
-enemies drop pickups: ammo goes to the reserve, medkits, shield cells,
-charge cells (all abilities ready at once) and weapons go to the
-inventory. A brute carries the next weapon: the scattergun, then the rail
-rifle. Kills close together raise a combo that multiplies the score. At
-no health the game is over; the game over screen shows the score, the
-wave and the best score of this run of the program.
+Enemies come in waves from the edges of the arena. The first waves are
+easy: drones (fast and weak), raiders and spitters (they keep away and
+fire), with no shield or armor. Later waves bring brutes (one in each
+third wave), splitters (they split into three fast mites), snipers (they
+aim a while, a red line shows where, then fire a fast bolt), wisps
+(quick, in a strong shield), chargers (they wind up and ram), bulwarks
+(slow, in thick armor), zealots (with their shield gone and their health
+low they light a fuse and charge), bloaters (rare, slow and glowing: they
+only burst, so they are bombs to use in a crowd) and carriers (huge,
+with a shield and armor, they launch drones).
+
+Kills give experience. Each new level fills the shield and unlocks the
+next of ten weapons: the carbine, a scattergun, a ricochet launcher
+(discs bounce off the walls), slow rockets (quick enemies sidestep them),
+a 100-round LMG with a long reload, lure mines (enemies near a mine go to
+it), a rail rifle, a wide beam that burns every enemy in its way to the
+wall, a swarm pod (missiles that find their target) and an arc caster
+(lightning that jumps from enemy to enemy).
+
+Enemies have layers: a shield (it comes back after a short time without
+hits), armor (it does not come back and takes some damage off each hit)
+and health. Each weapon does one kind of damage: kinetic (even on all
+layers), armor-piercing (good on armor), energy (melts armor, weak on
+shields) or blast (breaks shields, weak on armor). So a shielded wisp
+calls for rockets or mines, a bulwark for the LMG or the beam. Damage
+numbers take the colour of the layer hit, and each enemy shows a small
+bar for each of its layers.
+
+Some enemies (wisps, zealots, bloaters, carriers) have an energy core
+that bursts a moment after they die. The burst hurts enemies and the
+player alike, so one burst can set off the next: a chain, one link after
+another, with a counter in the HUD and a score bonus. The crush shield
+takes half of a burst's damage; a dash dodges it.
+
+Enemies that touch you or hit you take the shield first, then health.
+The shield charges again after a short pause in damage; health only comes
+back with a medkit. Killed enemies drop pickups: ammo goes to the reserve;
+medkits, shield cells and charge cells (all abilities ready and a full
+meter at once) go to the inventory. Kills close together raise a combo
+that multiplies the score. At no health the game is over; the game over
+screen shows the score, the wave and the best score of this run of the
+program.
 
 The HUD shows the real state of the game: shield and health bars with
-segments and a damage "chip", ammo with magazine pips and a reload bar,
-the wave, the score, the combo and its timer, the enemies left and the
-best score, a compass that follows the aim, a minimap with every enemy, a
-kill feed that slides in and out (kills and pickups), damage numbers at
-the enemies that pop and rise, a crosshair with a hit marker, a banner at
-the start of each wave, red screen edges at low health, three cooldown
-dials (a key on cooldown is dim and shakes when pressed too early), a
-pause menu, a game over screen and an inventory grid with rarity colours
-and a tooltip. All of it is markup and CSS (`hud.rfml`, `hud.css`) sized
+segments and a damage "chip"; a row of slanted weapon cards, one for each
+slot (an empty frame for a weapon not found yet, a small card with its
+code and rounds for one you have, a wide card with the name, the rounds,
+the reserve and a magazine or reload bar for the one in hand; they change
+size with a transition, and a new weapon's card lights up); the wave, the
+level and its experience bar, the score, the combo and its timer, the
+enemies left and the best score; a compass that follows the aim; a
+minimap with every enemy, pickup (a mark of its own for each kind; it
+blinks before it goes) and mine; a kill feed that slides in and out;
+damage numbers at the enemies that pop and rise; a crosshair with a hit
+marker; a banner at the start of each wave, a notice at each new level
+and weapon, and a chain counter; red screen edges at low health; three
+dials (the overdrive meter and two cooldowns; a key that cannot be used
+yet is dim and shakes when pressed); a sound button; a pause menu, a game
+over screen and an inventory grid with rarity colours and a tooltip. All of it is markup and CSS (`hud.rfml`, `hud.css`) sized
 in `rem`, with a root font size that follows the window, plus one native
 widget of its own (the radial cooldown dial; during overdrive it also
 shows the time left). When the system asks for less motion, the HUD turns
@@ -412,12 +452,20 @@ rectangles only, so the GPU draws boxes and fills no paths), copies the
 game state into the HUD (only the values that changed) and draws the
 frame: the scene under the HUD. When the program ends it prints how long
 its frames took on the CPU (`--demo` lets the game play itself, for a
-busy screen). `--shots DIR` (with `--features shots`: it needs the CPU
-renderer) plays five scripted scenes with
-a fixed seed and clock (a fight, overdrive, the inventory, the pause menu,
-game over) and saves pictures, with no window. The tests play the game
-headless with a fixed seed: they move, shoot and kill, take damage, use
-the abilities, pick up items, use the menus and restart.
+busy screen). The sounds are short clips made in code at start (no sound
+files), one rf-audio clip player for each, and a loop for the crush
+shield's hum, on an output stream of the `Ambient` category
+([audio.md](../audio.md)); where there is no sound device the game is
+silent. `--shots DIR` (with `--features shots`: it needs the CPU
+renderer) plays eleven scripted scenes with a fixed seed and clock (a
+fight, the crush shield, the inventory, the pause menu, game over,
+rockets, the beam, mines, enemy layers, a new weapon, a chain of bursts)
+and saves pictures, with no window. The tests play the game headless with
+a fixed seed: they move, shoot and kill, take damage, use the abilities
+and every weapon, check the damage of each layer, the enemies' ways, the
+chains, the HUD's cards and minimap, pick up items, use the menus and
+restart; one plays six games to check that the first minute is easy and
+that the game gets hard later.
 
 The C version (`examples/c/game_hud.c`, `rfPollEvents`, `rfRenderWindow`)
 loads the same markup and stylesheet and paints the same dial from C. It
@@ -427,7 +475,7 @@ is still the HUD over a scripted demo, not the game. The top of
 
 ```sh
 cargo run --release -p game-hud
-cargo run --release -p game-hud --features shots -- --shots out/game_hud   # PNGs of five scenes, no window
+cargo run --release -p game-hud --features shots -- --shots out/game_hud   # PNGs of eleven scenes, no window
 cargo run --release -p game-hud -- --demo                 # the game plays itself
 scripts/build_c_example.sh game_hud                       # Windows: scripts\build_c_example.cmd game_hud
 ```

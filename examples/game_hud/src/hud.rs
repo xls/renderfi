@@ -1,10 +1,10 @@
 //! The HUD: the `Ui`, the nodes the game writes to, and the copy of the
 //! game's state into them. Only values that changed are set, so a HUD that
 //! does not change costs no style or layout work. Values that change all
-//! the time (bars, dots, the crosshair) are rounded first, so small moves
-//! that would not show do not count as changes.
+//! the time (bars, map marks, the crosshair) are rounded first, so small
+//! moves that would not show do not count as changes.
 
-use crate::game::{ARENA, COMBO_TIME, COOLDOWNS, Game, Item, Kind, Mode, Note, OVER_MENU, OVERDRIVE, PAUSE_MENU, SLOTS, WEAPONS};
+use crate::game::{ARENA, COMBO_TIME, COOLDOWNS, Game, Item, Layer, Loot, METER_MAX, METER_START, Mode, Note, OVER_MENU, PAUSE_MENU, SLOTS, V, WEAPONS, key_of, xp_for};
 use crate::{Error, dial};
 use renderfi::{NodeId, Ui};
 
@@ -13,49 +13,68 @@ const STYLE: &str = include_str!("hud.css");
 
 /// Seconds a damage number stays (its CSS animation is a little shorter).
 const DAMAGE_LIFE: f64 = 1.05;
-/// Seconds a wave banner stays.
+/// Seconds a wave banner and a level notice stay.
 const BANNER_LIFE: f64 = 2.3;
+const NOTICE_LIFE: f64 = 3.3;
+/// Seconds a new weapon's card stays lit.
+const FRESH: f64 = 1.5;
 /// Seconds a kill feed entry stays, and the length of its exit animation.
 const FEED_LIFE: f64 = 4.0;
 const FEED_EXIT: f64 = 0.35;
 const FEED_MAX: usize = 5;
 /// At most this many damage numbers at once (the oldest go first).
 const DAMAGE_MAX: usize = 24;
-/// Dots on the minimap: one for each enemy, up to this many.
+/// Marks on the minimap: enemies, pickups and mines, up to this many each.
 const DOTS: usize = 48;
-/// The most rounds in any magazine: one pip each.
-const PIPS: usize = 30;
+const PICKUP_MARKS: usize = 16;
+const MINE_MARKS: usize = 6;
 /// Health below this shows the warning look.
 const LOW_HEALTH: u32 = 30;
 /// Seconds the "denied" shake of an ability lasts, and the key help shows.
 const DENIED: f64 = 0.3;
 const HELP: f64 = 10.0;
 
+/// What one weapon card shows: whether the player has it, the rounds in
+/// its magazine, and for the weapon in hand the reserve and the bar.
+#[derive(Default, PartialEq, Clone, Copy)]
+struct CardShown {
+    owned: bool,
+    active: bool,
+    fresh: bool,
+    clip: u32,
+    reserve: u32,
+    /// The bar in percent (the magazine, or the reload while reloading).
+    bar: u32,
+    reloading: bool,
+}
+
 /// What the HUD shows now, to change only what changed.
 #[derive(Default, PartialEq, Clone)]
 struct Shown {
     health: u32,
     shield: u32,
-    weapon: usize,
-    clip: u32,
-    reserve: u32,
-    /// Reload progress in percent; `None` when not reloading.
-    reload: Option<u32>,
-    /// Dial progress in steps of 1/400, tenths of seconds left, the part
-    /// of the ability's effect left (1/100), denied.
-    dials: [(u32, u32, u32, bool); 3],
+    cards: [CardShown; WEAPONS.len()],
+    /// Dial progress in steps of 1/400, tenths of seconds left (or the
+    /// meter), the part of the ability's effect left (1/100), denied,
+    /// ready.
+    dials: [(u32, u32, u32, bool, bool); 3],
     /// Compass heading in tenths of a degree.
     heading: i32,
-    /// The player and the enemies on the minimap, in tenths of a percent.
+    /// The player on the minimap, in tenths of a percent.
     player: (i32, i32),
-    dots: Vec<(i32, i32, bool)>,
     wave: u32,
     wave_break: bool,
+    level: u32,
+    /// The way to the next level in steps of 2 percent.
+    xp: u32,
     enemies_left: usize,
     score: u32,
     best: u32,
     combo: (u32, u32),
+    /// The chain of core bursts (0: none).
+    chain: u32,
     help: bool,
+    muted: bool,
     mode: Option<Mode>,
     menu: usize,
     slot: usize,
@@ -80,6 +99,55 @@ struct Slot {
     count: NodeId,
 }
 
+/// One weapon card: its box and the texts and bar in it.
+struct Card {
+    node: NodeId,
+    count: NodeId,
+    reserve: NodeId,
+    fill: NodeId,
+    state: NodeId,
+}
+
+/// A pool of marks on the minimap: the nodes, made once, and what each
+/// shows (its place in steps of half a percent and its kind; kind 0 is
+/// hidden). A frame changes only the marks whose place or kind changed.
+struct Marks {
+    nodes: Vec<NodeId>,
+    shown: Vec<(i32, i32, u8)>,
+}
+
+impl Marks {
+    fn new(ui: &mut Ui, parent: NodeId, n: usize, class: &str) -> Result<Marks, Error> {
+        let nodes = (0..n).map(|_| child(ui, parent, "box", class)).collect::<Result<Vec<_>, _>>()?;
+        Ok(Marks { nodes, shown: vec![(0, 0, u8::MAX); n] })
+    }
+
+    /// Show mark `i` at `p` (in the world) with kind `kind` (0: hidden);
+    /// `classes` gives the classes of each kind.
+    fn set(&mut self, ui: &mut Ui, i: usize, p: V, kind: u8, classes: &[&'static str]) -> Result<(), Error> {
+        // ten steps per percent would move the marks each frame: two are enough
+        let at = if kind == 0 { (0, 0) } else { ((p.x / ARENA.x * 200.0) as i32, (p.y / ARENA.y * 200.0) as i32) };
+        let now = (at.0, at.1, kind);
+        if self.shown[i] == now {
+            return Ok(());
+        }
+        let was = self.shown[i];
+        self.shown[i] = now;
+        let n = self.nodes[i];
+        if was.2 != kind {
+            ui.set(n, "class", classes[kind as usize])?;
+        }
+        if kind != 0 && (was.0, was.1) != at {
+            ui.set_style(n, &format!("left: {:.1}%; top: {:.1}%", at.0 as f64 / 2.0, at.1 as f64 / 2.0))?;
+        }
+        Ok(())
+    }
+}
+
+const ENEMY_MARKS: [&str; 3] = ["map-enemy off", "map-enemy", "map-enemy big"];
+const PICKUP_KINDS: [&str; 6] = ["map-mark off", "map-mark ammo", "map-mark medkit", "map-mark cell", "map-mark charge", "map-mark gun"];
+const MINE_KINDS: [&str; 2] = ["map-mark off", "map-mark mine"];
+
 pub struct Hud {
     pub ui: Ui,
     root: NodeId,
@@ -90,20 +158,21 @@ pub struct Hud {
     shield_chip: NodeId,
     vitals: NodeId,
     vignette: NodeId,
-    ammo: NodeId,
-    weapon: NodeId,
-    clip: NodeId,
-    reserve: NodeId,
-    reload_fill: NodeId,
-    pips: Vec<NodeId>,
+    cards: Vec<Card>,
+    /// When each weapon was unlocked, for the light on its card.
+    unlocked_at: [f64; WEAPONS.len()],
     abilities: [NodeId; 3],
     pub dials: [NodeId; 3],
     compass: NodeId,
     heading: NodeId,
     player: NodeId,
-    dots: Vec<NodeId>,
+    enemy_marks: Marks,
+    pickup_marks: Marks,
+    mine_marks: Marks,
     coords: NodeId,
     wave_title: NodeId,
+    level: NodeId,
+    xp_fill: NodeId,
     pub score: NodeId,
     combo: NodeId,
     combo_text: NodeId,
@@ -111,7 +180,14 @@ pub struct Hud {
     enemies_left: NodeId,
     best: NodeId,
     help: NodeId,
+    chain: NodeId,
+    chain_count: NodeId,
+    /// The chain's number changed last frame: pop it now.
+    bump: bool,
+    pub sound: NodeId,
+    sound_text: NodeId,
     banners: NodeId,
+    notices: NodeId,
     crosshair: NodeId,
     feed: NodeId,
     damage_layer: NodeId,
@@ -127,7 +203,7 @@ pub struct Hud {
     tip: [NodeId; 4],
     /// The tooltip's place, to move it only when it changed.
     tip_at: (i32, i32),
-    /// Damage numbers and wave banners on screen, and when they go.
+    /// Damage numbers, wave banners and notices on screen, and when they go.
     transient: Vec<(NodeId, f64)>,
     /// Kill feed entries: the node and when its exit animation starts.
     entries: Vec<(NodeId, f64)>,
@@ -151,10 +227,11 @@ impl Hud {
                 child(&mut ui, ticks, "box", "tick")?;
             }
         }
-        let pips_box = find(&ui, "ammo-pips")?;
-        let pips = (0..PIPS).map(|_| child(&mut ui, pips_box, "box", "pip-ammo")).collect::<Result<Vec<_>, _>>()?;
-        let dots_box = find(&ui, "map-dots")?;
-        let dots = (0..DOTS).map(|_| child(&mut ui, dots_box, "box", "map-enemy off")).collect::<Result<Vec<_>, _>>()?;
+        let cards_box = find(&ui, "cards")?;
+        let cards = (0..WEAPONS.len()).map(|w| card(&mut ui, cards_box, w)).collect::<Result<Vec<_>, _>>()?;
+        let pickup_marks = { let box_ = find(&ui, "map-pickups")?; Marks::new(&mut ui, box_, PICKUP_MARKS, PICKUP_KINDS[0])? };
+        let mine_marks = { let box_ = find(&ui, "map-mines")?; Marks::new(&mut ui, box_, MINE_MARKS, MINE_KINDS[0])? };
+        let enemy_marks = { let box_ = find(&ui, "map-dots")?; Marks::new(&mut ui, box_, DOTS, ENEMY_MARKS[0])? };
         let marks = find(&ui, "compass-marks")?;
         compass_marks(&mut ui, marks)?;
         let slots_box = find(&ui, "slots")?;
@@ -169,20 +246,20 @@ impl Hud {
             shield_chip: find(&ui, "shield-chip")?,
             vitals: find(&ui, "vitals")?,
             vignette: find(&ui, "vignette")?,
-            ammo: find(&ui, "ammo")?,
-            weapon: find(&ui, "weapon-name")?,
-            clip: find(&ui, "ammo-clip")?,
-            reserve: find(&ui, "ammo-reserve")?,
-            reload_fill: find(&ui, "reload-fill")?,
-            pips,
+            cards,
+            unlocked_at: [-10.0; WEAPONS.len()],
             abilities: [find(&ui, "ability-q")?, find(&ui, "ability-e")?, find(&ui, "ability-space")?],
             dials: [find(&ui, "dial-q")?, find(&ui, "dial-e")?, find(&ui, "dial-space")?],
             compass: marks,
             heading: find(&ui, "compass-heading")?,
             player: find(&ui, "map-player")?,
-            dots,
+            enemy_marks,
+            pickup_marks,
+            mine_marks,
             coords: find(&ui, "map-coords")?,
             wave_title: find(&ui, "wave-title")?,
+            level: find(&ui, "level")?,
+            xp_fill: find(&ui, "xp-fill")?,
             score: find(&ui, "score")?,
             combo: find(&ui, "combo")?,
             combo_text: find(&ui, "combo-text")?,
@@ -190,7 +267,13 @@ impl Hud {
             enemies_left: find(&ui, "enemies-left")?,
             best: find(&ui, "best")?,
             help: find(&ui, "help")?,
+            chain: find(&ui, "chain")?,
+            chain_count: find(&ui, "chain-count")?,
+            bump: false,
+            sound: find(&ui, "sound")?,
+            sound_text: find(&ui, "sound-text")?,
             banners: find(&ui, "banner-layer")?,
+            notices: find(&ui, "notice-layer")?,
             crosshair: find(&ui, "crosshair")?,
             feed: find(&ui, "feed")?,
             damage_layer: find(&ui, "damage-layer")?,
@@ -233,34 +316,72 @@ impl Hud {
         self.ui.get(self.slots[i].code, "text").ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
     }
 
+    /// The classes of weapon card `w`, and of minimap marks (for tests).
+    #[cfg(test)]
+    pub fn card_class(&self, w: usize) -> String {
+        self.ui.get(self.cards[w].node, "class").ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+    }
+    #[cfg(test)]
+    pub fn pickup_mark_classes(&self) -> Vec<String> {
+        let get = |n: &NodeId| self.ui.get(*n, "class").ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        self.pickup_marks.nodes.iter().chain(&self.mine_marks.nodes).map(get).filter(|c| !c.contains("off")).collect()
+    }
+
     /// Copy the game's state into the HUD.
     pub fn update(&mut self, game: &mut Game) -> Result<(), Error> {
         let now = self.ui.now();
-        let w = &WEAPONS[game.weapon];
-        let map = |p: crate::game::V| ((p.x / ARENA.x * 1000.0) as i32, (p.y / ARENA.y * 1000.0) as i32);
+        // first the new notes: a new weapon's card lights up this frame
+        self.add_damage(game, now)?;
+        self.add_notes(game, now)?;
+        let next = xp_for(game.level);
+        let from = if game.level > 1 { xp_for(game.level - 1) } else { 0 };
         let s = Shown {
             health: game.health.ceil() as u32,
             shield: game.shield.ceil() as u32,
-            weapon: game.weapon,
-            clip: game.clips[game.weapon],
-            reserve: game.reserve,
-            reload: (game.reload_left > 0.0).then(|| ((1.0 - game.reload_left / game.reload_time) * 50.0) as u32 * 2),
+            cards: std::array::from_fn(|w| {
+                let (active, weapon) = (w == game.weapon, &WEAPONS[w]);
+                let reloading = active && game.reload_left > 0.0;
+                CardShown {
+                    owned: game.owned[w],
+                    active,
+                    fresh: now - self.unlocked_at[w] < FRESH,
+                    clip: game.clips[w],
+                    reserve: if active { game.reserve_rounds() } else { 0 },
+                    bar: if !active {
+                        0
+                    } else if reloading {
+                        ((1.0 - game.reload_left / game.reload_time) * 50.0) as u32 * 2
+                    } else {
+                        game.clips[w] * 100 / weapon.mag
+                    },
+                    reloading,
+                }
+            }),
             dials: std::array::from_fn(|i| {
+                if i == 0 {
+                    // the crush shield: its meter, and while it is on, what
+                    // is left of it
+                    let m = game.meter / METER_MAX;
+                    let active = if game.crushing { (m * 100.0).ceil().max(1.0) as u32 } else { 0 };
+                    return ((m * 400.0) as u32, game.meter.ceil() as u32, active, game.time - game.denied[0] < DENIED, !game.crushing && game.meter >= METER_START);
+                }
                 let left = game.cooldown_left(i);
-                let active = if i == 0 { (game.overdrive_left / OVERDRIVE * 100.0).ceil() as u32 } else { 0 };
-                (((1.0 - left / COOLDOWNS[i]) * 400.0) as u32, (left * 10.0).ceil() as u32, active, game.time - game.denied[i] < DENIED)
+                let progress = ((1.0 - left / COOLDOWNS[i]) * 400.0) as u32;
+                (progress, (left * 10.0).ceil() as u32, 0, game.time - game.denied[i] < DENIED, progress >= 400)
             }),
             heading: (game.heading() * 10.0) as i32,
-            player: map(game.pos),
-            // ten steps per percent would move the dots each frame: two are enough
-            dots: game.enemies.iter().take(DOTS).map(|e| (map(e.pos).0 / 5 * 5, map(e.pos).1 / 5 * 5, e.kind == Kind::Brute)).collect(),
+            player: ((game.pos.x / ARENA.x * 1000.0) as i32, (game.pos.y / ARENA.y * 1000.0) as i32),
             wave: game.wave,
             wave_break: game.wave_break > 0.0,
+            level: game.level,
+            xp: ((game.xp.saturating_sub(from)) * 50 / (next - from).max(1)).min(50) * 2,
             enemies_left: game.enemies.len() + game.left_to_spawn() as usize,
             score: game.score,
             best: game.best.max(game.score),
             combo: (game.combo, if game.combo > 1 { (game.combo_left / COMBO_TIME * 50.0) as u32 * 2 } else { 0 }),
+            chain: if game.chain >= 2 { game.chain } else { 0 },
             help: game.time < HELP && game.wave <= 1 && game.mode == Mode::Play,
+            muted: game.muted,
             mode: Some(game.mode),
             menu: game.menu,
             slot: game.slot,
@@ -283,27 +404,54 @@ impl Hud {
             ui.set_style(self.shield_fill, &format!("width: {}%", s.shield))?;
             ui.set_style(self.shield_chip, &format!("width: {}%", s.shield))?;
         }
-        if changed(&old, &s, |s| (s.weapon, s.clip, s.reserve, s.reload.is_some())) {
-            ui.set(self.weapon, "text", w.name)?;
-            ui.set(self.clip, "text", s.clip.to_string())?;
-            ui.set(self.reserve, "text", s.reserve.to_string())?;
-            for (i, &pip) in self.pips.iter().enumerate() {
-                ui.set_class(pip, "spent", i as u32 >= s.clip)?;
-                ui.set_class(pip, "gone", i as u32 >= w.mag)?;
+        for (w, c) in s.cards.iter().enumerate() {
+            let was = old.as_ref().map(|o| o.cards[w]);
+            if was == Some(*c) {
+                continue;
             }
-            ui.set_class(self.ammo, "low", s.clip <= w.mag / 4)?;
-            ui.set_class(self.ammo, "reloading", s.reload.is_some())?;
-            ui.set_class(self.ammo, "empty", s.clip == 0 && s.reserve == 0)?;
+            let card = &self.cards[w];
+            let weapon = &WEAPONS[w];
+            let low = c.clip <= weapon.mag / 4;
+            let state = if !c.owned {
+                "card empty"
+            } else if !c.active {
+                if low { "card owned low" } else { "card owned" }
+            } else if c.reloading {
+                "card active reloading"
+            } else if c.clip == 0 && c.reserve == 0 {
+                "card active dry low"
+            } else if low {
+                "card active low"
+            } else {
+                "card active"
+            };
+            if was.is_none_or(|o| (o.owned, o.active, o.reloading, o.clip <= weapon.mag / 4, o.clip == 0 && o.reserve == 0) != (c.owned, c.active, c.reloading, low, c.clip == 0 && c.reserve == 0)) {
+                ui.set(card.node, "class", state)?;
+                ui.set(card.state, "text", if c.reloading { "Reloading" } else { "No ammo" })?;
+            }
+            if was.is_none_or(|o| o.fresh != c.fresh) {
+                ui.set_class(card.node, "fresh", c.fresh)?;
+            }
+            if was.is_none_or(|o| o.clip != c.clip) {
+                ui.set(card.count, "text", c.clip.to_string())?;
+            }
+            if was.is_none_or(|o| o.reserve != c.reserve) {
+                ui.set(card.reserve, "text", c.reserve.to_string())?;
+            }
+            if was.is_none_or(|o| o.bar != c.bar) {
+                ui.set_style(card.fill, &format!("width: {}%", c.bar))?;
+            }
         }
-        if changed(&old, &s, |s| s.reload) {
-            ui.set_style(self.reload_fill, &format!("width: {}%", s.reload.unwrap_or(0)))?;
-        }
-        for (i, &(progress, tenths, active, denied)) in s.dials.iter().enumerate() {
+        for (i, &(progress, number, active, denied, ready)) in s.dials.iter().enumerate() {
             if changed(&old, &s, |s| s.dials[i]) {
                 ui.set(self.dials[i], "progress", progress as f64 / 400.0)?;
-                ui.set(self.dials[i], "seconds", tenths as f64 / 10.0)?;
+                if i == 0 {
+                    ui.set(self.dials[i], "number", number as f64)?;
+                } else {
+                    ui.set(self.dials[i], "seconds", number as f64 / 10.0)?;
+                }
                 ui.set(self.dials[i], "active", active as f64 / 100.0)?;
-                ui.set_class(self.abilities[i], "ready", progress >= 400)?;
+                ui.set_class(self.abilities[i], "ready", ready)?;
                 ui.set_class(self.abilities[i], "active", active > 0)?;
                 ui.set_class(self.abilities[i], "denied", denied)?;
             }
@@ -320,17 +468,29 @@ impl Hud {
             ui.set_style(self.player, &format!("left: {x:.1}%; top: {y:.1}%"))?;
             ui.set(self.coords, "text", format!("X {:03}  Y {:03}", (x * 10.0) as i32, (y * 10.0) as i32))?;
         }
-        let old_dots = old.as_ref().map_or(&[][..], |o| &o.dots[..]);
-        for (i, &dot) in self.dots.iter().enumerate() {
-            let (was, now) = (old_dots.get(i), s.dots.get(i));
-            if old.is_some() && was == now {
-                continue;
-            }
-            ui.set_class(dot, "off", now.is_none())?;
-            if let Some(&(x, y, big)) = now {
-                ui.set_style(dot, &format!("left: {:.1}%; top: {:.1}%", x as f64 / 10.0, y as f64 / 10.0))?;
-                ui.set_class(dot, "big", big)?;
-            }
+        // the minimap: enemies, pickups (they blink before they go, as in
+        // the arena) and mines; no list is made, the marks are set in place
+        for i in 0..DOTS {
+            let (p, kind) = game.enemies.get(i).map_or((V::default(), 0), |e| (e.pos, if e.kind.big() { 2 } else { 1 }));
+            self.enemy_marks.set(ui, i, p, kind, &ENEMY_MARKS)?;
+        }
+        for i in 0..PICKUP_MARKS {
+            let (p, kind) = game.pickups.get(i).map_or((V::default(), 0), |p| {
+                let blink = p.life < 3.0 && (p.life * 8.0) as i32 % 2 == 0;
+                let kind = match p.loot {
+                    Loot::Ammo => 1,
+                    Loot::Item(Item::Medkit) => 2,
+                    Loot::Item(Item::ShieldCell) => 3,
+                    Loot::Item(Item::ChargeCell) => 4,
+                    Loot::Item(Item::Weapon(_)) => 5,
+                };
+                (p.pos, if blink { 0 } else { kind })
+            });
+            self.pickup_marks.set(ui, i, p, kind, &PICKUP_KINDS)?;
+        }
+        for i in 0..MINE_MARKS {
+            let (p, kind) = game.mines.get(i).map_or((V::default(), 0), |m| (m.pos, 1));
+            self.mine_marks.set(ui, i, p, kind, &MINE_KINDS)?;
         }
         if changed(&old, &s, |s| (s.wave, s.wave_break)) {
             let title = match (s.wave, s.wave_break) {
@@ -339,6 +499,10 @@ impl Hud {
                 (n, false) => format!("Wave {n}"),
             };
             ui.set(self.wave_title, "text", title)?;
+        }
+        if changed(&old, &s, |s| (s.level, s.xp)) {
+            ui.set(self.level, "text", s.level.to_string())?;
+            ui.set_style(self.xp_fill, &format!("width: {}%", s.xp))?;
         }
         if changed(&old, &s, |s| (s.score, s.best, s.enemies_left)) {
             ui.set(self.score, "text", s.score.to_string())?;
@@ -350,8 +514,25 @@ impl Hud {
             ui.set_class(self.combo, "on", s.combo.0 > 1)?;
             ui.set_style(self.combo_fill, &format!("width: {}%", s.combo.1))?;
         }
+        if changed(&old, &s, |s| s.chain) {
+            ui.set_class(self.chain, "on", s.chain > 0)?;
+            if s.chain > 0 {
+                ui.set(self.chain_count, "text", format!("x{}", s.chain))?;
+                // the number pops at each new link: the class goes off for
+                // a frame, then on again
+                ui.set_class(self.chain, "bump", false)?;
+                self.bump = true;
+            }
+        } else if self.bump {
+            ui.set_class(self.chain, "bump", true)?;
+            self.bump = false;
+        }
         if changed(&old, &s, |s| s.help) {
             ui.set_class(self.help, "gone", !s.help)?;
+        }
+        if changed(&old, &s, |s| s.muted) {
+            ui.set_class(self.sound, "muted", s.muted)?;
+            ui.set(self.sound_text, "text", if s.muted { "Muted" } else { "Sound on" })?;
         }
         if changed(&old, &s, |s| (s.aim, s.firing, s.hit, s.crit)) {
             ui.set_style(self.crosshair, &format!("left: {}; top: {}", s.aim.0, s.aim.1))?;
@@ -377,7 +558,7 @@ impl Hud {
             }
         }
         let inventory = s.mode == Some(Mode::Inventory);
-        if changed(&old, &s, |s| (s.mode, s.slot, s.items, s.weapon)) {
+        if changed(&old, &s, |s| (s.mode, s.slot, s.items, s.cards.iter().position(|c| c.active))) {
             ui.set_class(self.inventory, "hidden", !inventory)?;
             if inventory {
                 self.slots(game)?;
@@ -387,8 +568,6 @@ impl Hud {
             self.place_tooltip(s.slot)?;
         }
         self.shown = Some(s);
-        self.add_damage(game, now)?;
-        self.add_notes(game, now)?;
         self.expire(now)
     }
 
@@ -422,11 +601,11 @@ impl Hud {
                 ui.set_class(self.tooltip, r, r == rarity)?;
             }
             let using = match item {
-                Item::Weapon(w) if w == game.weapon => "In hand",
-                Item::Weapon(_) => "Enter or click: take in hand",
-                _ => "Enter or click: use",
+                Item::Weapon(w) if w == game.weapon => "In hand".to_string(),
+                Item::Weapon(w) => format!("Enter, click or {}: take in hand", key_of(w)),
+                _ => "Enter or click: use".to_string(),
             };
-            for (n, value) in self.tip.iter().zip([name, rarity, text, using]) {
+            for (n, value) in self.tip.iter().zip([name, rarity, text, &using]) {
                 ui.set(*n, "text", value)?;
             }
         }
@@ -453,15 +632,27 @@ impl Hud {
     /// New damage numbers: a box at the hit with a dark copy of the number
     /// under the number itself. Too many at once: the oldest go.
     fn add_damage(&mut self, game: &mut Game, now: f64) -> Result<(), Error> {
-        for hit in std::mem::take(&mut game.hits) {
-            let p = game_screen(game, hit.pos);
-            let n = child(&mut self.ui, self.damage_layer, "box", if hit.crit { "damage crit" } else { "damage" })?;
-            self.ui.set_style(n, &format!("left: {}; top: {}", p.0.round(), p.1.round()))?;
+        let hits = std::mem::take(&mut game.hits);
+        for hit in &hits {
+            let p = game.to_screen(hit.pos);
+            // the colour tells the layer: blue shield, amber armor, white
+            // health (gold when critical)
+            let class = match (hit.crit, hit.layer) {
+                (true, _) => "damage crit",
+                (_, Layer::Shield) => "damage shield",
+                (_, Layer::Armor) => "damage armor",
+                (_, Layer::Health) => "damage",
+            };
+            let n = child(&mut self.ui, self.damage_layer, "box", class)?;
+            self.ui.set_style(n, &format!("left: {}; top: {}", p.x.round(), p.y.round()))?;
             for class in ["shade", "value"] {
                 text(&mut self.ui, n, class, &hit.amount.to_string())?;
             }
             self.transient.push((n, now + DAMAGE_LIFE));
         }
+        // the list goes back to the game, so it keeps its room
+        game.hits = hits;
+        game.hits.clear();
         let numbers = self.transient.len();
         if numbers > DAMAGE_MAX {
             for e in &mut self.transient[..numbers - DAMAGE_MAX] {
@@ -472,7 +663,7 @@ impl Hud {
     }
 
     /// New lines of the kill feed (kills and pickups, at the bottom of the
-    /// feed), and a banner when a wave starts.
+    /// feed), a banner when a wave starts, and a notice at a new level.
     fn add_notes(&mut self, game: &mut Game, now: f64) -> Result<(), Error> {
         for note in game.notes.drain(..) {
             let (class, how, whom, score) = match note {
@@ -481,6 +672,30 @@ impl Hud {
                     text(&mut self.ui, b, "banner-eyebrow", if n == 1 { "Here they come" } else { "Incoming" })?;
                     text(&mut self.ui, b, "banner-title", &format!("Wave {n}"))?;
                     self.transient.push((b, now + BANNER_LIFE));
+                    continue;
+                }
+                Note::Level { level, weapon } => {
+                    // one notice at a time: a newer one takes the place
+                    for t in &mut self.transient {
+                        if self.ui.has_class(t.0, "notice") {
+                            t.1 = t.1.min(now);
+                        }
+                    }
+                    let b = child(&mut self.ui, self.notices, "box", "notice")?;
+                    match weapon {
+                        Some(w) => {
+                            self.unlocked_at[w] = now;
+                            text(&mut self.ui, b, "notice-eyebrow", &format!("Level {level}  ·  New weapon"))?;
+                            text(&mut self.ui, b, "notice-title", WEAPONS[w].name)?;
+                            text(&mut self.ui, b, "notice-hint", &format!("{} damage  ·  press {} or turn the wheel", capital(WEAPONS[w].dmg.name()), key_of(w)))?;
+                        }
+                        None => {
+                            text(&mut self.ui, b, "notice-eyebrow", &format!("Level {level}"))?;
+                            text(&mut self.ui, b, "notice-title", "Level up")?;
+                            text(&mut self.ui, b, "notice-hint", "Shield full, health and overdrive up")?;
+                        }
+                    }
+                    self.transient.push((b, now + NOTICE_LIFE));
                     continue;
                 }
                 Note::Kill { victim, weapon, score, crit } => (if crit { "feed-entry crit" } else { "feed-entry" }, if crit { "Crit" } else { weapon }, victim.to_string(), format!("+{score}")),
@@ -505,7 +720,8 @@ impl Hud {
         Ok(())
     }
 
-    /// Damage numbers, banners and feed entries whose time is over go.
+    /// Damage numbers, banners, notices and feed entries whose time is
+    /// over go.
     fn expire(&mut self, now: f64) -> Result<(), Error> {
         for &(n, end) in &self.transient {
             if end <= now {
@@ -525,10 +741,10 @@ impl Hud {
     }
 }
 
-/// A point of the world on the screen.
-fn game_screen(game: &Game, p: crate::game::V) -> (f32, f32) {
-    let s = game.to_screen(p);
-    (s.x, s.y)
+/// `s` with a capital first letter.
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }
 
 const RARITIES: [&str; 5] = ["common", "uncommon", "rare", "epic", "legendary"];
@@ -562,6 +778,26 @@ fn compass_marks(ui: &mut Ui, row: NodeId) -> Result<(), Error> {
         text(ui, mark, "mark-label", &label)?;
     }
     Ok(())
+}
+
+/// One weapon card: the slanted face, its damage stripe, the key, the code (small card), the
+/// name (wide card), the rounds and the reserve, the bar, and the
+/// "reloading" text. hud.css shows the parts that fit the card's state.
+fn card(ui: &mut Ui, parent: NodeId, w: usize) -> Result<Card, Error> {
+    let node = child(ui, parent, "box", "card empty")?;
+    child(ui, node, "box", "card-face")?;
+    // a stripe in the colour of its kind of damage
+    child(ui, node, "box", &format!("card-type {}", WEAPONS[w].dmg.name()))?;
+    text(ui, node, "card-key", &key_of(w).to_string())?;
+    text(ui, node, "card-code", WEAPONS[w].code)?;
+    text(ui, node, "card-name", WEAPONS[w].name)?;
+    let ammo = child(ui, node, "box", "card-ammo")?;
+    let count = text(ui, ammo, "card-count", "0")?;
+    let reserve = text(ui, ammo, "card-reserve", "0")?;
+    let bar = child(ui, node, "box", "card-bar")?;
+    let fill = child(ui, bar, "box", "card-fill")?;
+    let state = text(ui, node, "card-state", "")?;
+    Ok(Card { node, count, reserve, fill, state })
 }
 
 /// One inventory slot: its short code and its count (the game fills them).

@@ -9,16 +9,23 @@
 //! The game is a top-down arena shooter (game.rs). How to play:
 //! - WASD or the arrows move, the mouse aims, the left button fires (hold
 //!   it for auto-fire), R reloads.
-//! - Q: overdrive (faster, and the weapon fires faster and hits harder for
-//!   5 seconds). E: pulse (hurts and pushes back the enemies near you).
-//!   Space: dash (a quick dodge; nothing hits you while you dash). Each
-//!   has a cooldown, which its dial shows.
-//! - Enemies come in waves and drop pickups: ammo, medkits, shield cells,
-//!   charge cells and weapons. Tab or I opens the inventory: the arrows
-//!   and Enter, or the mouse, use an item or take a weapon in hand. 1, 2
-//!   and 3 change the weapon too.
-//! - Escape pauses (Resume, Restart, Quit). At no health the game is over;
-//!   the best score stays while the program runs.
+//! - Kills give experience. Each new level unlocks the next of ten
+//!   weapons; 1 to 9 and 0 or the mouse wheel take one in hand. Weapons
+//!   do kinetic, armor-piercing, energy or blast damage, and the later
+//!   enemies have a shield, armor or both: each kind of damage does best
+//!   against another layer.
+//! - Q: overdrive, the crush shield. A ring around the ship grinds the
+//!   enemies that touch it, pushes them back and stops their shots; it
+//!   runs on a meter that fills with time and kills. E: pulse (hurts and
+//!   pushes back the enemies near you). Space: dash (a quick dodge;
+//!   nothing hits you while you dash). The dials show the meter and the
+//!   cooldowns.
+//! - Enemies come in waves and drop pickups: ammo, medkits, shield cells
+//!   and charge cells. Tab or I opens the inventory: the arrows and
+//!   Enter, or the mouse, use an item or take a weapon in hand.
+//! - M or the sound button mutes. Escape pauses (Resume, Restart, Quit).
+//!   At no health the game is over; the best score stays while the
+//!   program runs.
 //!
 //! The game owns the loop. Each turn it
 //! 1. reads the window's events (the keys and the mouse go to the game;
@@ -27,13 +34,17 @@
 //! 3. draws its own scene first (scene.rs: the arena from above), as a
 //!    display list into the render target `scene` (the GPU renderer fills
 //!    the texture, the CPU renderer the pixels),
-//! 4. copies its state into the HUD (hud.rs; only what changed),
+//! 4. copies its state into the HUD (hud.rs; only what changed) and plays
+//!    the sounds the game asked for (audio.rs),
 //! 5. draws the frame: the scene under the HUD.
 //!
 //! The HUD is markup and CSS (hud.rfml, hud.css): shield and health bars,
-//! ammo and reload, wave, score and combo, a compass, a minimap, a kill
-//! feed, damage numbers, a crosshair at the pointer, a pause menu, a game
-//! over screen and an inventory. Its one native widget is the cooldown
+//! a slanted card for each weapon slot (the one in hand wide, with its
+//! ammo and reload), wave, level, score and combo, a compass, a minimap
+//! with enemies, pickups and mines, a kill feed, damage numbers in the
+//! colour of the layer hit, a crosshair at the pointer, a notice for each
+//! new level and weapon, a sound button, a pause menu, a game over screen
+//! and an inventory. Its one native widget is the cooldown
 //! dial (dial.rs). The C version (examples/c/game_hud.c) is still the
 //! HUD over a scripted demo; it has no game.
 //!
@@ -62,6 +73,19 @@
 //! custom renderer of `rf_render::gpu::RenderTargets` (the modeler's 3D
 //! viewport) are the hooks.
 
+#[cfg(feature = "sound")]
+mod audio;
+/// Without the feature `sound`: no sound.
+#[cfg(not(feature = "sound"))]
+mod audio {
+    pub struct Audio;
+    impl Audio {
+        pub fn open() -> Option<Audio> {
+            None
+        }
+        pub fn update(&mut self, _game: &mut crate::game::Game) {}
+    }
+}
 mod dial;
 mod game;
 mod hud;
@@ -97,6 +121,8 @@ struct Running {
     simulated: f64,
     next_frame: Instant,
     cursor: pf::CursorIcon,
+    /// The sound; `None` when there is no sound device (or no host yet).
+    audio: Option<audio::Audio>,
     /// CPU time of each frame in microseconds: the game and the HUD, then
     /// the renderer.
     times: Vec<(u32, u32)>,
@@ -140,8 +166,12 @@ impl App {
         }
         // 3. the game's scene, into the render target under the HUD
         draw_scene(&mut r.hud, game, scale)?;
-        // 4. the HUD follows the game
+        // 4. the HUD follows the game, and the sounds play
         r.hud.update(game)?;
+        match &mut r.audio {
+            Some(a) => a.update(game),
+            None => game.sfx = [0; game::Sfx::COUNT],
+        }
         let half = Instant::now();
         // 5. the frame: scene, then HUD
         if let Err(e) = r.renderer.draw(&mut r.hud.ui, &mut r.window, pw, ph, scale) {
@@ -172,7 +202,9 @@ impl rf_app::App for App {
         let now = Instant::now();
         let close_at = rf_app::auto_close().map(|d| now + d);
         let cursor = pf::CursorIcon::Default;
-        self.running = Some(Running { window, renderer, hud, close_at, start: now, simulated: 0.0, next_frame: now, cursor, times: Vec::new() });
+        // no sound without a screen (the tests, a headless run)
+        let audio = if platform.backend() == pf::Backend::Headless { None } else { audio::Audio::open() };
+        self.running = Some(Running { window, renderer, hud, close_at, start: now, simulated: 0.0, next_frame: now, cursor, audio, times: Vec::new() });
         Ok(())
     }
 
@@ -195,8 +227,11 @@ impl rf_app::App for App {
             pf::Event::PointerMoved { x, y, .. } => game.mouse = (*x, *y),
             pf::Event::PointerButton { button: pf::MouseButton::Left, pressed, x, y, .. } => {
                 game.mouse = (*x, *y);
-                game.button(*pressed);
+                // a press on the sound button does not fire
+                let on_button = *pressed && r.hud.ui.hit_test(*x, *y) == Some(r.hud.sound);
+                game.button(*pressed && !on_button);
             }
+            pf::Event::Wheel { dy, source, .. } => game.wheel(*dy, *source == pf::WheelSource::Wheel),
             // a finger (a touch screen) aims and fires like the mouse
             pf::Event::Pointer { x, y, phase, kind: pf::PointerKind::Touch, .. } => {
                 game.mouse = (*x, *y);
@@ -332,6 +367,14 @@ enum Step {
     Key(pf::Key),
     Give(game::Item),
     Damage(f64),
+    /// The player reaches this level (with its weapons).
+    Level(u32),
+    /// An enemy of this kind at this offset from the player.
+    Spawn(game::Kind, f32, f32),
+    /// A pickup at this offset from the player.
+    Drop(game::Loot, f32, f32),
+    /// A full overdrive meter.
+    Meter,
 }
 
 // (the feature `shots`: the CPU renderer, not in the web build)
@@ -347,14 +390,72 @@ type Script<'a> = &'a [(f64, Step)];
 /// items and damage. The same seed gives the same pictures each time.
 fn shots(dir: &std::path::Path) -> Result<(), Error> {
     use Step::*;
-    use game::Item;
+    use game::{Item, Kind, Loot};
     use pf::Key::*;
     let fight: Script = &[(0.0, Wave(3)), (0.0, Bot(true)), (4.0, Damage(40.0)), (7.6, Damage(25.0))];
-    let overdrive: Script = &[(0.0, Wave(2)), (0.0, Bot(true)), (5.0, Key(Char('q'))), (5.6, Key(Char('q')))];
-    let inventory: Script = &[(0.0, Bot(true)), (5.0, Give(Item::ShieldCell)), (5.0, Give(Item::Weapon(1))), (5.0, Give(Item::ChargeCell)), (5.2, Key(Tab)), (5.4, Key(Right)), (5.6, Key(Right))];
+    // the crush shield grinding a crowd
+    let overdrive: Script = &[(0.0, Wave(4)), (0.0, Bot(true)), (5.0, Bot(false)), (5.0, Spawn(Kind::Raider, 90.0, 10.0)), (5.0, Spawn(Kind::Brute, -100.0, 30.0)), (5.0, Spawn(Kind::Drone, 20.0, -95.0)), (5.0, Meter), (5.05, Key(Char('q')))];
+    let inventory: Script = &[(0.0, Bot(true)), (5.0, Give(Item::ShieldCell)), (5.0, Level(3)), (5.0, Give(Item::ChargeCell)), (5.2, Key(Tab)), (5.4, Key(Right)), (5.6, Key(Right))];
     let pause: Script = &[(0.0, Wave(2)), (0.0, Bot(true)), (4.0, Damage(70.0)), (4.5, Key(Escape)), (4.8, Key(Down))];
     let over: Script = &[(0.0, Wave(4)), (0.0, Bot(true)), (6.0, Damage(500.0))];
-    let scenes: [(&str, Script, f64); 5] = [("fight", fight, 8.0), ("overdrive", overdrive, 6.0), ("inventory", inventory, 6.0), ("pause", pause, 5.2), ("gameover", over, 6.8)];
+    // rockets with smoke trails; the cards: empty, small and the one in hand
+    let rockets: Script = &[(0.0, Level(4)), (0.0, Wave(3)), (0.0, Bot(true))];
+    let beam: Script = &[(0.0, Level(8)), (0.0, Wave(5)), (0.0, Bot(true)), (5.4, Spawn(Kind::Bulwark, 230.0, 0.0)), (5.4, Spawn(Kind::Raider, 330.0, 20.0)), (5.4, Spawn(Kind::Wisp, 420.0, -10.0))];
+    let mines: Script = &[(0.0, Level(6)), (0.0, Wave(4)), (0.0, Bot(true))];
+    // mixed enemies: their shields, armor plates, layer bars and hits
+    let layers: Script = &[
+        (0.0, Level(5)),
+        (0.0, Wave(6)),
+        (0.2, Spawn(Kind::Carrier, 330.0, -140.0)),
+        (0.2, Spawn(Kind::Bulwark, 300.0, 120.0)),
+        (0.2, Spawn(Kind::Wisp, -260.0, -120.0)),
+        (0.2, Spawn(Kind::Sniper, -330.0, 160.0)),
+        (0.2, Spawn(Kind::Charger, 120.0, 260.0)),
+        (0.2, Spawn(Kind::Splitter, -120.0, -250.0)),
+        (0.3, Bot(true)),
+    ];
+    // a new weapon: the notice, its card lit; pickups and a mine on the map
+    let unlock: Script = &[
+        (0.0, Level(5)),
+        (0.0, Wave(2)),
+        (0.0, Bot(true)),
+        (3.0, Drop(Loot::Ammo, 500.0, 200.0)),
+        (3.0, Drop(Loot::Item(Item::Medkit), -600.0, 300.0)),
+        (3.0, Drop(Loot::Item(Item::ShieldCell), 300.0, -400.0)),
+        (3.0, Drop(Loot::Item(Item::ChargeCell), -400.0, -350.0)),
+        (3.0, Key(Char('6'))),
+        (4.4, Level(6)),
+        (4.5, Key(Char('6'))),
+    ];
+    // a chain: the bot shoots the nearest bloater, and the bursts run
+    // down the row, through wisps and raiders
+    let chain: Script = &[
+        (0.0, Level(3)),
+        (0.0, Wave(5)),
+        (0.0, Spawn(Kind::Bloater, 230.0, 0.0)),
+        (0.0, Spawn(Kind::Wisp, 330.0, -60.0)),
+        (0.0, Spawn(Kind::Bloater, 400.0, 30.0)),
+        (0.0, Spawn(Kind::Raider, 460.0, -70.0)),
+        (0.0, Spawn(Kind::Wisp, 520.0, 60.0)),
+        (0.0, Spawn(Kind::Bloater, 590.0, -20.0)),
+        (0.0, Spawn(Kind::Zealot, 680.0, 50.0)),
+        (0.0, Spawn(Kind::Raider, 660.0, -90.0)),
+        (0.0, Key(Char('1'))),
+        (0.05, Bot(true)),
+    ];
+    let scenes: [(&str, Script, f64); 11] = [
+        ("fight", fight, 8.0),
+        ("overdrive", overdrive, 6.2),
+        ("inventory", inventory, 6.0),
+        ("pause", pause, 5.2),
+        ("gameover", over, 6.8),
+        ("rockets", rockets, 6.0),
+        ("beam", beam, 5.75),
+        ("mines", mines, 7.0),
+        ("layers", layers, 1.6),
+        ("unlock", unlock, 5.0),
+        ("chain", chain, 1.3),
+    ];
     std::fs::create_dir_all(dir)?;
     for (w, h) in [(1280u32, 720u32), (1920, 1080)] {
         for (name, script, end) in &scenes {
@@ -373,6 +474,16 @@ fn shots(dir: &std::path::Path) -> Result<(), Error> {
                         Key(key) => _ = game.key(key, false),
                         Give(item) => game.give(*item),
                         Damage(amount) => game.damage(*amount),
+                        Level(n) => {
+                            game.skip_to_level(*n);
+                            // at the start a level only sets the scene: no notice
+                            if t < 0.1 {
+                                game.notes.clear();
+                            }
+                        }
+                        Spawn(kind, x, y) => game.spawn(*kind, game.pos + game::v(*x, *y)),
+                        Drop(loot, x, y) => game.pickups.push(game::Pickup { pos: game.pos + game::v(*x, *y), loot: *loot, life: 16.0 }),
+                        Meter => game.meter = game::METER_MAX,
                     }
                     next += 1;
                 }
@@ -383,6 +494,7 @@ fn shots(dir: &std::path::Path) -> Result<(), Error> {
                 hud.ui.set_time(t);
                 hud.viewport = (w as f32, h as f32);
                 hud.update(&mut game)?;
+                game.sfx = [0; game::Sfx::COUNT];
                 hud.ui.update(w as f32, h as f32);
             }
             draw_scene(&mut hud, &game, 1.0)?;
@@ -427,7 +539,12 @@ mod tests {
         }
         // the frame is due now
         app.running.as_mut().unwrap().next_frame = Instant::now();
-        app.frame(platform)
+        let flow = app.frame(platform);
+        // the layout, also in a build with no renderer that works here (no
+        // GPU, no CPU renderer): the pointer then finds the HUD's nodes
+        let (w, h) = app.game.view;
+        app.running.as_mut().unwrap().hud.ui.update(w, h);
+        flow
     }
 
     /// A HUD that follows a game stepped by hand, on a fixed clock.
@@ -525,29 +642,89 @@ mod tests {
         assert_eq!(turn(&mut platform, &mut app, events), Flow::Exit);
     }
 
-    /// Q starts overdrive; over the next frames the dial shows the
-    /// cooldown filling up and the time of the effect running out.
+    /// Q starts the crush shield; over the next frames the dial shows its
+    /// meter running down, with the number in the middle; Q again stops it.
     #[test]
-    fn the_overdrive_dial_shows_its_cooldown() {
+    fn the_overdrive_dial_shows_its_meter() {
         let mut rig = Rig::new();
+        rig.game.meter = game::METER_MAX;
         rig.frames(2);
         let dial = rig.hud.dials[0];
-        assert_eq!(rig.get(dial, "progress").as_f32(), Some(1.0));
+        assert!(rig.get(dial, "progress").as_f32().unwrap() > 0.99);
+        assert_eq!(rig.get(dial, "active").as_f32(), Some(0.0));
         rig.game.key(&pf::Key::Char('q'), false);
         rig.frames(1);
-        let first = rig.get(dial, "progress").as_f32().unwrap();
-        assert!(first < 0.01);
         assert!(rig.get(dial, "active").as_f32().unwrap() > 0.95);
-        let mut last = first;
-        for _ in 0..5 {
+        let mut last = rig.get(dial, "progress").as_f32().unwrap();
+        for _ in 0..3 {
             rig.frames(60);
             let p = rig.get(dial, "progress").as_f32().unwrap();
-            assert!(p > last, "{p} after {last}");
+            assert!(p < last, "{p} after {last}");
             last = p;
         }
-        assert!((last - 5.0 / 15.0).abs() < 0.01, "{last}");
-        assert_eq!(rig.get(dial, "active").as_f32(), Some(0.0), "overdrive is over");
-        assert_eq!(rig.get(dial, "seconds").as_f32(), Some(10.0));
+        assert_eq!(rig.get(dial, "number").as_f32(), Some(rig.game.meter.ceil()));
+        rig.game.key(&pf::Key::Char('q'), false);
+        rig.frames(1);
+        assert_eq!(rig.get(dial, "active").as_f32(), Some(0.0), "off again");
+    }
+
+    /// The weapon cards: empty for weapons not found, small for the ones
+    /// the player has, wide for the one in hand; a new one lights up.
+    #[test]
+    fn the_cards_show_the_weapons() {
+        let mut rig = Rig::new();
+        rig.frames(1);
+        assert_eq!(rig.hud.card_class(0), "card active");
+        assert_eq!(rig.hud.card_class(1), "card empty");
+        rig.game.skip_to_level(3);
+        rig.game.key(&pf::Key::Char('3'), false);
+        rig.frames(1);
+        assert_eq!(rig.hud.card_class(2), "card active fresh");
+        assert_eq!(rig.hud.card_class(0), "card owned");
+        assert_eq!(rig.hud.card_class(3), "card empty");
+        rig.frames(120);
+        assert_eq!(rig.hud.card_class(2), "card active", "the light goes");
+        rig.game.reload_left = 0.5;
+        rig.frames(1);
+        assert!(rig.hud.card_class(2).contains("reloading"));
+    }
+
+    /// A chain of core bursts shows its counter while it lasts.
+    #[test]
+    fn the_chain_counter_shows() {
+        let mut rig = Rig::new();
+        rig.frames(1);
+        let chain = rig.hud.ui.find("chain").unwrap();
+        assert!(!rig.hud.ui.has_class(chain, "on"));
+        rig.game.chain = 3;
+        rig.game.chain_left = 1.0;
+        rig.frames(1);
+        assert!(rig.hud.ui.has_class(chain, "on"));
+        assert_eq!(rig.get(rig.hud.ui.find("chain-count").unwrap(), "text").as_str(), Some("x3"));
+        rig.frames(80);
+        assert!(!rig.hud.ui.has_class(chain, "on"), "it goes when the chain ends");
+    }
+
+    /// Pickups and mines show on the minimap, each kind with its own mark.
+    #[test]
+    fn pickups_and_mines_show_on_the_minimap() {
+        let mut rig = Rig::new();
+        let p = rig.game.pos;
+        for (i, loot) in [Loot::Ammo, Loot::Item(Item::Medkit), Loot::Item(Item::ChargeCell)].into_iter().enumerate() {
+            rig.game.pickups.push(Pickup { pos: p + v(400.0 + i as f32 * 100.0, 200.0), loot, life: 10.0 });
+        }
+        rig.game.skip_to_level(6);
+        rig.game.key(&pf::Key::Char('6'), false);
+        rig.game.button(true);
+        rig.frames(14);
+        rig.game.button(false);
+        rig.frames(1);
+        let marks = rig.hud.pickup_mark_classes();
+        assert_eq!(marks, ["map-mark ammo", "map-mark medkit", "map-mark charge", "map-mark mine"]);
+        // a pickup about to go blinks on the map too
+        rig.game.pickups[0].life = 2.85;
+        rig.frames(1);
+        assert_eq!(rig.hud.pickup_mark_classes().len(), 3);
     }
 
     /// A kill shows in the score; a hit shows in the shield bar; a pickup

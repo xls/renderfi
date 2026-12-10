@@ -266,16 +266,27 @@ static int key(Game* g, RfKey k, uint32_t ch) {
 /* The nodes the game writes to. */
 typedef struct {
     RfNode health_fill, health_chip, health_text, shield_fill, shield_chip, vitals, vignette;
-    RfNode ammo, clip, reserve, pips[30], compass, heading, pause, dials[3], abilities[3], menu[3];
+    RfNode card, clip, reserve, fill, compass, heading, pause, dials[3], abilities[3], menu[3];
 } Hud;
 
-/* Fill in the parts that repeat (bar ticks, ammo pips, compass marks) and
-   find the nodes the game writes to. */
+/* Fill in the parts that repeat (bar ticks, the weapon card, compass
+   marks) and find the nodes the game writes to. The Rust version has a
+   card for each of its ten weapons; this demo has one weapon, so one
+   wide card. */
 static void build_hud(RfContext ctx, Hud* hud) {
     const char* bars[2] = { "health-ticks", "shield-ticks" };
     for (int b = 0; b < 2; b++)
         for (int i = 0; i < 9; i++) child(ctx, node(ctx, bars[b]), "box", "tick");
-    for (int i = 0; i < 30; i++) hud->pips[i] = child(ctx, node(ctx, "ammo-pips"), "box", "pip-ammo");
+    hud->card = child(ctx, node(ctx, "cards"), "box", "card active");
+    child(ctx, hud->card, "box", "card-face");
+    child(ctx, hud->card, "box", "card-type kinetic");
+    set_str(ctx, child(ctx, hud->card, "text", "card-key"), "text", "1");
+    set_str(ctx, child(ctx, hud->card, "text", "card-name"), "text", "VX-9 Carbine");
+    RfNode ammo = child(ctx, hud->card, "box", "card-ammo");
+    hud->clip = child(ctx, ammo, "text", "card-count");
+    hud->reserve = child(ctx, ammo, "text", "card-reserve");
+    hud->fill = child(ctx, child(ctx, hud->card, "box", "card-bar"), "box", "card-fill");
+    set_str(ctx, child(ctx, hud->card, "text", "card-state"), "text", "Reloading");
     const char* names[8] = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
     for (int i = 0; i < 48; i++) {
         int deg = ((i * 15 - 180) % 360 + 360) % 360;
@@ -286,7 +297,7 @@ static void build_hud(RfContext ctx, Hud* hud) {
     }
     hud->health_fill = node(ctx, "health-fill"); hud->health_chip = node(ctx, "health-chip"); hud->health_text = node(ctx, "health-text");
     hud->shield_fill = node(ctx, "shield-fill"); hud->shield_chip = node(ctx, "shield-chip"); hud->vitals = node(ctx, "vitals");
-    hud->vignette = node(ctx, "vignette"); hud->ammo = node(ctx, "ammo"); hud->clip = node(ctx, "ammo-clip"); hud->reserve = node(ctx, "ammo-reserve");
+    hud->vignette = node(ctx, "vignette");
     hud->compass = node(ctx, "compass-marks"); hud->heading = node(ctx, "compass-heading"); hud->pause = node(ctx, "pause");
     const char* keys[3] = { "q", "e", "space" };
     for (int i = 0; i < 3; i++) {
@@ -314,8 +325,9 @@ static void update_hud(RfContext ctx, const Hud* hud, const Game* g) {
     set_str(ctx, hud->clip, "text", text);
     snprintf(text, sizeof text, "%d", g->reserve);
     set_str(ctx, hud->reserve, "text", text);
-    for (int i = 0; i < 30; i++) set_str(ctx, hud->pips[i], "class", i < g->clip ? "pip-ammo" : "pip-ammo spent");
-    set_str(ctx, hud->ammo, "class", g->reload > 0 ? "panel ammo reloading" : g->clip <= 8 ? "panel ammo low" : "panel ammo");
+    snprintf(text, sizeof text, "%d%%", g->clip * 100 / 30);
+    set_str(ctx, hud->fill, "width", text);
+    set_str(ctx, hud->card, "class", g->reload > 0 ? "card active reloading" : g->clip <= 7 ? "card active low" : "card active");
     for (int i = 0; i < 3; i++) {
         double left = fmax(0, COOLDOWNS[i] - g->since_used[i]);
         set_float(ctx, hud->dials[i], "progress", 1 - left / COOLDOWNS[i]);

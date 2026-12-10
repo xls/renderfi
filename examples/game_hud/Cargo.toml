@@ -9,13 +9,20 @@ publish = false
 [features]
 # `--shots DIR`: pictures of scripted scenes, drawn by the CPU renderer
 # (`--features shots`). Off by default, like the CPU renderer.
-default = []
+default = ["sound"]
+# The sound effects, with rf-audio (about 300 KB of the binary). Without
+# it the game is silent.
+sound = ["dep:rf-audio"]
 shots = ["rf-app/cpu-renderer"]
 
 # The "game" preset of docs/guide/slim-builds.md: the core engine with the
 # bundled sans font and CSS animations, PNG images only, a window and the
-# GPU renderer through rf-app, and nothing else (no CPU renderer).
+# GPU renderer through rf-app, and nothing else (no CPU renderer). The
+# game adds rf-audio for its sound.
 [dependencies]
 renderfi = { path = "../../crates/renderfi", default-features = false, features = ["font-sans", "animations"] }
 rf-app = { path = "../../crates/rf-app", default-features = false }
 rf-platform = { path = "../../crates/rf-platform" }
+# The sound effects (made in code at start). No rtkit: PipeWire gets its
+# own real-time priority.
+rf-audio = { path = "../../crates/rf-audio", default-features = false, optional = true }
