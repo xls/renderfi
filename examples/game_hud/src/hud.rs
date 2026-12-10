@@ -52,6 +52,8 @@ struct CardShown {
 #[derive(Default, PartialEq, Clone)]
 struct Shown {
     health: u32,
+    /// Health in percent of the most (the tuning can change the most).
+    health_pct: u32,
     shield: u32,
     cards: [CardShown; WEAPONS.len()],
     /// Dial progress in steps of 1/400, tenths of seconds left (or the
@@ -197,6 +199,12 @@ pub struct Hud {
     over_menu: Vec<NodeId>,
     over_values: [NodeId; 3],
     inventory: NodeId,
+    /// The tuning panel, its rows (the row, its minus and plus buttons,
+    /// its value), the values shown, and the knob and tuning shown.
+    tuning: NodeId,
+    rows: Vec<(NodeId, NodeId, NodeId, NodeId)>,
+    row_values: Vec<String>,
+    tune_shown: (usize, u32),
     inv_meta: NodeId,
     slots: Vec<Slot>,
     tooltip: NodeId,
@@ -234,6 +242,8 @@ impl Hud {
         let enemy_marks = { let box_ = find(&ui, "map-dots")?; Marks::new(&mut ui, box_, DOTS, ENEMY_MARKS[0])? };
         let marks = find(&ui, "compass-marks")?;
         compass_marks(&mut ui, marks)?;
+        let tune_box = find(&ui, "tune-list")?;
+        let rows = tune_list(&mut ui, tune_box)?;
         let slots_box = find(&ui, "slots")?;
         let slots = (0..SLOTS).map(|_| slot(&mut ui, slots_box)).collect::<Result<Vec<_>, _>>()?;
         let ids = |ui: &Ui, prefix: &str, names: &[&str]| names.iter().map(|id| find(ui, &format!("{prefix}-{id}"))).collect::<Result<Vec<_>, _>>();
@@ -283,6 +293,10 @@ impl Hud {
             over_menu: ids(&ui, "over", &OVER_MENU)?,
             over_values: [find(&ui, "over-score")?, find(&ui, "over-wave")?, find(&ui, "over-best")?],
             inventory: find(&ui, "inventory")?,
+            tuning: find(&ui, "tuning")?,
+            rows,
+            row_values: Vec::new(),
+            tune_shown: (usize::MAX, u32::MAX),
             inv_meta: find(&ui, "inv-meta")?,
             slots,
             tooltip: find(&ui, "tooltip")?,
@@ -306,6 +320,43 @@ impl Hud {
     pub fn menu_index(&self, node: NodeId) -> Option<usize> {
         self.menu.iter().chain(&self.over_menu).position(|&n| n == node).map(|i| if i >= self.menu.len() { i - self.menu.len() } else { i })
     }
+    /// The knob of a minus or plus button of the tuning panel, and which
+    /// way it moves it.
+    pub fn knob_button(&self, node: NodeId) -> Option<(usize, i32)> {
+        self.rows.iter().enumerate().find_map(|(i, r)| if r.1 == node { Some((i, -1)) } else if r.2 == node { Some((i, 1)) } else { None })
+    }
+
+    /// The tuning panel's values, the changed ones marked, and the
+    /// selected row (kept in view). Only what changed is set.
+    fn tune_rows(&mut self, game: &Game) -> Result<(), Error> {
+        if self.tune_shown == (game.knob, game.tune_version) {
+            return Ok(());
+        }
+        let defaults = crate::tune::Tune::default();
+        if self.row_values.len() != self.rows.len() {
+            self.row_values = vec![String::new(); self.rows.len()];
+        }
+        for (i, (k, &(row, _, _, value))) in game.knobs.iter().zip(&self.rows).enumerate() {
+            let text = game.tune.show(k.target);
+            if text != self.row_values[i] {
+                self.ui.set(value, "text", text.clone())?;
+                self.ui.set_class(row, "changed", game.tune.get(k.target) != defaults.get(k.target))?;
+                self.row_values[i] = text;
+            }
+        }
+        if self.tune_shown.0 != game.knob {
+            if let Some(&(old, ..)) = self.rows.get(self.tune_shown.0) {
+                self.ui.set_class(old, "selected", false)?;
+            }
+            if let Some(&(row, ..)) = self.rows.get(game.knob) {
+                self.ui.set_class(row, "selected", true)?;
+                self.ui.scroll_into_view(row, renderfi::ScrollIntoView::default());
+            }
+        }
+        self.tune_shown = (game.knob, game.tune_version);
+        Ok(())
+    }
+
     pub fn slot_index(&self, node: NodeId) -> Option<usize> {
         self.slots.iter().position(|s| s.node == node)
     }
@@ -337,9 +388,10 @@ impl Hud {
         let from = if game.level > 1 { xp_for(game.level - 1) } else { 0 };
         let s = Shown {
             health: game.health.ceil() as u32,
+            health_pct: (game.health / game.max_health() * 100.0).ceil() as u32,
             shield: game.shield.ceil() as u32,
             cards: std::array::from_fn(|w| {
-                let (active, weapon) = (w == game.weapon, &WEAPONS[w]);
+                let (active, weapon) = (w == game.weapon, &game.tune.arms[w]);
                 let reloading = active && game.reload_left > 0.0;
                 CardShown {
                     owned: game.owned[w],
@@ -393,12 +445,12 @@ impl Hud {
         };
         let old = self.shown.take();
         let ui = &mut self.ui;
-        if changed(&old, &s, |s| s.health) {
-            ui.set_style(self.health_fill, &format!("width: {}%", s.health))?;
-            ui.set_style(self.health_chip, &format!("width: {}%", s.health))?;
+        if changed(&old, &s, |s| (s.health, s.health_pct)) {
+            ui.set_style(self.health_fill, &format!("width: {}%", s.health_pct))?;
+            ui.set_style(self.health_chip, &format!("width: {}%", s.health_pct))?;
             ui.set(self.health_text, "text", s.health.to_string())?;
-            ui.set_class(self.vitals, "low", s.health < LOW_HEALTH)?;
-            ui.set_class(self.vignette, "on", s.health < LOW_HEALTH)?;
+            ui.set_class(self.vitals, "low", s.health_pct < LOW_HEALTH)?;
+            ui.set_class(self.vignette, "on", s.health_pct < LOW_HEALTH)?;
         }
         if changed(&old, &s, |s| s.shield) {
             ui.set_style(self.shield_fill, &format!("width: {}%", s.shield))?;
@@ -410,7 +462,7 @@ impl Hud {
                 continue;
             }
             let card = &self.cards[w];
-            let weapon = &WEAPONS[w];
+            let weapon = &game.tune.arms[w];
             let low = c.clip <= weapon.mag / 4;
             let state = if !c.owned {
                 "card empty"
@@ -566,6 +618,13 @@ impl Hud {
         }
         if inventory {
             self.place_tooltip(s.slot)?;
+        }
+        let tuning = s.mode == Some(Mode::Tuning);
+        if changed(&old, &s, |s| s.mode == Some(Mode::Tuning)) {
+            self.ui.set_class(self.tuning, "hidden", !tuning)?;
+        }
+        if tuning {
+            self.tune_rows(game)?;
         }
         self.shown = Some(s);
         self.expire(now)
@@ -798,6 +857,30 @@ fn card(ui: &mut Ui, parent: NodeId, w: usize) -> Result<Card, Error> {
     let fill = child(ui, bar, "box", "card-fill")?;
     let state = text(ui, node, "card-state", "")?;
     Ok(Card { node, count, reserve, fill, state })
+}
+
+/// The tuning panel's rows: a title for each group, then a row for each
+/// knob with its name, a minus button, its value and a plus button.
+fn tune_list(ui: &mut Ui, list: NodeId) -> Result<Vec<(NodeId, NodeId, NodeId, NodeId)>, Error> {
+    let mut rows = Vec::new();
+    let mut group = String::new();
+    for k in crate::tune::Tune::knobs() {
+        if k.group != group {
+            text(ui, list, "tune-group", &k.group)?;
+            group = k.group.clone();
+        }
+        let row = child(ui, list, "box", "tune-row")?;
+        text(ui, row, "tune-label", k.label)?;
+        let minus = child(ui, row, "box", "tune-button")?;
+        ui.set(minus, "on-click", "tune-minus")?;
+        text(ui, minus, "tune-sign", "-")?;
+        let value = text(ui, row, "tune-value", "")?;
+        let plus = child(ui, row, "box", "tune-button")?;
+        ui.set(plus, "on-click", "tune-plus")?;
+        text(ui, plus, "tune-sign", "+")?;
+        rows.push((row, minus, plus, value));
+    }
+    Ok(rows)
 }
 
 /// One inventory slot: its short code and its count (the game fills them).

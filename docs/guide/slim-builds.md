@@ -380,6 +380,7 @@ How to play:
 | 1 to 9, 0, the wheel | take a weapon in hand (when you have it) |
 | M | sound on and off (the sound button in the HUD too) |
 | N | a short chip-music loop on and off (off at first) |
+| P | a hidden tuning panel: every weapon's numbers, the crush shield, each enemy's layers, shield regeneration, the spawn rate and the player's health, changed live while the game waits; "Print to log" writes them to stderr as text |
 | Tab or I | inventory: the arrows select, Enter or a click uses an item or takes a weapon in hand |
 | Escape | pause: Resume, Restart, Quit (the arrows and Enter, or the mouse) |
 
@@ -468,10 +469,10 @@ times a second (pitch sweeps, arpeggios, pulse width and filter sweeps);
 the crush shield hums with a slow pulse width drone, the tethers buzz
 with ring modulation, and N plays a short music loop of our own. No sound
 files; where there is no sound device the game is silent. `--shots DIR` (with `--features shots`: it needs the CPU
-renderer) plays twelve scripted scenes with a fixed seed and clock (a
+renderer) plays thirteen scripted scenes with a fixed seed and clock (a
 fight, the crush shield, the inventory, the pause menu, game over,
 rockets, the beam, mines, enemy layers, a new weapon, a chain of bursts,
-tethered groups)
+tethered groups, the tuning panel)
 and saves pictures, with no window. The tests play the game headless with
 a fixed seed: they move, shoot and kill, take damage, use the abilities
 and every weapon, check the damage of each layer, the enemies' ways, the
@@ -487,7 +488,7 @@ is still the HUD over a scripted demo, not the game. The top of
 
 ```sh
 cargo run --release -p game-hud
-cargo run --release -p game-hud --features shots -- --shots out/game_hud   # PNGs of twelve scenes, no window
+cargo run --release -p game-hud --features shots -- --shots out/game_hud   # PNGs of thirteen scenes, no window
 cargo run --release -p game-hud -- --demo                 # the game plays itself
 scripts/build_c_example.sh game_hud                       # Windows: scripts\build_c_example.cmd game_hud
 ```

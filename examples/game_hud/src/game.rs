@@ -10,6 +10,7 @@
 //! I opens the inventory, Escape pauses. Everything is deterministic: the
 //! same seed and the same input give the same game.
 
+use crate::tune::{Knob, Tune};
 use rf_platform::Key;
 use std::ops::{Add, AddAssign, Mul, Sub};
 
@@ -45,15 +46,14 @@ pub const METER_MAX: f32 = 100.0;
 pub const METER_START: f32 = 30.0;
 const METER_FILL: f32 = 2.5;
 const METER_KILL: f32 = 4.0;
-const METER_DRAIN: f32 = 11.0;
+#[cfg(test)]
+const METER_DRAIN: f32 = crate::tune::CRUSH_DRAIN;
 const METER_DRAIN_EACH: f32 = 2.0;
 /// The ring's reach in world units, its damage per bite and the time
 /// between bites (a little more damage at each level), how hard it pushes,
 /// and how much faster the ship moves while it is on.
 pub const CRUSH_RADIUS: f32 = 74.0;
-const CRUSH_BITE: f32 = 15.0;
 const CRUSH_EVERY: f32 = 0.2;
-const CRUSH_PUSH: f32 = 60.0;
 const CRUSH_SPEED: f32 = 1.2;
 /// The pulse: its reach, its damage and how hard it pushes.
 pub const PULSE_RADIUS: f32 = 240.0;
@@ -264,7 +264,9 @@ pub enum Look {
     Bolt,
 }
 
-/// A weapon and its numbers.
+/// A weapon and its numbers. The game plays with a copy of these in its
+/// `Tune`, which the tuning panel can change.
+#[derive(Clone, Copy, PartialEq)]
 pub struct Weapon {
     pub name: &'static str,
     pub code: &'static str,
@@ -275,23 +277,23 @@ pub struct Weapon {
     pub level: u32,
     /// Shots per second, damage per bullet (or per beam pulse, or of the
     /// first arc), bullets per shot.
-    rate: f32,
-    damage: f32,
-    pellets: u32,
+    pub(crate) rate: f32,
+    pub(crate) damage: f32,
+    pub(crate) pellets: u32,
     /// Random spread of each bullet in radians, its speed and its life.
     /// The arc caster's speed is its reach.
-    spread: f32,
-    speed: f32,
-    life: f32,
+    pub(crate) spread: f32,
+    pub(crate) speed: f32,
+    pub(crate) life: f32,
     /// Enemies a bullet goes through before it stops (the arc: enemies it
     /// jumps to).
-    pierce: u32,
+    pub(crate) pierce: u32,
     /// Times a bullet bounces off the arena's walls.
-    bounces: u32,
+    pub(crate) bounces: u32,
     /// How fast a bullet turns to the nearest enemy, radians a second.
-    homing: f32,
+    pub(crate) homing: f32,
     /// A bullet that bursts on a hit hurts all enemies this near.
-    splash: f32,
+    pub(crate) splash: f32,
     pub mag: u32,
     pub reload: f32,
     /// Reserve ammo one round takes.
@@ -345,8 +347,9 @@ impl Dmg {
 pub const ARMOR_BLOCK: f32 = 4.0;
 /// Seconds without a hit before an enemy's shield comes back, and the part
 /// of it that comes back each second.
-pub const SHIELD_DELAY: f32 = 2.0;
-const SHIELD_REGEN: f32 = 0.3;
+pub use crate::tune::SHIELD_DELAY;
+#[cfg(test)]
+use crate::tune::SHIELD_REGEN;
 
 /// The layers of an enemy: shield first, then armor, then health.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -411,11 +414,12 @@ impl Layers {
         (dealt, first.unwrap_or(Layer::Health))
     }
 
-    /// Time passes: after `SHIELD_DELAY` without a hit the shield comes back.
-    pub fn regen(&mut self, f: f32) {
+    /// Time passes: after `delay` seconds without a hit the shield comes
+    /// back, `rate` of it a second.
+    pub fn regen(&mut self, f: f32, delay: f32, rate: f32) {
         self.calm += f;
-        if self.calm >= SHIELD_DELAY && self.shield < self.shield_max {
-            self.shield = (self.shield + self.shield_max * SHIELD_REGEN * f).min(self.shield_max);
+        if self.calm >= delay && self.shield < self.shield_max {
+            self.shield = (self.shield + self.shield_max * rate * f).min(self.shield_max);
         }
     }
 }
@@ -521,6 +525,23 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Every kind, in the order of the enum (`kind as usize`).
+    pub const ALL: [Kind; 14] = [
+        Kind::Drone,
+        Kind::Raider,
+        Kind::Spitter,
+        Kind::Brute,
+        Kind::Splitter,
+        Kind::Mite,
+        Kind::Sniper,
+        Kind::Charger,
+        Kind::Carrier,
+        Kind::Wisp,
+        Kind::Bulwark,
+        Kind::Zealot,
+        Kind::Bloater,
+        Kind::Linker,
+    ];
     /// Name, health, speed, radius, damage on contact, score. A kill gives
     /// a tenth of the score as experience.
     pub fn stats(self) -> (&'static str, f32, f32, f32, f32, u32) {
@@ -782,6 +803,8 @@ pub enum Mode {
     Paused,
     Inventory,
     Over,
+    /// The tuning panel (P) is open; the world stands still.
+    Tuning,
 }
 
 /// The held movement keys, as bits.
@@ -806,6 +829,12 @@ pub struct Game {
     pub muted: bool,
     /// The music loop plays (N; off at first).
     pub music: bool,
+    /// The numbers the game plays with, the tuning panel's knobs, the one
+    /// selected, and a count that goes up at each change (for the HUD).
+    pub tune: Tune,
+    pub knobs: Vec<Knob>,
+    pub knob: usize,
+    pub tune_version: u32,
 
     pub pos: V,
     vel: V,
@@ -921,6 +950,10 @@ impl Game {
             wheel: 0.0,
             muted: false,
             music: false,
+            tune: Tune::default(),
+            knobs: Tune::knobs(),
+            knob: 0,
+            tune_version: 0,
             pos: ARENA * 0.5,
             vel: V::default(),
             aim: -std::f32::consts::FRAC_PI_2,
@@ -1004,6 +1037,9 @@ impl Game {
     pub fn restart(&mut self) {
         let mut game = Game::new(self.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         (game.best, game.view, game.mouse, game.muted, game.music) = (self.best, self.view, self.mouse, self.muted, self.music);
+        // the tuning stays over a restart
+        (game.health, game.tune, game.knobs) = (self.tune.max_health as f64, std::mem::take(&mut self.tune), std::mem::take(&mut self.knobs));
+        game.tune_version = self.tune_version + 1;
         game.camera = game.pos;
         *self = game;
     }
@@ -1046,6 +1082,11 @@ impl Game {
         ((self.aim as f64).to_degrees() + 90.0).rem_euclid(360.0)
     }
 
+    /// The most health the player can have (the tuning can change it).
+    pub fn max_health(&self) -> f64 {
+        self.tune.max_health as f64
+    }
+
     pub fn playing(&self) -> bool {
         self.mode == Mode::Play
     }
@@ -1074,7 +1115,7 @@ impl Game {
     }
     /// The reserve in rounds of the weapon in hand.
     pub fn reserve_rounds(&self) -> u32 {
-        self.reserve / WEAPONS[self.weapon].cost
+        self.reserve / self.tune.arms[self.weapon].cost
     }
 
     // ---- one step of the world ----------------------------------------
@@ -1125,8 +1166,8 @@ impl Game {
         if self.reload_left > 0.0 {
             self.reload_left -= f;
             if self.reload_left <= 0.0 {
-                let (w, cost) = (self.weapon, WEAPONS[self.weapon].cost);
-                let n = (WEAPONS[w].mag - self.clips[w]).min(self.reserve / cost);
+                let (w, cost) = (self.weapon, self.tune.arms[self.weapon].cost);
+                let n = self.tune.arms[w].mag.saturating_sub(self.clips[w]).min(self.reserve / cost);
                 (self.clips[w], self.reserve, self.reload_left) = (self.clips[w] + n, self.reserve - n * cost, 0.0);
                 self.cue(Sfx::Loaded);
             }
@@ -1157,7 +1198,7 @@ impl Game {
         if self.to_spawn > 0 {
             self.spawn_wait -= f;
             if self.spawn_wait <= 0.0 {
-                self.spawn_wait = (1.0 - self.wave as f32 * 0.06).max(0.28);
+                self.spawn_wait = (1.0 - self.wave as f32 * 0.06).max(0.28) / self.tune.spawn_scale.max(0.1);
                 self.to_spawn -= 1;
                 let kind = self.pick_kind();
                 let pos = self.edge_point();
@@ -1231,8 +1272,7 @@ impl Game {
 
     /// Put an enemy of `kind` at `pos`.
     pub fn spawn(&mut self, kind: Kind, pos: V) {
-        let (_, hp, ..) = kind.stats();
-        let (shield, armor) = kind.layers();
+        let (hp, shield, armor) = self.tune.kinds[kind as usize];
         let k = self.toughness();
         let life = Layers::new(hp * k, shield * k, armor * k);
         let id = self.next_id;
@@ -1282,8 +1322,8 @@ impl Game {
         for gi in 0..self.groups.len() {
             let g = &mut self.groups[gi];
             g.calm += f;
-            if g.calm >= SHIELD_DELAY {
-                g.pool = (g.pool + g.pool_max * 0.3 * f).min(g.pool_max);
+            if g.calm >= self.tune.shield_delay {
+                g.pool = (g.pool + g.pool_max * self.tune.shield_regen * f).min(g.pool_max);
             }
             let (id, pool, pool_max) = (g.id, g.pool, g.pool_max);
             let (mut sum, mut n) = (V::default(), 0.0);
@@ -1373,6 +1413,7 @@ impl Game {
         let (mut fuses, mut beeps) = (0, 0);
         let mut pops = std::mem::take(&mut self.pops);
         let (bullets, mines, groups) = (&self.bullets, &self.mines, &self.groups);
+        let (delay, rate) = (self.tune.shield_delay, self.tune.shield_regen);
         for e in &mut self.enemies {
             let (_, _, speed, r, contact, _) = e.kind.stats();
             let to = player - e.pos;
@@ -1382,7 +1423,7 @@ impl Game {
             e.ripple = (e.ripple - f).max(0.0);
             // a linker's shield is its group's, which charges by itself
             if e.group == 0 {
-                e.life.regen(f);
+                e.life.regen(f, delay, rate);
             }
             e.ground = (e.ground - f).max(0.0);
             e.wait -= f;
@@ -1574,7 +1615,8 @@ impl Game {
         if bite {
             self.crush_wait += CRUSH_EVERY;
         }
-        let damage = CRUSH_BITE * (1.0 + self.level as f32 * 0.06);
+        let damage = self.tune.crush_dps * CRUSH_EVERY * (1.0 + self.level as f32 * 0.06);
+        let push = self.tune.crush_push;
         let mut touching = 0;
         let mut k = self.enemies.len();
         while k > 0 {
@@ -1591,7 +1633,7 @@ impl Game {
             touching += 1;
             let out = if l > 1e-3 { d * (1.0 / l) } else { V::angle(self.aim) };
             if l < reach {
-                (e.pos, e.vel) = (self.pos + out * reach, out * CRUSH_PUSH);
+                (e.pos, e.vel) = (self.pos + out * reach, out * push);
             }
             e.ground = 0.3;
             if e.state == RAMMING {
@@ -1607,7 +1649,7 @@ impl Game {
         if bite && touching > 0 {
             self.cue(Sfx::Crush);
         }
-        self.meter -= (METER_DRAIN + METER_DRAIN_EACH * touching.min(6) as f32) * f;
+        self.meter -= (self.tune.crush_drain + METER_DRAIN_EACH * touching.min(6) as f32) * f;
         if self.meter <= 0.0 {
             self.meter = 0.0;
             self.stop_crush();
@@ -1768,7 +1810,7 @@ impl Game {
             self.fire_wait = self.fire_wait.max(0.0);
             return;
         }
-        let w = &WEAPONS[self.weapon];
+        let w = self.tune.arms[self.weapon];
         if self.clips[self.weapon] == 0 {
             self.reload();
             if self.reload_left <= 0.0 {
@@ -1954,7 +1996,7 @@ impl Game {
 
     /// Start a reload, when there is something to load.
     pub fn reload(&mut self) {
-        let w = &WEAPONS[self.weapon];
+        let w = &self.tune.arms[self.weapon];
         if self.reload_left <= 0.0 && self.clips[self.weapon] < w.mag && self.reserve >= w.cost {
             (self.reload_left, self.reload_time) = (w.reload, w.reload);
             self.cue(Sfx::Reload);
@@ -2142,11 +2184,11 @@ impl Game {
         while self.xp >= xp_for(self.level) {
             self.level += 1;
             self.shield = 100.0;
-            self.health = (self.health + 5.0).min(100.0);
+            self.health = (self.health + 5.0).min(self.max_health());
             self.meter = (self.meter + 20.0).min(METER_MAX);
             let weapon = WEAPONS.iter().position(|w| w.level == self.level);
             if let Some(w) = weapon {
-                (self.owned[w], self.clips[w]) = (true, WEAPONS[w].mag);
+                (self.owned[w], self.clips[w]) = (true, self.tune.arms[w].mag);
                 self.give(Item::Weapon(w));
                 self.cue(Sfx::Unlock);
             } else {
@@ -2165,7 +2207,7 @@ impl Game {
             Kind::Carrier => Some(Loot::Item(if r < 0.5 { Item::ShieldCell } else { Item::ChargeCell })),
             Kind::Mite => (r < 0.04).then_some(Loot::Ammo),
             _ => {
-                let low = self.reserve + self.clips[self.weapon] * WEAPONS[self.weapon].cost < 50;
+                let low = self.reserve + self.clips[self.weapon] * self.tune.arms[self.weapon].cost < 50;
                 if r < if low { 0.3 } else { 0.1 } {
                     Some(Loot::Ammo)
                 } else if (0.30..0.36).contains(&r) {
@@ -2197,7 +2239,7 @@ impl Game {
             Loot::Item(Item::Weapon(w)) if self.owned[w] => self.collect(Loot::Ammo),
             Loot::Item(item) => {
                 if let Item::Weapon(w) = item {
-                    (self.owned[w], self.clips[w]) = (true, WEAPONS[w].mag);
+                    (self.owned[w], self.clips[w]) = (true, self.tune.arms[w].mag);
                 }
                 self.notes.push(Note::Picked(item.info().1));
                 self.give(item);
@@ -2219,8 +2261,8 @@ impl Game {
     pub fn use_slot(&mut self, i: usize) -> bool {
         let Some(&(item, _)) = self.items.get(i) else { return false };
         let used = match item {
-            Item::Medkit if self.health < 100.0 => {
-                self.health = (self.health + 50.0).min(100.0);
+            Item::Medkit if self.health < self.max_health() => {
+                self.health = (self.health + 50.0).min(self.max_health());
                 true
             }
             Item::ShieldCell if self.shield < 100.0 => {
@@ -2258,6 +2300,21 @@ impl Game {
             if self.clips[w] == 0 {
                 self.reload();
             }
+        }
+    }
+
+    /// Knob `i` of the tuning panel one step up (1) or down (-1). It works
+    /// at once: the game reads its numbers each tick.
+    pub fn nudge(&mut self, i: usize, dir: i32) {
+        if let Some(k) = self.knobs.get(i) {
+            self.tune.nudge(k, dir);
+            self.knob = i;
+            self.tune_version += 1;
+            // a smaller magazine holds no more than it can
+            for (w, c) in self.clips.iter_mut().enumerate() {
+                *c = (*c).min(self.tune.arms[w].mag);
+            }
+            self.health = self.health.min(self.max_health());
         }
     }
 
@@ -2365,7 +2422,7 @@ impl Game {
     /// many times a second, and the game would look as if it did not take
     /// the key.
     pub fn key(&mut self, key: &Key, repeat: bool) -> bool {
-        let toggles = matches!(key, Key::Escape | Key::Tab | Key::Enter | Key::Space | Key::Char('i' | 'q' | 'e' | 'r' | 'm' | 'n' | '0'..='9'));
+        let toggles = matches!(key, Key::Escape | Key::Tab | Key::Enter | Key::Space | Key::Char('i' | 'q' | 'e' | 'r' | 'm' | 'n' | 'p' | '0'..='9'));
         if repeat && toggles {
             return true;
         }
@@ -2380,6 +2437,11 @@ impl Game {
             self.music = !self.music;
             return true;
         }
+        // P: the hidden tuning panel, from play or from itself
+        if *key == Key::Char('p') && matches!(self.mode, Mode::Play | Mode::Tuning) {
+            (self.mode, self.firing) = (if self.mode == Mode::Play { Mode::Tuning } else { Mode::Play }, false);
+            return true;
+        }
         match self.mode {
             Mode::Paused | Mode::Over => {
                 let n = self.menu_entries().len();
@@ -2388,6 +2450,17 @@ impl Game {
                     Key::Up | Key::Char('w') => self.menu = (self.menu + n - 1) % n,
                     Key::Down | Key::Char('s') | Key::Tab => self.menu = (self.menu + 1) % n,
                     Key::Enter | Key::Space => return self.menu_action(self.menu_entries()[self.menu.min(n - 1)]),
+                    _ => {}
+                }
+            }
+            Mode::Tuning => {
+                let n = self.knobs.len();
+                match key {
+                    Key::Escape => self.mode = Mode::Play,
+                    Key::Up => self.knob = (self.knob + n - 1) % n,
+                    Key::Down => self.knob = (self.knob + 1) % n,
+                    Key::Left => self.nudge(self.knob, -1),
+                    Key::Right => self.nudge(self.knob, 1),
                     _ => {}
                 }
             }
@@ -2442,6 +2515,15 @@ impl Game {
             "resume" if self.mode == Mode::Paused => self.mode = Mode::Play,
             "restart" => self.restart(),
             "mute" => self.muted = !self.muted,
+            "tune-reset" => {
+                self.tune = Tune::default();
+                self.tune_version += 1;
+            }
+            "tune-print" => {
+                eprint!("{}", self.tune.text(&self.knobs));
+                self.notes.push(Note::Picked("tuning (printed to the log)"));
+            }
+            "tune-close" => self.mode = Mode::Play,
             "quit" => return false,
             _ => {}
         }
@@ -2653,11 +2735,11 @@ mod tests {
         l.hit(40.0, Dmg::Kinetic);
         assert_eq!(l.shield, 20.0);
         for _ in 0..(SHIELD_DELAY * 60.0) as usize - 6 {
-            l.regen(1.0 / 60.0);
+            l.regen(1.0 / 60.0, SHIELD_DELAY, SHIELD_REGEN);
         }
         assert_eq!(l.shield, 20.0, "not before the delay");
         for _ in 0..240 {
-            l.regen(1.0 / 60.0);
+            l.regen(1.0 / 60.0, SHIELD_DELAY, SHIELD_REGEN);
         }
         assert_eq!(l.shield, 60.0, "then it fills again");
         // armor does not come back
@@ -2665,7 +2747,7 @@ mod tests {
         l.hit(30.0, Dmg::Pierce);
         let armor = l.armor;
         for _ in 0..600 {
-            l.regen(1.0 / 60.0);
+            l.regen(1.0 / 60.0, SHIELD_DELAY, SHIELD_REGEN);
         }
         assert_eq!(l.armor, armor);
     }
@@ -3317,6 +3399,40 @@ mod tests {
         game.button(true);
         run(&mut game, 0.25);
         assert_eq!(game.bullets.len(), 7);
+    }
+
+    /// P opens the tuning panel: the world waits, a knob changes a number
+    /// the game uses at once, reset brings the defaults back, and a
+    /// restart keeps the tuning.
+    #[test]
+    fn the_tuning_panel_changes_the_game_live() {
+        let mut game = quiet();
+        game.key(&Key::Char('p'), false);
+        assert_eq!(game.mode, Mode::Tuning);
+        run(&mut game, 1.0);
+        assert_eq!(game.time, 0.0, "the world waits");
+        // the first knob is the carbine's damage
+        assert_eq!(game.knobs[0].target, crate::tune::Target::Weapon(0, crate::tune::Field::Damage));
+        for _ in 0..6 {
+            game.key(&Key::Right, false);
+        }
+        assert_eq!(game.tune.arms[0].damage, WEAPONS[0].damage + 6.0);
+        game.key(&Key::Char('p'), false);
+        assert_eq!(game.mode, Mode::Play);
+        let at = game.pos + v(200.0, 0.0);
+        game.spawn(Kind::Raider, at);
+        aim_at(&mut game, at);
+        game.button(true);
+        run(&mut game, 0.15);
+        assert!(game.hits.iter().any(|h| h.amount == 20 || h.amount == 40), "the new damage hits");
+        // the player's health: a knob far down the list
+        let i = game.knobs.iter().position(|k| k.target == crate::tune::Target::MaxHealth).unwrap();
+        game.nudge(i, 1);
+        assert_eq!(game.max_health(), 110.0);
+        game.restart();
+        assert_eq!((game.tune.arms[0].damage, game.health), (WEAPONS[0].damage + 6.0, 110.0), "a restart keeps the tuning");
+        assert!(game.menu_action("tune-reset"));
+        assert!(game.tune == Tune::default());
     }
 
     #[test]

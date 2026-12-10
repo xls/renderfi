@@ -147,6 +147,23 @@
     </box>
   </box>
 
+  <!-- the hidden tuning panel: P opens it -->
+  <box id="tuning" class="overlay tuning hidden">
+    <box class="panel tune">
+      <box class="sheet-head">
+        <text class="sheet-title">Tuning</text>
+        <text class="sheet-meta">The game waits while this is open</text>
+      </box>
+      <box id="tune-list" class="tune-list"/> <!-- filled by the game -->
+      <box class="tune-foot">
+        <box class="item tune-action" on-click="tune-reset"><text>Reset to defaults</text></box>
+        <box class="item tune-action" on-click="tune-print"><text>Print to log</text></box>
+        <box class="item tune-action" on-click="tune-close"><text>Close</text></box>
+      </box>
+      <box class="hints"><text class="kbd">Up</text><text class="kbd">Down</text><text>Select</text><text class="kbd next">Left</text><text class="kbd">Right</text><text>Change</text><text class="kbd next">P</text><text>Close</text></box>
+    </box>
+  </box>
+
   <!-- the pause menu: Escape opens it -->
   <box id="pause" class="overlay pause hidden">
     <box class="menu">

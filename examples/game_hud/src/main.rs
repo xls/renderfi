@@ -24,7 +24,9 @@
 //!   and charge cells. Tab or I opens the inventory: the arrows and
 //!   Enter, or the mouse, use an item or take a weapon in hand.
 //! - M or the sound button mutes; N plays a short chip-music loop (off at
-//!   first). Escape pauses (Resume, Restart, Quit).
+//!   first). P opens a hidden tuning panel (tune.rs): every number of the
+//!   weapons, the crush shield and the enemies, changed live while the
+//!   game waits, with "Reset to defaults" and "Print to log". Escape pauses (Resume, Restart, Quit).
 //!   At no health the game is over; the best score stays while the
 //!   program runs.
 //!
@@ -80,6 +82,7 @@ mod game;
 mod hud;
 mod scene;
 mod sid;
+mod tune;
 
 use game::Game;
 use hud::Hud;
@@ -334,6 +337,11 @@ fn pointer(hud: &Hud, action: &renderfi::Action, game: &mut Game) -> bool {
     match (&*action.name, action.event) {
         ("menu", "enter") => game.menu = hud.menu_index(action.node).unwrap_or(game.menu),
         ("slot", "enter") => game.slot = hud.slot_index(action.node).unwrap_or(game.slot),
+        ("tune-minus" | "tune-plus", "click") => {
+            if let Some((i, dir)) = hud.knob_button(action.node) {
+                game.nudge(i, dir);
+            }
+        }
         ("slot", "click") => {
             if let Some(i) = hud.slot_index(action.node) {
                 game.slot = i;
@@ -437,7 +445,31 @@ fn shots(dir: &std::path::Path) -> Result<(), Error> {
     ];
     // two tethered groups fence the player in
     let tethers: Script = &[(0.0, Level(5)), (0.0, Group(4, 0.0, -420.0)), (0.0, Group(3, 380.0, 300.0))];
-    let scenes: [(&str, Script, f64); 12] = [
+    // the hidden tuning panel, with some numbers changed
+    let tuning: Script = &[
+        (0.0, Level(5)),
+        (0.0, Bot(true)),
+        (3.0, Bot(false)),
+        (3.0, Key(Char('p'))),
+        (3.05, Key(Right)),
+        (3.1, Key(Right)),
+        (3.15, Key(Down)),
+        (3.2, Key(Down)),
+        (3.25, Key(Left)),
+        (3.3, Key(Down)),
+        (3.35, Key(Down)),
+        (3.4, Key(Down)),
+        (3.45, Key(Down)),
+        (3.5, Key(Down)),
+        (3.55, Key(Down)),
+        (3.6, Key(Down)),
+        (3.65, Key(Down)),
+        (3.7, Key(Down)),
+        (3.75, Key(Down)),
+        (3.8, Key(Down)),
+        (3.85, Key(Right)),
+    ];
+    let scenes: [(&str, Script, f64); 13] = [
         ("fight", fight, 8.0),
         ("overdrive", overdrive, 6.2),
         ("inventory", inventory, 6.0),
@@ -450,6 +482,7 @@ fn shots(dir: &std::path::Path) -> Result<(), Error> {
         ("unlock", unlock, 5.0),
         ("chain", chain, 1.3),
         ("tethers", tethers, 3.4),
+        ("tuning", tuning, 4.3),
     ];
     std::fs::create_dir_all(dir)?;
     for (w, h) in [(1280u32, 720u32), (1920, 1080)] {
