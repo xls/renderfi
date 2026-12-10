@@ -40,10 +40,12 @@ lives in one module per OS behind one `cfg`, as in `rf-platform`
 | CoreAudio | macOS | AUHAL (the HAL output unit) and the default output unit; public APIs only, safe in the App Store sandbox | Type-checked and linted for both Apple targets. Not run on a Mac yet. |
 | CoreAudio | iOS | The RemoteIO unit; the rate, the buffer and the category come from `AVAudioSession`. One default output and one default input (the route the system picks). The stream code is shared with macOS | Unit-tested logic (category, buffer duration, route changes) on every OS; linted for `aarch64-apple-ios` and `aarch64-apple-ios-sim`, linked for the simulator. Not run on a device yet. |
 | AAudio | Android | `libaaudio.so` of the NDK, linked (API 26 functions, and the usage and content type of API 28; the apps need API 30). Low-latency streams of `f32`, one default output and one default input (the route the system picks), as on iOS. A stream whose device goes away is opened again on the new route | Unit-tested logic (buffer sizes, frame times, xruns, what to do after an error, the reopen tries) on every OS; linted for `aarch64-linux-android`, linked into the mixer's APK. Not run on a device or an emulator yet. |
+| Web Audio | the web (wasm32) | One `AudioContext` per page and an `AudioWorklet` per stream, through the loader `web/renderfi.js`; no crates. The worklet plays from a queue that the page's main thread fills (see "The web" below). One output, no input yet | A headless Chromium test (`web/tests/audio.mjs`) checks that the context waits for the first gesture and that the worklet then plays the probe's tone; the buffer and latency logic is unit-tested on every OS. Linted for `wasm32-unknown-unknown`. |
 | Null | every OS | A clock in the program | Tested. All tests use it. |
 
 `Host::new()` picks the best host that works: PipeWire, then ALSA on Linux,
-WASAPI on Windows, CoreAudio on macOS and iOS, AAudio on Android. Tests
+WASAPI on Windows, CoreAudio on macOS and iOS, AAudio on Android, Web
+Audio in a browser. Tests
 never open a real device; they use `Host::null()`.
 
 ### Opening a stream
@@ -125,6 +127,9 @@ host calls after it adds an event, so the app's loop can wake up.
   the user for it at run time (through Java).
 - ALSA has no device monitor (that needs udev). A stream whose device
   goes away ends with `StreamLost`.
+- Web Audio has no device events: the browser picks the device and moves
+  the sound itself. A stream whose worklet cannot start ends with
+  `StreamLost`.
 
 ### The default device
 
@@ -176,6 +181,8 @@ real-time priority:
 - CoreAudio's IO thread;
 - AAudio's callback thread (Android).
 
+On the web the callback runs on the page's main thread (see "The web").
+
 Our own audio threads (ALSA and WASAPI) call
 `device::priority::promote_current_thread`:
 
@@ -188,6 +195,69 @@ Our own audio threads (ALSA and WASAPI) call
 Helper threads on macOS should join the device's IO workgroup
 (`kAudioDevicePropertyIOThreadOSWorkgroup`, `os_workgroup_join`). That is
 not needed until the mixer renders on more than one thread.
+
+### The web
+
+The web host (`device/web.rs`, and `audioImports` in `web/renderfi.js`)
+uses Web Audio. The page has one `AudioContext`, made when the first
+stream opens. Each output stream has one `AudioWorkletNode`.
+
+The worklet runs on the browser's audio thread, but it cannot call the
+program. The program has no threads, and the worklet cannot share its
+memory: that needs a `SharedArrayBuffer`, and a page gets one only with
+the headers `Cross-Origin-Opener-Policy` and
+`Cross-Origin-Embedder-Policy`. GitHub Pages cannot send them. So the
+design is a queue that the main thread fills:
+
+1. The worklet plays from a queue of samples, 128 frames per call.
+2. When the queue holds less than the lead, the worklet asks the main
+   thread for whole buffers (a message).
+3. The main thread runs the app's callback once per buffer (the export
+   `rf_audio_render`) and posts the samples back.
+
+This works on any page, with no special headers. The callback runs on
+the main thread, between the page's other tasks (events, frames). It
+still must not allocate, as on every host. The mixer's `Processor` does
+not.
+
+| | at 48 kHz, default buffer |
+|---|---|
+| frames per callback (`buffer_frames`, `max_frames`) | 256 (`StreamConfig::buffer_frames` in whole steps of 128, from 128 to 4096) |
+| the lead (the queue) | about 40 ms in whole buffers, at least two: 2048 frames |
+| `latency_frames` | the lead, one quantum (128) and the browser's `baseLatency` and `outputLatency`: 2176 frames and the browser's part. In headless Chromium on Linux: 2688 frames, 56 ms |
+
+With a lead of 40 ms the main thread can be busy for about 37 ms (two
+frames at 60 fps, or a frame that drops) before the queue runs dry. A
+queue that runs dry plays silence for the rest of that quantum and counts
+an xrun in `StreamStatus`. A smaller `buffer_frames` lowers the latency a
+little; the lead stays at about 40 ms.
+
+The rules of the browser:
+
+- **The first gesture.** Browsers play no sound before the user did
+  something in the page. The context starts suspended. The loader
+  resumes it at a pointer down, a pointer up, a key down or a touch end
+  anywhere in the page, the events that let a page start its sound.
+  Until the context first runs, a timer of the main thread runs the
+  callback at the speed of the clock and drops the samples. So a sound
+  asked for before the first gesture plays silently and is not kept for
+  later, and the app gets no error. Opening a stream before the gesture
+  works: `StreamInfo` already has the real rate.
+- **The rate.** The stream runs at the context's rate (the device's,
+  often 48000 or 44100 Hz). `StreamConfig::sample_rate` is not asked of
+  the browser; the stream reports the real rate and the engine resamples
+  clips, as on the other hosts. The worklet has the stream's channels;
+  the browser mixes them to the device's.
+- **A hidden tab.** The host does what the browser does and never
+  resumes the context by itself. While the context runs, the worklet asks
+  and the main thread answers (desktop browsers go on playing in a
+  hidden tab). When the browser suspends the context (a phone puts the
+  page away), the worklet stops asking and the callback stops. The next
+  gesture resumes it.
+- **A secure page.** `AudioWorklet` needs `https://` or `localhost`.
+  Without it `Host::new` fails with `Unavailable`.
+- **Devices.** One output, `web-output`. The browser picks the device.
+  No input yet (`getUserMedia`).
 
 ## The mixer graph
 

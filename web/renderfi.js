@@ -17,8 +17,8 @@
 // exports `rf_web_*`, `rf_http_*`, `rf_net_*` and others (the page tells Rust). The
 // Rust side is crates/rf-platform/src/backend/web, crates/rf-webgpu/src/js.rs,
 // crates/rf-http/src/web.rs, crates/rf-net/src/web.rs,
-// crates/rf-router/src/web.rs, crates/rf-services/src/backend/web.rs and
-// crates/rf-util/src/time.rs.
+// crates/rf-router/src/web.rs, crates/rf-services/src/backend/web.rs,
+// crates/rf-audio/src/device/web.rs and crates/rf-util/src/time.rs.
 //
 // Two layers, so tests can run a program without a browser:
 // - `instantiate(wasm, host)`: the program with a *host*, an object with
@@ -276,6 +276,8 @@ export async function instantiate(wasm, host) {
     ...textImports({ memory, text, give, host }),
     // rf-net (crates/rf-net/src/web.rs): fetch, WebSocket, localStorage
     ...netImports({ memory, text, give, giveText, exports: () => exports, host }),
+    // rf-audio (crates/rf-audio/src/device/web.rs): Web Audio output
+    ...audioImports({ exports: () => exports, host }),
     // IndexedDB (crates/rf-store/src/persist/web.rs): one database of
     // frames per store, written in order; a page without IndexedDB loads
     // and saves nothing
@@ -632,6 +634,190 @@ function netImports({ memory, text, give, giveText, exports, host }) {
     rf_net_storage_key: (i, out) => {
       const k = storage()?.key(i);
       return k == null ? 0 : writeOut(out, k);
+    },
+  };
+}
+
+// ---- sound (rf-audio's web host) ----
+
+/**
+ * The worklet of an output stream, on the browser's audio thread. It plays
+ * from a queue of interleaved samples and asks the main thread for more
+ * when the queue holds less than `lead` frames: `{ buffers, xruns }`, the
+ * whole buffers it wants and the times it ran dry since it last asked.
+ */
+const AUDIO_WORKLET = `
+class RfOutput extends AudioWorkletProcessor {
+  constructor(options) {
+    super();
+    const o = options.processorOptions;
+    this.channels = o.channels;
+    this.buffer = o.buffer;
+    this.lead = o.lead;
+    this.queue = [];
+    this.head = 0;
+    this.queued = 0;
+    this.asked = 0;
+    this.started = false;
+    this.xruns = 0;
+    this.port.onmessage = (e) => {
+      const frames = e.data.length / this.channels;
+      this.queue.push(e.data);
+      this.queued += frames;
+      this.asked = Math.max(0, this.asked - frames);
+    };
+  }
+  process(inputs, outputs) {
+    const out = outputs[0];
+    const n = out[0].length;
+    const ch = this.channels;
+    let i = 0;
+    while (i < n && this.queue.length) {
+      const b = this.queue[0];
+      const frames = b.length / ch;
+      const take = Math.min(n - i, frames - this.head);
+      for (let c = 0; c < out.length; c++) {
+        const o = out[c];
+        for (let f = 0; f < take; f++) o[i + f] = b[(this.head + f) * ch + c];
+      }
+      i += take;
+      this.head += take;
+      this.queued -= take;
+      if (this.head === frames) {
+        this.queue.shift();
+        this.head = 0;
+      }
+    }
+    if (i > 0) this.started = true;
+    if (i < n) {
+      for (const o of out) o.fill(0, i);
+      if (this.started) this.xruns++;
+    }
+    const want = this.lead - this.queued - this.asked;
+    if (want >= this.buffer) {
+      const buffers = Math.floor(want / this.buffer);
+      this.asked += buffers * this.buffer;
+      this.port.postMessage({ buffers, xruns: this.xruns });
+      this.xruns = 0;
+    }
+    return true;
+  }
+}
+registerProcessor("rf-output", RfOutput);
+`;
+
+/** The events that let a page start its sound (user activation). */
+const AUDIO_GESTURES = ["pointerdown", "pointerup", "keydown", "touchend"];
+
+/**
+ * The imports of rf-audio's web host (crates/rf-audio/src/device/web.rs).
+ * One `AudioContext` for the page, made when the first stream opens; it
+ * starts suspended, and the first pointer down, key down or touch end in
+ * the page resumes it (browsers play nothing before). One
+ * `AudioWorkletNode` per stream; its samples come from the export
+ * `rf_audio_render`, on this thread. Until the context first runs, a
+ * timer renders and drops the samples, so sounds asked for before the
+ * gesture play silently. A host may give `AudioContext` and
+ * `AudioWorkletNode` (tests); else the page's are used.
+ */
+function audioImports({ exports, host }) {
+  const Context = () => host.AudioContext ?? globalThis.AudioContext;
+  const Node = () => host.AudioWorkletNode ?? globalThis.AudioWorkletNode;
+  let ctx = null;
+  let module = null;
+  let everRan = false;
+  const streams = new Map();
+  const resume = () => {
+    if (ctx && ctx.state !== "running") ctx.resume().catch(() => {});
+  };
+  /** The samples of `frames` frames of stream `s`, or null when it closed. */
+  const render = (s, frames) => {
+    const p = exports().rf_audio_render(s.id, frames);
+    return p ? new Float32Array(exports().memory.buffer, p, frames * s.channels) : null;
+  };
+  /** Before the context first runs: render at the clock's speed and drop it. */
+  const pump = (s) => {
+    const now = performance.now();
+    let due = Math.min(Math.round(((now - s.last) / 1000) * s.rate), s.rate / 2);
+    s.last = now;
+    for (; due > 0; due -= s.buffer) if (!render(s, Math.min(due, s.buffer))) return;
+  };
+  const stopPumps = () => {
+    for (const s of streams.values()) {
+      clearInterval(s.pump);
+      s.pump = 0;
+    }
+  };
+  const context = () => {
+    if (ctx) return ctx;
+    const c = new (Context())({ latencyHint: "interactive" });
+    const url = URL.createObjectURL(new Blob([AUDIO_WORKLET], { type: "text/javascript" }));
+    module = c.audioWorklet.addModule(url);
+    ctx = c;
+    const target = host.window ?? globalThis;
+    for (const g of AUDIO_GESTURES) target.addEventListener?.(g, resume, { capture: true, passive: true });
+    ctx.addEventListener("statechange", () => {
+      if (ctx.state === "running" && !everRan) {
+        everRan = true;
+        stopPumps();
+      }
+    });
+    if (ctx.state === "running") everRan = true;
+    return ctx;
+  };
+  return {
+    rf_audio_available: () => (Context() && Node() && (host.window ?? globalThis).isSecureContext !== false ? 1 : 0),
+    rf_audio_rate: () => {
+      try {
+        return context().sampleRate;
+      } catch (e) {
+        console.error(`renderfi: no AudioContext: ${e}`);
+        return 0;
+      }
+    },
+    rf_audio_latency: () => (ctx ? (ctx.baseLatency ?? 0) + (ctx.outputLatency ?? 0) : 0),
+    rf_audio_open: (id, channels, buffer, lead) => {
+      const s = { id, channels, buffer, rate: ctx.sampleRate, node: null, pump: 0, last: performance.now() };
+      streams.set(id, s);
+      if (!everRan) s.pump = setInterval(() => pump(s), 100);
+      module.then(
+        () => {
+          if (streams.get(id) !== s) return;
+          const node = new (Node())(ctx, "rf-output", {
+            numberOfInputs: 0,
+            numberOfOutputs: 1,
+            outputChannelCount: [channels],
+            processorOptions: { channels, buffer, lead },
+          });
+          node.port.onmessage = (e) => {
+            const { buffers, xruns } = e.data;
+            if (xruns) exports().rf_audio_xruns(id, xruns);
+            const data = new Float32Array(buffers * buffer * channels);
+            for (let k = 0; k < buffers; k++) {
+              const v = render(s, buffer);
+              if (!v) return;
+              data.set(v, k * buffer * channels);
+            }
+            node.port.postMessage(data, [data.buffer]);
+          };
+          node.connect(ctx.destination);
+          s.node = node;
+        },
+        (e) => {
+          console.error(`renderfi: the AudioWorklet did not load: ${e}`);
+          if (streams.get(id) === s) exports().rf_audio_failed(id);
+        },
+      );
+    },
+    rf_audio_close: (id) => {
+      const s = streams.get(id);
+      if (!s) return;
+      streams.delete(id);
+      clearInterval(s.pump);
+      if (s.node) {
+        s.node.port.onmessage = null;
+        s.node.disconnect();
+      }
     },
   };
 }

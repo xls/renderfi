@@ -133,6 +133,8 @@ mod scalar {
 /// The SIMD kernels, written once over a few vector operations that each
 /// level defines (`W` lanes, `V` a vector, `ld`, `st`, `add`, `mul`,
 /// `splat`, `abs`, `max`, `hmax`, `hsum`). `$feat` is the target feature.
+// (other CPUs, such as wasm32, have no SIMD level here: plain code only)
+#[cfg_attr(not(any(target_arch = "x86_64", target_arch = "x86", target_arch = "aarch64")), allow(unused_macros))]
 macro_rules! simd_kernels {
     ($feat:literal) => {
         #[target_feature(enable = $feat)]
@@ -285,6 +287,7 @@ macro_rules! simd_kernels {
 
 /// Safe entry points for a table: they call the kernels of the module the
 /// macro ran in. A table is only handed out when the CPU has its level.
+#[cfg_attr(not(any(target_arch = "x86_64", target_arch = "x86", target_arch = "aarch64")), allow(unused_macros))]
 macro_rules! simd_table {
     ($name:ident, $level:expr) => {
         pub static $name: Kernels = Kernels {

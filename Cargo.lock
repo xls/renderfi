@@ -876,6 +876,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-app",
+ "rf-audio",
  "rf-platform",
  "rf-render",
  "rf-vulkan",
