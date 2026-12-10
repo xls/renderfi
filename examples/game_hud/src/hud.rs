@@ -77,6 +77,7 @@ struct Shown {
     chain: u32,
     help: bool,
     muted: bool,
+    volumes: (u8, u8),
     mode: Option<Mode>,
     menu: usize,
     slot: usize,
@@ -187,6 +188,8 @@ pub struct Hud {
     /// The chain's number changed last frame: pop it now.
     bump: bool,
     pub sound: NodeId,
+    /// The fill and the percent of the effects' and the music's volume.
+    volume_nodes: [(NodeId, NodeId); 2],
     sound_text: NodeId,
     banners: NodeId,
     notices: NodeId,
@@ -281,6 +284,7 @@ impl Hud {
             chain_count: find(&ui, "chain-count")?,
             bump: false,
             sound: find(&ui, "sound")?,
+            volume_nodes: [(find(&ui, "effects-fill")?, find(&ui, "effects-value")?), (find(&ui, "music-fill")?, find(&ui, "music-value")?)],
             sound_text: find(&ui, "sound-text")?,
             banners: find(&ui, "banner-layer")?,
             notices: find(&ui, "notice-layer")?,
@@ -434,6 +438,7 @@ impl Hud {
             chain: if game.chain >= 2 { game.chain } else { 0 },
             help: game.time < HELP && game.wave <= 1 && game.mode == Mode::Play,
             muted: game.muted,
+            volumes: (game.sfx_volume, game.music_volume),
             mode: Some(game.mode),
             menu: game.menu,
             slot: game.slot,
@@ -581,6 +586,12 @@ impl Hud {
         }
         if changed(&old, &s, |s| s.help) {
             ui.set_class(self.help, "gone", !s.help)?;
+        }
+        if changed(&old, &s, |s| s.volumes) {
+            for ((fill, value), v) in self.volume_nodes.iter().zip([s.volumes.0, s.volumes.1]) {
+                ui.set_style(*fill, &format!("width: {v}%"))?;
+                ui.set(*value, "text", format!("{v}%"))?;
+            }
         }
         if changed(&old, &s, |s| s.muted) {
             ui.set_class(self.sound, "muted", s.muted)?;

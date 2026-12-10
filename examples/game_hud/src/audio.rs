@@ -30,6 +30,9 @@ pub enum Cmd {
     Buzz(bool),
     Music(bool),
     Mute(bool),
+    /// The volume of the effects (with the loops) and of the music, 0 to
+    /// 100 percent.
+    Volume(u8, u8),
 }
 
 // ---- instruments --------------------------------------------------------
@@ -212,6 +215,9 @@ pub struct Board {
     music: bool,
     music_tick: u32,
     muted: bool,
+    /// The gains of the effects (and loops) and of the music.
+    fx_gain: f32,
+    music_gain: f32,
     /// Ticks since start, to find the oldest voice to take.
     now: u32,
 }
@@ -230,6 +236,8 @@ impl Board {
             music: false,
             music_tick: 0,
             muted: false,
+            fx_gain: 0.8,
+            music_gain: 0.6,
             now: 0,
         };
         // the loops' chip: voice 0 the hum through a low pass; voices 1
@@ -282,6 +290,7 @@ impl Board {
                 }
             }
             Cmd::Mute(on) => self.muted = on,
+            Cmd::Volume(fx, music) => (self.fx_gain, self.music_gain) = (fx.min(100) as f32 / 100.0, music.min(100) as f32 / 100.0),
         }
     }
 
@@ -449,11 +458,12 @@ impl Board {
         if self.muted {
             return 0.0;
         }
-        // a chip with every voice silent costs nothing
+        // a chip with every voice silent, or at volume 0, costs nothing
         let mut s = 0.0;
-        for c in &mut self.chips {
-            if !c.idle() {
-                s += c.sample();
+        for (i, c) in self.chips.iter_mut().enumerate() {
+            let gain = if i == MUSIC { self.music_gain } else { self.fx_gain };
+            if gain > 0.0 && !c.idle() {
+                s += c.sample() * gain;
             }
         }
         (s * 0.7).clamp(-1.0, 1.0)
@@ -484,6 +494,7 @@ mod stream {
         buzz: bool,
         music: bool,
         muted: bool,
+        volume: (u8, u8),
     }
 
     impl Audio {
@@ -508,7 +519,7 @@ mod stream {
                 })
                 .map_err(|e| eprintln!("game-hud: no sound: {e}"))
                 .ok()?;
-            Some(Audio { _stream: stream, _host: host, queue, hum: false, buzz: false, music: false, muted: false })
+            Some(Audio { _stream: stream, _host: host, queue, hum: false, buzz: false, music: false, muted: false, volume: (80, 60) })
         }
 
         /// Send what the game asked for since the last frame: the sounds,
@@ -525,6 +536,10 @@ mod stream {
                 if on != *state && self.queue.push(cmd).is_ok() {
                     *state = on;
                 }
+            }
+            let volume = (game.sfx_volume, game.music_volume);
+            if volume != self.volume && self.queue.push(Cmd::Volume(volume.0, volume.1)).is_ok() {
+                self.volume = volume;
             }
             for (i, n) in game.sfx.iter_mut().enumerate() {
                 if *n == 0 {
@@ -614,6 +629,23 @@ mod tests {
             assert!(row.iter().flatten().filter(|q| q.patch.cut > 0).count() <= 1);
         }
         assert_eq!(b.playing.iter().flatten().filter(|q| q.is_some()).count(), 9);
+    }
+
+    /// At volume 0 the effects are silent, the music still plays at its
+    /// own volume; both at 0 is silence.
+    #[test]
+    fn the_volumes_scale_effects_and_music() {
+        let loud = |fx: u8, music: u8| {
+            let mut b = Board::new(RATE);
+            b.command(Cmd::Volume(fx, music));
+            b.command(Cmd::Music(true));
+            b.command(Cmd::Play(Sfx::MineBlast, 0.0));
+            run(&mut b, 0.4).iter().fold(0.0f32, |m, s| m.max(s.abs()))
+        };
+        let (full, fx_off, none) = (loud(100, 100), loud(0, 100), loud(0, 0));
+        assert!(full > fx_off && fx_off > 0.01, "{full} {fx_off}");
+        assert_eq!(none, 0.0);
+        assert!(loud(50, 0) < loud(100, 0));
     }
 
     /// Mute is silence; the loops and the music start and stop.

@@ -547,6 +547,18 @@ cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: 
 .over.new .new-best { display: flex }
 .over .menu-title { color: var(--rf-warn) }
 
+/* the volumes in the pause menu: a name, minus, a bar, plus, percent */
+.item.volume { align-items: center; gap: 0.5rem; padding-top: 0.45rem; padding-bottom: 0.45rem }
+.volume-name { flex-grow: 1 }
+.volume-button { width: 1.5rem; height: 1.3rem; align-items: center; justify-content: center; border-radius: 2; border-width: 1; border-color: #ffffff30; background-color: #0b1219e0; cursor: pointer }
+.volume-button:hover { border-color: var(--rf-accent) }
+.volume-button text { pointer-events: none; transform: none }
+.item.volume.focused .volume-button text { transform: none }
+.volume-bar { width: 6.5rem; height: 0.4rem; background-color: #ffffff14 }
+.volume-fill { position: absolute; left: 0; top: 0; height: 100%; width: 80%; background-color: var(--rf-accent); transition: width 120ms ease-out }
+.item .volume-value { width: 2.8rem; text-align: right; font-variant-numeric: tabular-nums; color: var(--rf-fg) }
+.item.volume.focused .volume-value { transform: none }
+
 /* the tuning panel: a scrolling list of rows, one for each number */
 .tune { width: 30rem; flex-direction: column; gap: 0.6rem; padding: 1rem 1.1rem; animation: rise-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) }
 .tune-list { height: 26rem; overflow-y: auto; flex-direction: column; gap: 0.15rem; padding-right: 0.4rem }

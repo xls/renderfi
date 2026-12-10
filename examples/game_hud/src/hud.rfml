@@ -171,8 +171,23 @@
       <text class="menu-title">Paused</text>
       <box id="menu-resume" class="item" on-click="resume" on-hover="menu"><text>Resume</text></box>
       <box id="menu-restart" class="item" on-click="restart" on-hover="menu"><text>Restart</text></box>
+      <!-- the volumes: a bar of ten steps between a minus and a plus -->
+      <box id="menu-effects" class="item volume" on-hover="menu">
+        <text class="volume-name">Effects</text>
+        <box class="volume-button" on-click="effects-down"><text>-</text></box>
+        <box class="volume-bar"><box id="effects-fill" class="volume-fill"/></box>
+        <box class="volume-button" on-click="effects-up"><text>+</text></box>
+        <text id="effects-value" class="volume-value">80%</text>
+      </box>
+      <box id="menu-music" class="item volume" on-hover="menu">
+        <text class="volume-name">Music</text>
+        <box class="volume-button" on-click="music-down"><text>-</text></box>
+        <box class="volume-bar"><box id="music-fill" class="volume-fill"/></box>
+        <box class="volume-button" on-click="music-up"><text>+</text></box>
+        <text id="music-value" class="volume-value">60%</text>
+      </box>
       <box id="menu-quit" class="item" on-click="quit" on-hover="menu"><text>Quit</text></box>
-      <box class="hints"><text class="kbd">Up</text><text class="kbd">Down</text><text>Select</text><text class="kbd next">Enter</text><text>Confirm</text><text class="kbd next">Esc</text><text>Resume</text></box>
+      <box class="hints"><text class="kbd">Up</text><text class="kbd">Down</text><text>Select</text><text class="kbd next">Left</text><text class="kbd">Right</text><text>Volume</text><text class="kbd next">Enter</text><text>Confirm</text><text class="kbd next">Esc</text><text>Resume</text></box>
     </box>
   </box>
 

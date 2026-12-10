@@ -396,7 +396,8 @@ fn shots(dir: &std::path::Path) -> Result<(), Error> {
     // the crush shield grinding a crowd
     let overdrive: Script = &[(0.0, Wave(4)), (0.0, Bot(true)), (5.0, Bot(false)), (5.0, Spawn(Kind::Raider, 90.0, 10.0)), (5.0, Spawn(Kind::Brute, -100.0, 30.0)), (5.0, Spawn(Kind::Drone, 20.0, -95.0)), (5.0, Meter), (5.05, Key(Char('q')))];
     let inventory: Script = &[(0.0, Bot(true)), (5.0, Give(Item::ShieldCell)), (5.0, Level(3)), (5.0, Give(Item::ChargeCell)), (5.2, Key(Tab)), (5.4, Key(Right)), (5.6, Key(Right))];
-    let pause: Script = &[(0.0, Wave(2)), (0.0, Bot(true)), (4.0, Damage(70.0)), (4.5, Key(Escape)), (4.8, Key(Down))];
+    // the pause menu, the effects' volume selected and turned down
+    let pause: Script = &[(0.0, Wave(2)), (0.0, Bot(true)), (4.0, Damage(70.0)), (4.5, Key(Escape)), (4.6, Key(Down)), (4.7, Key(Down)), (4.8, Key(Left)), (4.9, Key(Left))];
     let over: Script = &[(0.0, Wave(4)), (0.0, Bot(true)), (6.0, Damage(500.0))];
     // rockets with smoke trails; the cards: empty, small and the one in hand
     let rockets: Script = &[(0.0, Level(4)), (0.0, Wave(3)), (0.0, Bot(true))];

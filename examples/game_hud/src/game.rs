@@ -70,7 +70,9 @@ const ARC_JUMP: f32 = 210.0;
 
 /// The entries of the pause menu and of the game over screen (their ids in
 /// hud.rfml are `menu-...` and `over-...`).
-pub const PAUSE_MENU: [&str; 3] = ["resume", "restart", "quit"];
+pub const PAUSE_MENU: [&str; 5] = ["resume", "restart", "effects", "music", "quit"];
+/// The volumes' step in the pause menu, in percent.
+pub const VOLUME_STEP: u8 = 10;
 pub const OVER_MENU: [&str; 2] = ["restart", "quit"];
 /// Slots and columns of the inventory grid (hud.css lays out 6 by 4).
 pub const SLOTS: usize = 24;
@@ -829,6 +831,10 @@ pub struct Game {
     pub muted: bool,
     /// The music loop plays (N; off at first).
     pub music: bool,
+    /// The volumes of the effects and of the music, 0 to 100 percent
+    /// (the pause menu). Mute (M) is apart from them.
+    pub sfx_volume: u8,
+    pub music_volume: u8,
     /// The numbers the game plays with, the tuning panel's knobs, the one
     /// selected, and a count that goes up at each change (for the HUD).
     pub tune: Tune,
@@ -950,6 +956,8 @@ impl Game {
             wheel: 0.0,
             muted: false,
             music: false,
+            sfx_volume: 80,
+            music_volume: 60,
             tune: Tune::default(),
             knobs: Tune::knobs(),
             knob: 0,
@@ -1037,6 +1045,7 @@ impl Game {
     pub fn restart(&mut self) {
         let mut game = Game::new(self.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         (game.best, game.view, game.mouse, game.muted, game.music) = (self.best, self.view, self.mouse, self.muted, self.music);
+        (game.sfx_volume, game.music_volume) = (self.sfx_volume, self.music_volume);
         // the tuning stays over a restart
         (game.health, game.tune, game.knobs) = (self.tune.max_health as f64, std::mem::take(&mut self.tune), std::mem::take(&mut self.knobs));
         game.tune_version = self.tune_version + 1;
@@ -2303,6 +2312,12 @@ impl Game {
         }
     }
 
+    /// The effects' (or the music's) volume one step up or down.
+    pub fn volume(&mut self, music: bool, up: bool) {
+        let v = if music { &mut self.music_volume } else { &mut self.sfx_volume };
+        *v = if up { (*v + VOLUME_STEP).min(100) } else { v.saturating_sub(VOLUME_STEP) };
+    }
+
     /// Knob `i` of the tuning panel one step up (1) or down (-1). It works
     /// at once: the game reads its numbers each tick.
     pub fn nudge(&mut self, i: usize, dir: i32) {
@@ -2449,6 +2464,14 @@ impl Game {
                     Key::Escape if self.mode == Mode::Paused => self.mode = Mode::Play,
                     Key::Up | Key::Char('w') => self.menu = (self.menu + n - 1) % n,
                     Key::Down | Key::Char('s') | Key::Tab => self.menu = (self.menu + 1) % n,
+                    Key::Left | Key::Right if self.mode == Mode::Paused => {
+                        let up = *key == Key::Right;
+                        match self.menu_entries()[self.menu.min(n - 1)] {
+                            "effects" => self.volume(false, up),
+                            "music" => self.volume(true, up),
+                            _ => {}
+                        }
+                    }
                     Key::Enter | Key::Space => return self.menu_action(self.menu_entries()[self.menu.min(n - 1)]),
                     _ => {}
                 }
@@ -2515,6 +2538,8 @@ impl Game {
             "resume" if self.mode == Mode::Paused => self.mode = Mode::Play,
             "restart" => self.restart(),
             "mute" => self.muted = !self.muted,
+            "effects-down" | "effects-up" => self.volume(false, name.ends_with("up")),
+            "music-down" | "music-up" => self.volume(true, name.ends_with("up")),
             "tune-reset" => {
                 self.tune = Tune::default();
                 self.tune_version += 1;
@@ -3433,6 +3458,35 @@ mod tests {
         assert_eq!((game.tune.arms[0].damage, game.health), (WEAPONS[0].damage + 6.0, 110.0), "a restart keeps the tuning");
         assert!(game.menu_action("tune-reset"));
         assert!(game.tune == Tune::default());
+    }
+
+    /// The pause menu sets the volumes with the arrows; a restart keeps
+    /// them, and mute stays apart.
+    #[test]
+    fn the_pause_menu_sets_the_volumes() {
+        let mut game = quiet();
+        game.key(&Key::Escape, false);
+        for _ in 0..2 {
+            game.key(&Key::Down, false);
+        }
+        assert_eq!(game.menu_entries()[game.menu], "effects");
+        game.key(&Key::Left, false);
+        game.key(&Key::Left, false);
+        assert_eq!(game.sfx_volume, 60);
+        game.key(&Key::Down, false);
+        for _ in 0..8 {
+            game.key(&Key::Right, false);
+        }
+        assert_eq!(game.music_volume, 100, "no more than 100");
+        for _ in 0..12 {
+            game.menu_action("effects-down");
+        }
+        assert_eq!(game.sfx_volume, 0, "no less than 0");
+        game.key(&Key::Enter, false);
+        assert_eq!(game.mode, Mode::Paused, "Enter on a volume does nothing");
+        game.key(&Key::Char('m'), false);
+        game.restart();
+        assert_eq!((game.sfx_volume, game.music_volume, game.muted), (0, 100, true));
     }
 
     #[test]

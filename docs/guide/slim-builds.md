@@ -382,7 +382,7 @@ How to play:
 | N | a short chip-music loop on and off (off at first) |
 | P | a hidden tuning panel: every weapon's numbers, the crush shield, each enemy's layers, shield regeneration, the spawn rate and the player's health, changed live while the game waits; "Print to log" writes them to stderr as text |
 | Tab or I | inventory: the arrows select, Enter or a click uses an item or takes a weapon in hand |
-| Escape | pause: Resume, Restart, Quit (the arrows and Enter, or the mouse) |
+| Escape | pause: Resume, Restart, the volumes of the effects and the music (Left and Right, or the minus and plus buttons; 0 to 100 %, kept over a restart; mute is apart), Quit (the arrows and Enter, or the mouse) |
 
 Enemies come in waves from the edges of the arena. The first waves are
 easy: drones (fast and weak), raiders and spitters (they keep away and
