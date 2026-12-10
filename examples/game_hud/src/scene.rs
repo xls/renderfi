@@ -5,7 +5,7 @@
 //! these as boxes, with no path to fill and no texture to make. Things
 //! outside the window are not drawn. Coordinates are logical pixels.
 
-use crate::game::{AIMING, ARC_LIFE, ARENA, BEAM_WIDTH, CRUSH_RADIUS, Enemy, FUSED, Game, Item, Kind, Look, Loot, MINE_LURE, PLAYER_R, RAMMING, V, WINDING, v};
+use crate::game::{AIMING, ARC_LIFE, ARENA, BEAM_WIDTH, CRUSH_RADIUS, Enemy, FUSED, Game, TETHER_MAX, Item, Kind, Look, Loot, MINE_LURE, PLAYER_R, RAMMING, V, WINDING, v};
 use renderfi::{DisplayList, Fill, Rect};
 use std::f32::consts::{FRAC_PI_4, TAU};
 
@@ -139,6 +139,35 @@ pub fn scene(game: &Game) -> DisplayList {
         let k = 1.0 - e.timer / 0.9;
         let from = at(e.pos);
         line(&mut list, from, at(e.pos + e.dir * 1000.0), (1.0 + 2.0 * k) * z, fade(0xFFFF3B3B, 0.25 + 0.6 * k));
+    }
+
+    // tethers: a glowing beam between two linkers that pulses and
+    // crackles; it dims as the group's shield runs down
+    for g in &game.groups {
+        let k = g.pool / g.pool_max.max(1.0);
+        for (i, (a, b)) in g.links().enumerate() {
+            let (Some(a), Some(b)) = (game.enemies.iter().find(|e| e.id == a), game.enemies.iter().find(|e| e.id == b)) else { continue };
+            if (b.pos - a.pos).length() > TETHER_MAX {
+                continue;
+            }
+            let (a, b) = (at(a.pos), at(b.pos));
+            if !visible((a + b) * 0.5, (b - a).length()) {
+                continue;
+            }
+            let pulse = 0.75 + 0.25 * (t * 9.0 + i as f32).sin();
+            line(&mut list, a, b, 14.0 * z * pulse, fade(0xFF2EE6B0, 0.12 + 0.2 * k));
+            line(&mut list, a, b, 5.0 * z * pulse, fade(0xFF7CFFD4, 0.3 + 0.5 * k));
+            // the crackle: a few short zigzags along the beam, new each frame
+            let d = b - a;
+            let side = v(-d.y, d.x).norm() * (5.0 * z);
+            let seed = (t * 30.0) as u32 ^ g.id.wrapping_mul(0x9E37) ^ i as u32;
+            let mut last = a;
+            for j in 1..=5u32 {
+                let p = if j == 5 { b } else { a + d * (j as f32 / 5.0) + side * wiggle(seed, j) };
+                line(&mut list, last, p, 2.0 * z, fade(0xFFF0FFF8, 0.45 + 0.55 * k));
+                last = p;
+            }
+        }
     }
 
     for e in &game.enemies {
@@ -343,6 +372,14 @@ fn enemy(list: &mut DisplayList, t: f32, e: &Enemy, c: V, r: f32, z: f32) {
                 let p = c + V::angle(i as f32 * TAU / 3.0 + 0.5) * (r * 0.45);
                 circle(list, p, r * 0.18, 0xFFF4FFC0);
             }
+        }
+        Kind::Linker => {
+            // a pylon: a dark hexagon-ish body with a bright node
+            turn(list, c, t * 1.5);
+            list.rect(Rect::new(c.x - r * 0.8, c.y - r * 0.8, r * 1.6, r * 1.6), r * 0.25, Fill::Solid(white(0xFF1F7A66)));
+            list.pop_transform();
+            ring(list, c, r * 0.95, 1.5 * z, 0xFF7CFFD4);
+            circle(list, c, r * 0.35, 0xFFD8FFF0);
         }
         Kind::Bulwark => {
             turn(list, c, heading);

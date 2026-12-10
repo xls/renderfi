@@ -21,6 +21,9 @@ pub struct Audio {
     tracks: [ChannelId; Sfx::COUNT],
     hum: ChannelId,
     humming: bool,
+    /// The tethers' buzz, while a tether holds.
+    buzz: ChannelId,
+    buzzing: bool,
     muted: bool,
     /// A small random number for the pitch of each shot.
     seed: u32,
@@ -57,9 +60,15 @@ impl Audio {
         let hum = mixer.add_track("hum", Source::clip_player(player)).ok()?;
         let _ = mixer.set_loop(hum, Some((0, frames)));
         let _ = mixer.set_gain(hum, 0.32);
+        let buzz_clip = buzz(rate);
+        let frames = buzz_clip.len() as u64;
+        let player = ClipPlayer { interp: Interp::Linear, max_voices: 1, max_starts: 4, steal: Steal::Oldest, ..ClipPlayer::new(Arc::new(Clip::from_planar(rate, &[&buzz_clip]))) };
+        let buzz = mixer.add_track("buzz", Source::clip_player(player)).ok()?;
+        let _ = mixer.set_loop(buzz, Some((0, frames)));
+        let _ = mixer.set_gain(buzz, 0.14);
         let _ = mixer.set_gain(mixer.master(), 0.8);
         mixer.commit();
-        Some(Audio { _stream: stream, _host: host, mixer, tracks, hum, humming: false, muted: false, seed: 0x1234_5678 })
+        Some(Audio { _stream: stream, _host: host, mixer, tracks, hum, humming: false, buzz, buzzing: false, muted: false, seed: 0x1234_5678 })
     }
 
     /// Play what the game asked for since the last frame, start or stop
@@ -95,6 +104,12 @@ impl Audio {
         if hum != self.humming {
             self.humming = hum;
             let _ = if hum { self.mixer.play(self.hum, PlayInfo::now()) } else { self.mixer.stop(self.hum, None) };
+            sent = true;
+        }
+        let buzz = game.tethered() && game.playing() && !self.muted;
+        if buzz != self.buzzing {
+            self.buzzing = buzz;
+            let _ = if buzz { self.mixer.play(self.buzz, PlayInfo::now()) } else { self.mixer.stop(self.buzz, None) };
             sent = true;
         }
         if sent {
@@ -267,6 +282,7 @@ pub fn make(s: Sfx, rate: u32) -> Vec<f32> {
         Sfx::CoreBlast => render(1.0, rate, &[voice(Sine, 60.0, 24.0, 1.0, 0.3), dull(voice(Noise, 1.0, 1.0, 0.9, 0.25), 0.1), voice(Saw, 240.0, 60.0, 0.25, 0.15)]),
         Sfx::Chain => render(0.25, rate, &[voice(Tri, 660.0, 990.0, 0.5, 0.08), later(voice(Sine, 1320.0, 1320.0, 0.25, 0.06), 0.06)]),
         Sfx::Fuse => render(0.5, rate, &[voice(Square, 300.0, 1200.0, 0.3, 0.2), dull(Voice { attack: 0.05, ..voice(Noise, 1.0, 1.0, 0.3, 0.2) }, 0.7)]),
+        Sfx::Zap => render(0.25, rate, &[dull(voice(Noise, 1.0, 1.0, 0.8, 0.04), 0.95), voice(Square, 1800.0, 600.0, 0.35, 0.05), later(dull(voice(Noise, 1.0, 1.0, 0.5, 0.03), 0.95), 0.07)]),
         Sfx::MineBlast => render(0.9, rate, &[dull(voice(Noise, 1.0, 1.0, 1.0, 0.22), 0.12), voice(Sine, 70.0, 26.0, 1.0, 0.25), voice(Square, 140.0, 50.0, 0.2, 0.1)]),
     }
 }
@@ -283,6 +299,19 @@ fn hum(rate: u32) -> Vec<f32> {
             ((tau * 55.0 * t).sin() * 0.5 + (tau * 110.0 * t).sin() * 0.25 + (tau * 165.0 * t).sin() * 0.12) * wobble
         })
         .collect()
+}
+
+/// The tethers' buzz: one second of a thin electric hum that loops
+/// without a seam (whole cycles), with a flutter.
+fn buzz(rate: u32) -> Vec<f32> {
+    (0..rate).map(|i| buzz_at(i as f32 / rate as f32)).collect()
+}
+
+/// The buzz at `t` seconds.
+fn buzz_at(t: f32) -> f32 {
+    let tau = std::f32::consts::TAU;
+    let saw = |f: f32| ((t * f).fract() * 2.0 - 1.0) * 0.5;
+    (saw(120.0) * 0.5 + saw(240.0) * 0.3 + (tau * 360.0 * t).sin() * 0.2) * (0.7 + 0.3 * (tau * 15.0 * t).sin())
 }
 
 #[cfg(test)]
@@ -308,6 +337,7 @@ mod tests {
     /// The hum loops without a click: its end meets its start.
     #[test]
     fn the_hum_loops_without_a_seam() {
+        assert!(buzz(48_000).len() == 48_000 && (buzz_at(0.0) - buzz_at(1.0)).abs() < 0.01, "the buzz: one second starts as it ends");
         let h = hum(48_000);
         let (first, last) = (h[0], h[h.len() - 1]);
         assert!((first - last).abs() < 0.02, "{first} {last}");

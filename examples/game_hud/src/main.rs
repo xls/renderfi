@@ -375,6 +375,8 @@ enum Step {
     Drop(game::Loot, f32, f32),
     /// A full overdrive meter.
     Meter,
+    /// A tethered group of this many linkers at this offset.
+    Group(usize, f32, f32),
 }
 
 // (the feature `shots`: the CPU renderer, not in the web build)
@@ -443,7 +445,9 @@ fn shots(dir: &std::path::Path) -> Result<(), Error> {
         (0.0, Key(Char('1'))),
         (0.05, Bot(true)),
     ];
-    let scenes: [(&str, Script, f64); 11] = [
+    // two tethered groups fence the player in
+    let tethers: Script = &[(0.0, Level(5)), (0.0, Group(4, 0.0, -420.0)), (0.0, Group(3, 380.0, 300.0))];
+    let scenes: [(&str, Script, f64); 12] = [
         ("fight", fight, 8.0),
         ("overdrive", overdrive, 6.2),
         ("inventory", inventory, 6.0),
@@ -455,6 +459,7 @@ fn shots(dir: &std::path::Path) -> Result<(), Error> {
         ("layers", layers, 1.6),
         ("unlock", unlock, 5.0),
         ("chain", chain, 1.3),
+        ("tethers", tethers, 3.4),
     ];
     std::fs::create_dir_all(dir)?;
     for (w, h) in [(1280u32, 720u32), (1920, 1080)] {
@@ -484,6 +489,7 @@ fn shots(dir: &std::path::Path) -> Result<(), Error> {
                         Spawn(kind, x, y) => game.spawn(*kind, game.pos + game::v(*x, *y)),
                         Drop(loot, x, y) => game.pickups.push(game::Pickup { pos: game.pos + game::v(*x, *y), loot: *loot, life: 16.0 }),
                         Meter => game.meter = game::METER_MAX,
+                        Group(n, x, y) => game.spawn_group(*n, game.pos + game::v(*x, *y)),
                     }
                     next += 1;
                 }

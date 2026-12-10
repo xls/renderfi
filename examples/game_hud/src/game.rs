@@ -184,10 +184,11 @@ pub enum Sfx {
     CoreBlast,
     Chain,
     Fuse,
+    Zap,
 }
 
 impl Sfx {
-    pub const COUNT: usize = 38;
+    pub const COUNT: usize = 39;
     #[cfg_attr(not(feature = "sound"), allow(dead_code))]
     pub const ALL: [Sfx; Sfx::COUNT] = [
         Sfx::Carbine,
@@ -228,6 +229,7 @@ impl Sfx {
         Sfx::CoreBlast,
         Sfx::Chain,
         Sfx::Fuse,
+        Sfx::Zap,
     ];
 }
 
@@ -512,6 +514,10 @@ pub enum Kind {
     /// A slow, glowing sack that only bursts: shoot it or touch it. A bomb
     /// to use in a crowd.
     Bloater,
+    /// Comes in groups of 2 to 4, tied by energy tethers that hurt the
+    /// ship, under one shield the group shares. The group spreads out to
+    /// fence the player in.
+    Linker,
 }
 
 impl Kind {
@@ -531,6 +537,7 @@ impl Kind {
             Kind::Wisp => ("Wisp", 22.0, 225.0, 14.0, 10.0, 90),
             Kind::Bulwark => ("Bulwark", 160.0, 70.0, 30.0, 30.0, 350),
             Kind::Zealot => ("Zealot", 60.0, 150.0, 17.0, 14.0, 160),
+            Kind::Linker => ("Linker", 50.0, 125.0, 15.0, 10.0, 140),
             Kind::Bloater => ("Bloater", 30.0, 38.0, 24.0, 0.0, 80),
         }
     }
@@ -546,6 +553,8 @@ impl Kind {
             Kind::Wisp => (70.0, 0.0),
             Kind::Bulwark => (0.0, 320.0),
             Kind::Zealot => (40.0, 0.0),
+            // light plating; its shield is the group's (`Group`)
+            Kind::Linker => (0.0, 30.0),
             _ => (0.0, 0.0),
         }
     }
@@ -602,7 +611,10 @@ pub struct Enemy {
     pub dir: V,
     /// Seconds the crush shield has ground it, for its sparks.
     pub ground: f32,
-    id: u32,
+    /// The tethered group it belongs to (0: none) and its place in it.
+    pub group: u32,
+    slot: usize,
+    pub id: u32,
 }
 
 impl Enemy {
@@ -679,6 +691,43 @@ const CHAIN_DELAY: f32 = 0.16;
 pub const CHAIN_TIME: f32 = 1.2;
 /// The part of a burst's damage that the crush shield lets through.
 const CRUSH_BLAST: f32 = 0.5;
+
+/// A tethered group: the members in their places (0: dead), a tether
+/// between each two neighbours, and one shield for all. A dead member
+/// breaks its tethers, and the pool shrinks to the share of those left.
+pub struct Group {
+    pub id: u32,
+    pub members: [u32; 4],
+    /// The shared shield, its most, the most for each member, and the
+    /// seconds since it was last hit.
+    pub pool: f32,
+    pub pool_max: f32,
+    share: f32,
+    calm: f32,
+    /// The middle of the group, for its fence.
+    center: V,
+}
+
+impl Group {
+    pub fn alive(&self) -> usize {
+        self.members.iter().filter(|&&m| m != 0).count()
+    }
+    /// The tethers: two neighbours that both live.
+    pub fn links(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        self.members.windows(2).filter(|w| w[0] != 0 && w[1] != 0).map(|w| (w[0], w[1]))
+    }
+}
+
+/// The longest a tether can be (longer, it does not hold), the distance
+/// at which the group fences the player, a group's shield for each
+/// member, what a tether does to the ship and how often, and how fast the
+/// crush shield drains the pool where it cuts a tether.
+pub const TETHER_MAX: f32 = 330.0;
+const FENCE: f32 = 230.0;
+const POOL_SHARE: f32 = 45.0;
+const TETHER_ZAP: f32 = 14.0;
+const ZAP_EVERY: f32 = 0.5;
+const CUT_DRAIN: f32 = 60.0;
 
 /// A lure mine on the floor.
 pub struct Mine {
@@ -809,6 +858,9 @@ pub struct Game {
     pub arcs: Vec<Arc>,
     pub mines: Vec<Mine>,
     pub blasts: Vec<Blast>,
+    pub groups: Vec<Group>,
+    next_group: u32,
+    zap_wait: f32,
     /// The longest chain of bursts now, and its time left; while a burst
     /// goes off, its place in the chain.
     pub chain: u32,
@@ -904,6 +956,9 @@ impl Game {
             arcs: Vec::with_capacity(16),
             mines: Vec::with_capacity(MINES_MAX),
             blasts: Vec::with_capacity(16),
+            groups: Vec::with_capacity(8),
+            next_group: 1,
+            zap_wait: 0.0,
             chain: 0,
             chain_left: 0.0,
             cascade: 0,
@@ -1033,6 +1088,7 @@ impl Game {
         self.waves(f);
         self.move_player(f);
         self.move_enemies(f);
+        self.tethers(f);
         self.crush(f);
         self.move_bullets(f);
         self.move_mines(f);
@@ -1102,7 +1158,14 @@ impl Game {
                 self.to_spawn -= 1;
                 let kind = self.pick_kind();
                 let pos = self.edge_point();
-                self.spawn(kind, pos);
+                if kind == Kind::Linker {
+                    // a group of 2 to 4 counts for as many enemies
+                    let n = (2 + (self.random() * 3.0) as u32).min(self.to_spawn + 1);
+                    self.to_spawn -= n - 1;
+                    self.spawn_group(n as usize, pos);
+                } else {
+                    self.spawn(kind, pos);
+                }
             }
         } else if self.enemies.is_empty() && self.wave > 0 {
             self.wave_break = WAVE_BREAK;
@@ -1113,7 +1176,7 @@ impl Game {
     /// Wave 1 and 2 are easy (drones, raiders, a few spitters, none with a
     /// shield or armor); splitters come from wave 3, snipers, wisps and a
     /// rare bloater from 4, chargers, zealots and bulwarks from 5,
-    /// carriers from 6.
+    /// carriers and tethered groups of linkers from 6.
     fn pick_kind(&mut self) -> Kind {
         let w = self.wave;
         // one brute in each third wave, as the last but one enemy; one
@@ -1130,7 +1193,8 @@ impl Game {
             2 => &[(0.45, Kind::Drone), (0.85, Kind::Raider), (1.0, Kind::Spitter)],
             3 => &[(0.3, Kind::Drone), (0.65, Kind::Raider), (0.85, Kind::Spitter), (1.0, Kind::Splitter)],
             4 => &[(0.2, Kind::Drone), (0.45, Kind::Raider), (0.58, Kind::Spitter), (0.73, Kind::Splitter), (0.86, Kind::Sniper), (0.96, Kind::Wisp), (1.0, Kind::Bloater)],
-            _ => &[(0.13, Kind::Drone), (0.29, Kind::Raider), (0.38, Kind::Spitter), (0.49, Kind::Splitter), (0.59, Kind::Sniper), (0.7, Kind::Charger), (0.79, Kind::Wisp), (0.86, Kind::Zealot), (0.92, Kind::Bulwark), (0.96, Kind::Bloater), (1.0, Kind::Brute)],
+            5 => &[(0.13, Kind::Drone), (0.29, Kind::Raider), (0.38, Kind::Spitter), (0.49, Kind::Splitter), (0.59, Kind::Sniper), (0.7, Kind::Charger), (0.79, Kind::Wisp), (0.86, Kind::Zealot), (0.92, Kind::Bulwark), (0.96, Kind::Bloater), (1.0, Kind::Brute)],
+            _ => &[(0.12, Kind::Drone), (0.26, Kind::Raider), (0.34, Kind::Spitter), (0.44, Kind::Splitter), (0.53, Kind::Sniper), (0.63, Kind::Charger), (0.71, Kind::Wisp), (0.78, Kind::Zealot), (0.84, Kind::Bulwark), (0.87, Kind::Bloater), (0.96, Kind::Linker), (1.0, Kind::Brute)],
         };
         table.iter().find(|(p, _)| r < *p).map_or(Kind::Raider, |&(_, k)| k)
     }
@@ -1175,8 +1239,93 @@ impl Game {
             Kind::Carrier => 3.0,
             _ => 1.0,
         };
-        self.enemies.push(Enemy { kind, pos, vel: V::default(), life, flash: 0.0, ripple: 0.0, wait, bite: 0.5, state: 0, timer: 0.0, dir: V::default(), ground: 0.0, id });
+        self.enemies.push(Enemy { kind, pos, vel: V::default(), life, flash: 0.0, ripple: 0.0, wait, bite: 0.5, state: 0, timer: 0.0, dir: V::default(), ground: 0.0, group: 0, slot: 0, id });
         self.rings.push(Ring { pos, age: 0.0, life: 0.4, radius: kind.radius() * 2.5, color: 0xFFFF5A52 });
+    }
+
+    /// A tethered group of `n` linkers (2 to 4) in a row at `at`.
+    pub fn spawn_group(&mut self, n: usize, at: V) {
+        let id = self.next_group;
+        self.next_group += 1;
+        let n = n.clamp(2, 4);
+        let side = (ARENA * 0.5 - at).norm().side();
+        let mut members = [0; 4];
+        for (i, m) in members.iter_mut().enumerate().take(n) {
+            let p = at + side * ((i as f32 - (n as f32 - 1.0) / 2.0) * 90.0);
+            let p = v(p.x.clamp(20.0, ARENA.x - 20.0), p.y.clamp(20.0, ARENA.y - 20.0));
+            self.spawn(Kind::Linker, p);
+            if let Some(e) = self.enemies.last_mut() {
+                (e.group, e.slot) = (id, i);
+                *m = e.id;
+            }
+        }
+        let share = POOL_SHARE * self.toughness();
+        let pool = share * n as f32;
+        self.groups.push(Group { id, members, pool, pool_max: pool, share, calm: SHIELD_DELAY, center: at });
+    }
+
+    /// Where a member of a group is.
+    fn member(&self, id: u32) -> Option<V> {
+        self.enemies.iter().find(|e| e.id == id).map(|e| e.pos)
+    }
+
+    /// The tethers: each group's pool charges after a pause in hits, and
+    /// each member shows it; a tether no longer than `TETHER_MAX` that
+    /// crosses the ship zaps it. The crush shield cuts through a tether
+    /// instead: no zap, and the group's pool drains fast.
+    fn tethers(&mut self, f: f32) {
+        self.zap_wait -= f;
+        let mut zap = None;
+        for gi in 0..self.groups.len() {
+            let g = &mut self.groups[gi];
+            g.calm += f;
+            if g.calm >= SHIELD_DELAY {
+                g.pool = (g.pool + g.pool_max * 0.3 * f).min(g.pool_max);
+            }
+            let (id, pool, pool_max) = (g.id, g.pool, g.pool_max);
+            let (mut sum, mut n) = (V::default(), 0.0);
+            for e in self.enemies.iter_mut().filter(|e| e.group == id) {
+                (e.life.shield, e.life.shield_max) = (pool, pool_max);
+                sum += e.pos;
+                n += 1.0;
+            }
+            if n > 0.0 {
+                self.groups[gi].center = sum * (1.0 / n);
+            }
+            let mut cut = false;
+            for (a, b) in self.groups[gi].links() {
+                let (Some(a), Some(b)) = (self.member(a), self.member(b)) else { continue };
+                if (b - a).length() > TETHER_MAX {
+                    continue;
+                }
+                let d = to_segment(self.pos, a, b);
+                if self.crushing && d < CRUSH_RADIUS {
+                    cut = true;
+                } else if d < PLAYER_R + 4.0 && zap.is_none() {
+                    zap = Some(self.pos);
+                }
+            }
+            if cut {
+                let g = &mut self.groups[gi];
+                (g.pool, g.calm) = ((g.pool - CUT_DRAIN * f).max(0.0), 0.0);
+            }
+        }
+        if let Some(p) = zap
+            && self.zap_wait <= 0.0
+            && !self.dashing()
+        {
+            self.zap_wait = ZAP_EVERY;
+            self.burst(p, 10, 380.0, 0xFF7CFFD4);
+            self.cue(Sfx::Zap);
+            let hits_harder = 1.0 + self.wave.saturating_sub(1) as f32 * 0.07;
+            self.damage((TETHER_ZAP * hits_harder) as f64);
+        }
+    }
+
+    /// Some tether holds now (for the hum).
+    #[cfg_attr(not(any(test, feature = "sound")), allow(dead_code))]
+    pub fn tethered(&self) -> bool {
+        self.groups.iter().any(|g| g.links().next().is_some())
     }
 
     /// The way the held keys move the player (length 1, or zero).
@@ -1220,7 +1369,7 @@ impl Game {
         let self_crushing = self.crushing;
         let (mut fuses, mut beeps) = (0, 0);
         let mut pops = std::mem::take(&mut self.pops);
-        let (bullets, mines) = (&self.bullets, &self.mines);
+        let (bullets, mines, groups) = (&self.bullets, &self.mines, &self.groups);
         for e in &mut self.enemies {
             let (_, _, speed, r, contact, _) = e.kind.stats();
             let to = player - e.pos;
@@ -1228,7 +1377,10 @@ impl Game {
             let dir = to.norm();
             e.flash = (e.flash - f).max(0.0);
             e.ripple = (e.ripple - f).max(0.0);
-            e.life.regen(f);
+            // a linker's shield is its group's, which charges by itself
+            if e.group == 0 {
+                e.life.regen(f);
+            }
             e.ground = (e.ground - f).max(0.0);
             e.wait -= f;
             e.bite -= f;
@@ -1241,6 +1393,19 @@ impl Game {
                 Kind::Charger if e.state == WINDING => (V::default(), 10.0),
                 Kind::Charger if e.state == RAMMING => (e.dir * 5.8, 30.0),
                 Kind::Zealot if e.state == FUSED => (dir * 2.3, 8.0),
+                // a linker goes to its place on an arc around the player,
+                // across the player's way, on the group's side
+                Kind::Linker => match groups.iter().find(|g| g.id == e.group) {
+                    Some(g) => {
+                        let n = g.members.iter().rposition(|&m| m != 0).map_or(1, |i| i + 1) as f32;
+                        let step = 2.0 * (TETHER_MAX * 0.75 / (2.0 * FENCE)).min(1.0).asin();
+                        let side = g.center - player;
+                        let a = side.y.atan2(side.x) + (e.slot as f32 - (n - 1.0) / 2.0) * step;
+                        let to_place = player + V::angle(a) * FENCE - e.pos;
+                        (to_place.norm() * (to_place.length() / 80.0).min(1.0), 4.0)
+                    }
+                    None => (dir, 4.0),
+                },
                 // a bloater only drifts
                 Kind::Bloater => ((dir + dir.side() * (time * 0.7 + e.id as f32).sin()).norm(), 1.0),
                 // mites zigzag as they come
@@ -1855,8 +2020,23 @@ impl Game {
     /// Each layer shows its own hit: a shield ripples blue, armor throws
     /// grey chips, health flashes white.
     fn hurt_enemy(&mut self, k: usize, damage: f32, crit: bool, ty: Dmg) {
+        // a linker's shield is its group's pool: the hit drains the pool
+        let g = match self.enemies[k].group {
+            0 => None,
+            id => self.groups.iter().position(|g| g.id == id),
+        };
         let e = &mut self.enemies[k];
+        if let Some(g) = g {
+            (e.life.shield, e.life.shield_max) = (self.groups[g].pool, self.groups[g].pool_max);
+        }
         let (dealt, layer) = e.life.hit(damage, ty);
+        if let Some(g) = g {
+            self.groups[g].pool = e.life.shield;
+            if layer == Layer::Shield {
+                self.groups[g].calm = 0.0;
+            }
+        }
+        let e = &mut self.enemies[k];
         let pos = e.pos;
         let (spark, n) = match layer {
             Layer::Shield => {
@@ -1880,6 +2060,13 @@ impl Game {
 
     fn kill(&mut self, k: usize, crit: bool) {
         let e = self.enemies.swap_remove(k);
+        if let Some(g) = self.groups.iter_mut().find(|g| g.id == e.group) {
+            // its tethers break; the pool shrinks to the share of the rest
+            g.members[e.slot] = 0;
+            g.pool_max = g.share * g.alive() as f32;
+            g.pool = g.pool.min(g.pool_max);
+        }
+        self.groups.retain(|g| g.alive() > 0);
         let (victim, .., base) = e.kind.stats();
         if self.combo_left > 0.0 {
             self.combo = (self.combo + 1).min(COMBO_MAX);
@@ -2927,6 +3114,79 @@ mod tests {
     }
 
     #[test]
+    fn a_hit_on_any_linker_drains_the_shared_shield() {
+        let mut game = quiet();
+        game.spawn_group(3, game.pos + v(0.0, -500.0));
+        let full = game.groups[0].pool;
+        assert_eq!(full, POOL_SHARE * 3.0);
+        game.hurt_enemy(2, 30.0, false, Dmg::Kinetic);
+        assert_eq!(game.groups[0].pool, full - 30.0);
+        game.hurt_enemy(0, 30.0, false, Dmg::Blast);
+        assert!((game.groups[0].pool - (full - 30.0 - 54.0)).abs() < 1e-3, "blast breaks it faster");
+        game.tick(DT);
+        assert!(game.enemies.iter().all(|e| e.life.shield == game.groups[0].pool), "every member shows the pool");
+        assert!(game.enemies.iter().all(|e| e.life.hp == e.life.max_hp), "health untouched while the pool holds");
+        // it charges again, for all
+        run(&mut game, SHIELD_DELAY as f64 + 5.0);
+        assert_eq!(game.groups[0].pool, full);
+    }
+
+    #[test]
+    fn a_tether_through_the_ship_zaps_it() {
+        let mut game = quiet();
+        game.spawn_group(2, game.pos);
+        // the two stand on both sides of the ship
+        let p = game.pos;
+        (game.enemies[0].pos, game.enemies[1].pos) = (p + v(-120.0, 0.0), p + v(120.0, 0.0));
+        game.tick(DT);
+        assert!(game.shield < 100.0, "zapped");
+        assert_eq!(game.sfx[Sfx::Zap as usize], 1);
+        let shield = game.shield;
+        game.tick(DT);
+        assert_eq!(game.shield, shield, "not again at once");
+        // the crush shield cuts the tether instead: no zap, the pool drains
+        let mut game = quiet();
+        game.meter = METER_MAX;
+        game.key(&Key::Char('q'), false);
+        game.spawn_group(2, game.pos);
+        (game.enemies[0].pos, game.enemies[1].pos) = (p + v(-150.0, 30.0), p + v(150.0, 30.0));
+        let pool = game.groups[0].pool;
+        game.tick(DT);
+        assert_eq!(game.sfx[Sfx::Zap as usize], 0);
+        assert!(game.groups[0].pool < pool);
+        assert!(game.tethered());
+    }
+
+    #[test]
+    fn killing_a_linker_breaks_its_tethers() {
+        let mut game = quiet();
+        game.spawn_group(3, game.pos + v(0.0, -500.0));
+        assert_eq!(game.groups[0].links().count(), 2);
+        let middle = game.enemies.iter().position(|e| e.slot == 1).unwrap();
+        game.hurt_enemy(middle, 1000.0, false, Dmg::Pierce);
+        assert_eq!(game.groups[0].links().count(), 0, "the middle one held both");
+        assert_eq!(game.groups[0].pool_max, POOL_SHARE * 2.0, "the pool shrinks to the share of two");
+        assert!(!game.tethered());
+        for k in (0..game.enemies.len()).rev() {
+            game.hurt_enemy(k, 1000.0, false, Dmg::Pierce);
+        }
+        assert!(game.groups.is_empty());
+    }
+
+    #[test]
+    fn a_group_fences_the_player_in() {
+        let mut game = quiet();
+        game.spawn_group(4, game.pos + v(600.0, 0.0));
+        run(&mut game, 4.0);
+        let p = game.pos;
+        for e in &game.enemies {
+            let d = (e.pos - p).length();
+            assert!((FENCE - 60.0..FENCE + 60.0).contains(&d), "on the fence: {d}");
+        }
+        assert_eq!(game.groups[0].links().filter(|&(a, b)| (game.member(a).unwrap() - game.member(b).unwrap()).length() <= TETHER_MAX).count(), 3, "every tether holds");
+    }
+
+    #[test]
     fn a_carrier_launches_drones() {
         let mut game = quiet();
         game.spawn(Kind::Carrier, game.pos + v(600.0, 0.0));
@@ -2954,6 +3214,7 @@ mod tests {
         assert!(kinds(4).contains(&Kind::Sniper) && kinds(4).contains(&Kind::Wisp));
         assert!(kinds(5).contains(&Kind::Charger) && kinds(5).contains(&Kind::Bulwark) && kinds(5).contains(&Kind::Zealot));
         assert!(kinds(2).iter().all(|k| k.layers() == (0.0, 0.0)), "no layers in the first waves");
+        assert!(!kinds(5).contains(&Kind::Linker) && kinds(6).contains(&Kind::Linker), "tethers come after the layers");
         let mut game = quiet();
         (game.wave, game.to_spawn) = (6, 2);
         assert_eq!(game.pick_kind(), Kind::Carrier);

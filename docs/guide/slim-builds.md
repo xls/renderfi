@@ -390,8 +390,13 @@ aim a while, a red line shows where, then fire a fast bolt), wisps
 (quick, in a strong shield), chargers (they wind up and ram), bulwarks
 (slow, in thick armor), zealots (with their shield gone and their health
 low they light a fuse and charge), bloaters (rare, slow and glowing: they
-only burst, so they are bombs to use in a crowd) and carriers (huge,
-with a shield and armor, they launch drones).
+only burst, so they are bombs to use in a crowd), carriers (huge,
+with a shield and armor, they launch drones) and, from wave 6, linkers:
+groups of 2 to 4 tied by glowing tethers, under one shield the group
+shares. A group spreads out on an arc to fence you in; a tether that
+crosses the ship zaps it, the crush shield cuts through a tether instead
+(no zap, and the group's shield drains fast), and a dead linker breaks
+its tethers and takes its share of the shield with it.
 
 Kills give experience. Each new level fills the shield and unlocks the
 next of ten weapons: the carbine, a scattergun, a ricochet launcher
@@ -457,9 +462,10 @@ files), one rf-audio clip player for each, and a loop for the crush
 shield's hum, on an output stream of the `Ambient` category
 ([audio.md](../audio.md)); where there is no sound device the game is
 silent. `--shots DIR` (with `--features shots`: it needs the CPU
-renderer) plays eleven scripted scenes with a fixed seed and clock (a
+renderer) plays twelve scripted scenes with a fixed seed and clock (a
 fight, the crush shield, the inventory, the pause menu, game over,
-rockets, the beam, mines, enemy layers, a new weapon, a chain of bursts)
+rockets, the beam, mines, enemy layers, a new weapon, a chain of bursts,
+tethered groups)
 and saves pictures, with no window. The tests play the game headless with
 a fixed seed: they move, shoot and kill, take damage, use the abilities
 and every weapon, check the damage of each layer, the enemies' ways, the
@@ -475,7 +481,7 @@ is still the HUD over a scripted demo, not the game. The top of
 
 ```sh
 cargo run --release -p game-hud
-cargo run --release -p game-hud --features shots -- --shots out/game_hud   # PNGs of eleven scenes, no window
+cargo run --release -p game-hud --features shots -- --shots out/game_hud   # PNGs of twelve scenes, no window
 cargo run --release -p game-hud -- --demo                 # the game plays itself
 scripts/build_c_example.sh game_hud                       # Windows: scripts\build_c_example.cmd game_hud
 ```
