@@ -410,7 +410,11 @@ next of ten weapons: the carbine, a scattergun, a ricochet launcher
 a 100-round LMG with a long reload, lure mines (enemies near a mine go to
 it), a rail rifle, a wide beam that burns every enemy in its way to the
 wall, a swarm pod (missiles that find their target) and an arc caster
-(lightning that jumps from enemy to enemy).
+(lightning that jumps from enemy to enemy). Each weapon has a range and
+a damage falloff: full damage up to a start distance, then a straight line
+down to a part of it at the range (the scattergun falls off fast, the rail
+rifle and the ricochet discs not at all); rockets, missiles and mines lose
+nothing over their flight, and their bursts are weaker toward the edge.
 
 Enemies have layers: a shield (it comes back after a short time without
 hits), armor (it does not come back and takes some damage off each hit)
