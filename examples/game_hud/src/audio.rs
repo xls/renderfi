@@ -7,7 +7,8 @@
 //! through a lock-free queue, and the audio thread runs the chips.
 //!
 //! The chips: the first plays the loops (the crush shield's slow pulse
-//! width drone and the tethers' ring-modulated buzz), three play the
+//! width drone, soft and low-passed, only while the shield is on), three
+//! play the
 //! effects (nine voices, a filter each), and the fifth plays the music
 //! (music.rs: a title track and a battle track of our own; N turns it off
 //! and on). The effects never take the music's voices, nor it theirs.
@@ -21,7 +22,7 @@
 
 use crate::game::Sfx;
 use crate::music::Player;
-use crate::sid::{BAND, GATE, HIGH, LOW, NOISE, PULSE, RING, SAW, Sid, TRI};
+use crate::sid::{BAND, GATE, HIGH, LOW, NOISE, PULSE, SAW, Sid, TRI};
 
 /// What the game asks of the audio thread.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,7 +30,6 @@ pub enum Cmd {
     /// Play a sound, this many semitones higher.
     Play(Sfx, f32),
     Hum(bool),
-    Buzz(bool),
     Music(bool),
     Mute(bool),
     /// The volume of the effects (with the loops) and of the music, 0 to
@@ -125,6 +125,8 @@ pub fn patch(s: Sfx) -> &'static Patch {
     const CHAIN: Patch = Patch { wave: TRI, hz: 660.0, arp: &[0, 12], gate: 6, len: 15, level: 0.5, ..BASE };
     const FUSE: Patch = Patch { pw: 0x200, pw_step: 200, hz: 400.0, slide: 1.07, gate: 25, len: 30, level: 0.42, ..BASE };
     const ZAP: Patch = Patch { wave: NOISE, hz: 8000.0, slide: 0.9, gate: 4, len: 14, cut: 1500, res: 14, mode: BAND, level: 0.55, ..BASE };
+    // a tether forms: a short, quiet crackle (no loop)
+    const LINK: Patch = Patch { wave: NOISE, hz: 5000.0, arp: &[0, 7, -5, 12], sr: 0x03, gate: 4, len: 10, cut: 1200, cut_step: 60, res: 8, mode: BAND, level: 0.22, ..BASE };
     match s {
         Sfx::Carbine => &CARBINE,
         Sfx::Scatter => &SCATTER,
@@ -165,6 +167,7 @@ pub fn patch(s: Sfx) -> &'static Patch {
         Sfx::Chain => &CHAIN,
         Sfx::Fuse => &FUSE,
         Sfx::Zap => &ZAP,
+        Sfx::Link => &LINK,
     }
 }
 
@@ -202,7 +205,6 @@ pub struct Board {
     hum: bool,
     hum_pw: i32,
     hum_up: bool,
-    buzz: bool,
     /// The music is on (N), the track the screen wants, the player and
     /// the music's fade (0 to 1).
     music: bool,
@@ -232,7 +234,6 @@ impl Board {
             hum: false,
             hum_pw: 0x200,
             hum_up: true,
-            buzz: false,
             music: false,
             want: None,
             player: None,
@@ -245,19 +246,15 @@ impl Board {
             music_gain: 0.6,
             now: 0,
         };
-        // the loops' chip: voice 0 the hum through a low pass; voices 1
-        // and 2 the buzz, 2 ring-modulated by 1 (1 itself stays silent)
+        // the loops' chip: voice 0 the crush shield's hum, soft and
+        // through a low pass; it fades in (attack 10, a quarter second)
+        // and out (release 9, about three quarters of a second)
         let l = &mut b.chips[LOOPS];
         l.set_hz(0, 55.0);
-        l.set_adsr(0, 0x80, 0xF8);
-        l.voices[0].level = 0.5;
+        l.set_adsr(0, 0xA0, 0xF9);
+        l.voices[0].level = 0.28;
         l.route = 1;
-        l.set_filter(520, 7);
-        l.set_hz(1, 93.0);
-        l.set_control(1, TRI);
-        l.set_hz(2, 340.0);
-        l.set_adsr(2, 0x40, 0xA6);
-        l.voices[2].level = 0.4;
+        l.set_filter(300, 4);
         Player::setup(&mut b.chips[MUSIC]);
         b
     }
@@ -268,10 +265,6 @@ impl Board {
             Cmd::Hum(on) => {
                 self.hum = on;
                 self.chips[LOOPS].set_control(0, if on { PULSE | GATE } else { PULSE });
-            }
-            Cmd::Buzz(on) => {
-                self.buzz = on;
-                self.chips[LOOPS].set_control(2, if on { TRI | RING | GATE } else { TRI | RING });
             }
             Cmd::Music(on) => self.music = on,
             Cmd::Track(t) => self.want = t,
@@ -468,7 +461,6 @@ mod stream {
         _host: Host,
         queue: Producer<Cmd>,
         hum: bool,
-        buzz: bool,
         music: bool,
         muted: bool,
         volume: (u8, u8),
@@ -498,7 +490,7 @@ mod stream {
                 })
                 .map_err(|e| eprintln!("game-hud: no sound: {e}"))
                 .ok()?;
-            Some(Audio { _stream: stream, _host: host, queue, hum: false, buzz: false, music: false, muted: false, volume: (80, 60), track: None, heat: 0 })
+            Some(Audio { _stream: stream, _host: host, queue, hum: false, music: false, muted: false, volume: (80, 60), track: None, heat: 0 })
         }
 
         /// Send what the game asked for since the last frame: the sounds,
@@ -509,9 +501,8 @@ mod stream {
                 (Cmd::Mute(game.muted), &mut self.muted),
                 (Cmd::Music(game.music), &mut self.music),
                 (Cmd::Hum(game.crushing && game.playing()), &mut self.hum),
-                (Cmd::Buzz(game.tethered() && game.playing()), &mut self.buzz),
             ] {
-                let on = matches!(cmd, Cmd::Mute(true) | Cmd::Music(true) | Cmd::Hum(true) | Cmd::Buzz(true));
+                let on = matches!(cmd, Cmd::Mute(true) | Cmd::Music(true) | Cmd::Hum(true));
                 if on != *state && self.queue.push(cmd).is_ok() {
                     *state = on;
                 }
@@ -700,14 +691,13 @@ mod tests {
     fn mute_loops_and_music() {
         let mut b = Board::new(RATE);
         b.command(Cmd::Hum(true));
-        b.command(Cmd::Buzz(true));
         b.command(Cmd::Music(true));
         b.command(Cmd::Track(Some(1)));
         assert!(run(&mut b, 0.5).iter().any(|s| s.abs() > 0.02));
         b.command(Cmd::Mute(true));
         assert!(run(&mut b, 0.1).iter().all(|s| *s == 0.0));
         b.command(Cmd::Mute(false));
-        for c in [Cmd::Hum(false), Cmd::Buzz(false), Cmd::Music(false)] {
+        for c in [Cmd::Hum(false), Cmd::Music(false)] {
             b.command(c);
         }
         let tail = run(&mut b, 3.0);
@@ -721,7 +711,7 @@ mod tests {
     #[ignore]
     fn synth_cost() {
         let mut b = Board::new(RATE);
-        for c in [Cmd::Hum(true), Cmd::Buzz(true), Cmd::Music(true), Cmd::Track(Some(1))] {
+        for c in [Cmd::Hum(true), Cmd::Music(true), Cmd::Track(Some(1))] {
             b.command(c);
         }
         let begin = renderfi::time::Instant::now();

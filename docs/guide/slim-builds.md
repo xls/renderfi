@@ -466,8 +466,9 @@ modulation, hard sync and a multimode filter), five chips on one rf-audio
 output stream of the `Ambient` category ([audio.md](../audio.md)). Each
 sound effect is a small program that sets a voice's registers a hundred
 times a second (pitch sweeps, arpeggios, pulse width and filter sweeps);
-the crush shield hums with a slow pulse width drone, the tethers buzz
-with ring modulation. The music (`music.rs`) is two tracks of our own as
+the crush shield hums with a soft, low-passed pulse width drone that
+fades in and out with it (the only loop; a tether makes a short crackle
+when it forms and a zap when it hits, never a constant buzz). The music (`music.rs`) is two tracks of our own as
 note data (one-bar patterns per voice and an order list, under 1 KB): a
 heroic title track of about 39 seconds on the title screen, and a driving
 battle track of 64 seconds in five kinds of section during play, a little

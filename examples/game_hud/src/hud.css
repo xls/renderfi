@@ -71,7 +71,7 @@
 }
 /* key hints: a key cap, then what it does */
 .hints { flex-direction: row; align-items: center; justify-content: center; gap: 0.4rem }
-.hints text { font-size: 0.66rem; color: var(--rf-dim); letter-spacing: 0.04em }
+.hints text { font-size: 0.66rem; color: var(--rf-dim); letter-spacing: 0.04em; white-space: nowrap }
 .hints .kbd { padding: 0 0.35rem; border-width: 1; border-color: #ffffff38; border-radius: 2; font-weight: bold; color: var(--rf-fg) }
 .hints .kbd.next { margin-left: 0.8rem }
 

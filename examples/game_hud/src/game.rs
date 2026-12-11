@@ -187,10 +187,11 @@ pub enum Sfx {
     Chain,
     Fuse,
     Zap,
+    Link,
 }
 
 impl Sfx {
-    pub const COUNT: usize = 39;
+    pub const COUNT: usize = 40;
     #[cfg_attr(not(feature = "sound"), allow(dead_code))]
     pub const ALL: [Sfx; Sfx::COUNT] = [
         Sfx::Carbine,
@@ -232,6 +233,7 @@ impl Sfx {
         Sfx::Chain,
         Sfx::Fuse,
         Sfx::Zap,
+        Sfx::Link,
     ];
 }
 
@@ -1314,6 +1316,8 @@ impl Game {
                 *m = e.id;
             }
         }
+        // the tethers form: one short crackle, no loop
+        self.cue(Sfx::Link);
         let share = POOL_SHARE * self.toughness();
         let pool = share * n as f32;
         self.groups.push(Group { id, members, pool, pool_max: pool, share, calm: SHIELD_DELAY, center: at });
@@ -1377,8 +1381,8 @@ impl Game {
         }
     }
 
-    /// Some tether holds now (for the hum).
-    #[cfg_attr(not(any(test, feature = "sound")), allow(dead_code))]
+    /// Some tether holds now.
+    #[cfg(test)]
     pub fn tethered(&self) -> bool {
         self.groups.iter().any(|g| g.links().next().is_some())
     }
@@ -3263,6 +3267,9 @@ mod tests {
         let mut game = quiet();
         game.spawn_group(3, game.pos + v(0.0, -500.0));
         let full = game.groups[0].pool;
+        // the tethers form with one short crackle, and no sound goes on while they hold
+        run(&mut game, 1.0);
+        assert_eq!(game.sfx[Sfx::Link as usize], 1);
         assert_eq!(full, POOL_SHARE * 3.0);
         game.hurt_enemy(2, 30.0, false, Dmg::Kinetic);
         assert_eq!(game.groups[0].pool, full - 30.0);
