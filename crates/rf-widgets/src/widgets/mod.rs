@@ -340,8 +340,10 @@ impl Widgets {
 }
 
 /// The default look. [`crate::install`] loads it as the stylesheet
-/// `widgets`, before the app's own stylesheets.
-pub const STYLE: &str = include_str!("widgets.css");
+/// `widgets`, before the app's own stylesheets. It is
+/// `src/widgets/widgets.css` without its comments (build.rs): each rule is
+/// at the line and the column it has in the file.
+pub const STYLE: &str = include_str!(concat!(env!("OUT_DIR"), "/widgets.css"));
 
 /// Seconds the pointer must rest on a node before its tooltip shows.
 pub const TOOLTIP_DELAY: f64 = 0.5;

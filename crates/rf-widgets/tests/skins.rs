@@ -724,6 +724,8 @@ fn keyboard_focus_shows_a_ring_in_every_skin() {
 /// With source positions (debug mode) the rules of the default look and
 /// of a skin say their file, `widgets.css` or `harbor.css`, and the line
 /// there: the inspector shows `harbor.css:139`, not `widgets-skin:139`.
+/// (The default look goes into the program without its comments: its
+/// lines are checked against the file itself.)
 #[test]
 fn the_rules_of_the_built_in_sheets_name_their_files() {
     for skin in Skin::ALL {
@@ -740,7 +742,7 @@ fn the_rules_of_the_built_in_sheets_name_their_files() {
             rules.extend(m.rules);
             rules.extend(m.inherited.into_iter().flat_map(|(_, r)| r));
         }
-        for (sheet, file, text) in [(skin::STYLE_SHEET, skin::STYLE_FILE, rf_widgets::STYLE), (skin::SKIN_SHEET, skin.sheets()[0].0, skin.sheets()[0].1)] {
+        for (sheet, file, text) in [(skin::STYLE_SHEET, skin::STYLE_FILE, include_str!("../src/widgets/widgets.css")), (skin::SKIN_SHEET, skin.sheets()[0].0, skin.sheets()[0].1)] {
             let mine: Vec<_> = rules.iter().filter(|r| r.sheet == sheet).collect();
             if sheet == skin::STYLE_SHEET || skin != Skin::Default {
                 assert!(!mine.is_empty(), "{}: no rule of {sheet} for the widgets", skin.name());
@@ -818,6 +820,25 @@ fn a_switch_slides_and_its_track_fades_in_every_skin() {
             g.settle(&mut ui);
             let jump = flip_switch(&mut ui, &mut g, off, 3);
             assert!(jump.iter().all(|s| *s == (rest_on, color_on)), "{what}: with reduced motion the switch flips at once: {jump:?}");
+        }
+    }
+}
+
+/// The default look in the program has no comments, and every other
+/// character is where it is in `src/widgets/widgets.css`: the same lines,
+/// and in each line the same columns (a comment before code on its line
+/// is spaces), so the places the inspector shows are right.
+#[test]
+fn the_default_look_has_no_comments_and_keeps_its_places() {
+    let file = include_str!("../src/widgets/widgets.css");
+    let style = rf_widgets::STYLE;
+    assert!(!style.contains("/*"), "a comment is left");
+    assert!(style.len() < file.len() * 9 / 10, "the comments are about a fifth of the file: {} of {} bytes left", style.len(), file.len());
+    let (lines, kept): (Vec<&str>, Vec<&str>) = (file.lines().collect(), style.lines().collect());
+    assert_eq!(kept.len(), lines.len(), "the same lines");
+    for (i, (line, k)) in lines.iter().zip(&kept).enumerate() {
+        for (j, c) in k.char_indices().filter(|(_, c)| *c != ' ') {
+            assert_eq!(line.get(j..j + c.len_utf8()), Some(&k[j..j + c.len_utf8()]), "widgets.css:{}:{}: `{k}` is not at its place in `{line}`", i + 1, j + 1);
         }
     }
 }
