@@ -75,28 +75,57 @@ pub struct Patch {
     mode: u8,
     /// How loud in the mix.
     level: f32,
+    /// Ticks before it starts (a layer that comes after the first, such
+    /// as a pump's click after a shot).
+    wait: u8,
 }
 
-const BASE: Patch = Patch { wave: PULSE, ad: 0x00, sr: 0x08, hz: 440.0, slide: 1.0, arp: &[], arp_ticks: 1, pw: 0x800, pw_step: 0, noise: 0, gate: 4, len: 12, cut: 0, cut_step: 0, res: 0, mode: LOW, level: 0.5 };
+const BASE: Patch = Patch { wait: 0, wave: PULSE, ad: 0x00, sr: 0x08, hz: 440.0, slide: 1.0, arp: &[], arp_ticks: 1, pw: 0x800, pw_step: 0, noise: 0, gate: 4, len: 12, cut: 0, cut_step: 0, res: 0, mode: LOW, level: 0.5 };
 
 /// Instrument programs run this many times a second.
 const TICK: u32 = 100;
 
-/// The instrument of each sound. Lasers sweep down on a pulse; blasts are
-/// noise through a falling filter; level up and unlock are fast
+/// The layers a sound has over its main instrument, each on a voice of
+/// its own: a weapon's crack over its body, a thump under a boom.
+pub fn layers(s: Sfx) -> &'static [&'static Patch] {
+    // the carbine's crack: a short burst of high noise
+    const CARBINE_CRACK: Patch = Patch { wave: NOISE, hz: 7000.0, slide: 0.8, sr: 0x02, gate: 1, len: 4, level: 0.75, ..BASE };
+    // the scattergun's low triangle thump, and the pump's two clicks
+    const SCATTER_THUMP: Patch = Patch { wave: TRI, hz: 160.0, slide: 0.87, sr: 0x09, gate: 5, len: 25, level: 1.0, ..BASE };
+    const PUMP_BACK: Patch = Patch { wait: 30, pw: 0x100, hz: 2400.0, noise: 1, sr: 0x02, gate: 1, len: 3, level: 0.45, ..BASE };
+    const PUMP_FORE: Patch = Patch { wait: 37, pw: 0x100, hz: 1900.0, noise: 1, sr: 0x02, gate: 1, len: 3, level: 0.5, ..BASE };
+    // a low thump under a rocket's launch and under the rail's crack
+    const ROCKET_THUMP: Patch = Patch { wave: TRI, hz: 110.0, slide: 0.9, sr: 0x08, gate: 4, len: 20, level: 0.8, ..BASE };
+    const RAIL_THUMP: Patch = Patch { wave: TRI, hz: 90.0, slide: 0.92, sr: 0x09, gate: 6, len: 30, level: 0.9, ..BASE };
+    match s {
+        Sfx::Carbine => &[&CARBINE_CRACK],
+        Sfx::Scatter => &[&SCATTER_THUMP, &PUMP_BACK, &PUMP_FORE],
+        Sfx::Rocket => &[&ROCKET_THUMP],
+        Sfx::Rail => &[&RAIL_THUMP],
+        _ => &[],
+    }
+}
+
+/// The main instrument of each sound. Lasers sweep down on a pulse; blasts
+/// are noise through a falling filter; level up and unlock are fast
 /// arpeggios.
 pub fn patch(s: Sfx) -> &'static Patch {
-    const CARBINE: Patch = Patch { pw: 0x300, hz: 1500.0, slide: 0.86, noise: 1, gate: 3, len: 10, level: 0.45, ..BASE };
-    const SCATTER: Patch = Patch { wave: NOISE, hz: 2600.0, slide: 0.94, sr: 0x09, gate: 2, len: 40, cut: 1700, cut_step: -45, res: 6, level: 0.8, ..BASE };
-    const RICOCHET: Patch = Patch { wave: TRI, hz: 1600.0, slide: 0.95, arp: &[0, 12], gate: 6, len: 16, level: 0.6, ..BASE };
-    const LMG: Patch = Patch { pw: 0x600, hz: 950.0, slide: 0.84, noise: 1, gate: 2, len: 7, level: 0.4, ..BASE };
+    // the carbine's body: a pulse blip that drops fast through a filter
+    // that closes at once; under 90 ms, so a burst stays clean
+    const CARBINE: Patch = Patch { pw: 0x380, hz: 1250.0, slide: 0.74, noise: 1, sr: 0x05, gate: 4, len: 8, cut: 2047, cut_step: -260, res: 5, level: 1.0, ..BASE };
+    // the scattergun's boom: long noise through a falling low pass
+    const SCATTER: Patch = Patch { wave: NOISE, hz: 2200.0, slide: 0.95, sr: 0x0A, gate: 3, len: 35, cut: 2047, cut_step: -60, res: 6, level: 1.0, ..BASE };
+    const RICOCHET: Patch = Patch { wave: TRI, hz: 1600.0, slide: 0.95, arp: &[0, 12], gate: 6, len: 16, level: 1.2, ..BASE };
+    // the LMG: the carbine's blip, lower and shorter, one voice (it fires
+    // 13 a second)
+    const LMG: Patch = Patch { pw: 0x500, hz: 820.0, slide: 0.76, noise: 1, sr: 0x04, gate: 3, len: 6, level: 0.9, ..BASE };
     const RAIL: Patch = Patch { wave: SAW, noise: 2, hz: 2400.0, slide: 0.8, sr: 0x0A, gate: 8, len: 45, cut: 2047, cut_step: -45, res: 10, level: 0.95, ..BASE };
-    const BEAM: Patch = Patch { pw: 0x200, pw_step: 140, hz: 180.0, arp: &[0, 7], gate: 9, len: 12, level: 0.32, ..BASE };
-    const SWARM: Patch = Patch { pw: 0x400, pw_step: 60, hz: 420.0, slide: 1.06, gate: 10, len: 22, level: 0.45, ..BASE };
-    const ARC: Patch = Patch { wave: NOISE, hz: 6000.0, slide: 0.97, gate: 6, len: 18, cut: 1800, cut_step: -60, res: 12, mode: BAND, level: 0.6, ..BASE };
-    const BOUNCE: Patch = Patch { wave: TRI, hz: 2600.0, slide: 0.97, gate: 2, len: 7, level: 0.35, ..BASE };
-    const HIT: Patch = Patch { wave: NOISE, hz: 3200.0, sr: 0x04, gate: 1, len: 5, level: 0.25, ..BASE };
-    const CRIT: Patch = Patch { hz: 1760.0, arp: &[0, 12], gate: 3, len: 8, level: 0.35, ..BASE };
+    const BEAM: Patch = Patch { pw: 0x200, pw_step: 140, hz: 180.0, arp: &[0, 7], gate: 9, len: 12, level: 0.75, ..BASE };
+    const SWARM: Patch = Patch { pw: 0x400, pw_step: 60, hz: 420.0, slide: 1.06, gate: 10, len: 22, level: 0.85, ..BASE };
+    const ARC: Patch = Patch { wave: NOISE, hz: 6000.0, slide: 0.97, gate: 6, len: 18, cut: 1800, cut_step: -60, res: 12, mode: BAND, level: 1.3, ..BASE };
+    const BOUNCE: Patch = Patch { wave: TRI, hz: 2600.0, slide: 0.97, gate: 2, len: 7, level: 0.25, ..BASE };
+    const HIT: Patch = Patch { wave: NOISE, hz: 3200.0, sr: 0x04, gate: 1, len: 5, level: 0.15, ..BASE };
+    const CRIT: Patch = Patch { hz: 1760.0, arp: &[0, 12], gate: 3, len: 8, level: 0.25, ..BASE };
     const KILL: Patch = Patch { wave: NOISE, hz: 1300.0, slide: 0.9, sr: 0x07, gate: 3, len: 25, cut: 1400, cut_step: -50, res: 4, level: 0.6, ..BASE };
     const BIG_KILL: Patch = Patch { wave: NOISE, hz: 600.0, slide: 0.95, sr: 0x0A, gate: 6, len: 70, cut: 1300, cut_step: -16, res: 8, level: 0.9, ..BASE };
     const EXPLODE: Patch = Patch { wave: NOISE, hz: 900.0, sr: 0x09, gate: 4, len: 45, cut: 1500, cut_step: -35, res: 5, level: 0.8, ..BASE };
@@ -113,13 +142,13 @@ pub fn patch(s: Sfx) -> &'static Patch {
     const UNLOCK: Patch = Patch { pw: 0x400, pw_step: 50, hz: 392.0, arp: &[0, 7, 12, 16, 19, 24, 28, 31, 36], arp_ticks: 2, sr: 0x89, gate: 40, len: 70, level: 0.55, ..BASE };
     const PICKUP: Patch = Patch { wave: TRI, hz: 1046.5, arp: &[0, 7, 12], arp_ticks: 2, gate: 6, len: 14, level: 0.45, ..BASE };
     const WAVE: Patch = Patch { wave: SAW, hz: 220.0, arp: &[0, 0, 0, 5, 5, 5, 7, 7, 7, 12], arp_ticks: 3, sr: 0x99, gate: 30, len: 55, cut: 500, cut_step: 30, res: 8, level: 0.55, ..BASE };
-    const ENEMY_SHOT: Patch = Patch { hz: 700.0, slide: 0.93, gate: 3, len: 9, level: 0.28, ..BASE };
+    const ENEMY_SHOT: Patch = Patch { hz: 700.0, slide: 0.93, gate: 3, len: 9, level: 0.2, ..BASE };
     const CHARGE: Patch = Patch { wave: SAW, hz: 110.0, slide: 1.05, sr: 0x86, gate: 20, len: 32, level: 0.5, ..BASE };
     const SWITCH: Patch = Patch { hz: 1200.0, arp: &[0, 5], gate: 2, len: 5, level: 0.28, ..BASE };
-    const ROCKET: Patch = Patch { wave: NOISE, hz: 900.0, ad: 0x20, sr: 0x08, gate: 10, len: 50, cut: 300, cut_step: 25, res: 4, mode: BAND, level: 0.7, ..BASE };
+    const ROCKET: Patch = Patch { wave: NOISE, hz: 900.0, ad: 0x20, sr: 0x08, gate: 10, len: 50, cut: 300, cut_step: 25, res: 4, mode: BAND, level: 1.1, ..BASE };
     const ROCKET_BLAST: Patch = Patch { wave: NOISE, hz: 520.0, slide: 0.97, sr: 0x0B, gate: 10, len: 90, cut: 2047, cut_step: -22, res: 11, level: 1.0, ..BASE };
-    const MINE_DROP: Patch = Patch { wave: TRI, hz: 220.0, slide: 0.9, gate: 3, len: 12, level: 0.55, ..BASE };
-    const MINE_BEEP: Patch = Patch { hz: 1975.5, gate: 2, len: 5, level: 0.28, ..BASE };
+    const MINE_DROP: Patch = Patch { wave: TRI, hz: 220.0, slide: 0.9, gate: 3, len: 12, level: 1.1, ..BASE };
+    const MINE_BEEP: Patch = Patch { hz: 1975.5, gate: 2, len: 5, level: 0.2, ..BASE };
     const MINE_BLAST: Patch = Patch { wave: NOISE, hz: 450.0, sr: 0x0B, gate: 8, len: 80, cut: 2000, cut_step: -25, res: 10, level: 1.0, ..BASE };
     const CORE_BLAST: Patch = Patch { wave: NOISE, hz: 320.0, slide: 0.98, sr: 0x0B, gate: 10, len: 90, cut: 1600, cut_step: -18, res: 13, level: 1.0, ..BASE };
     const CHAIN: Patch = Patch { wave: TRI, hz: 660.0, arp: &[0, 12], gate: 6, len: 15, level: 0.5, ..BASE };
@@ -187,6 +216,10 @@ fn semis(base: f32, n: f32) -> f32 {
 }
 
 // ---- the board: the chips and their drivers -------------------------------
+
+/// The busses' gains (see `sample`).
+const FX_BUS: f32 = 2.4;
+const MUSIC_BUS: f32 = 0.4;
 
 const LOOPS: usize = 0;
 const FX: [usize; 3] = [1, 2, 3];
@@ -261,7 +294,12 @@ impl Board {
 
     pub fn command(&mut self, cmd: Cmd) {
         match cmd {
-            Cmd::Play(s, shift) => self.play(patch(s), shift),
+            Cmd::Play(s, shift) => {
+                self.play(patch(s), shift);
+                for &p in layers(s) {
+                    self.play(p, shift);
+                }
+            }
             Cmd::Hum(on) => {
                 self.hum = on;
                 self.chips[LOOPS].set_control(0, if on { PULSE | GATE } else { PULSE });
@@ -333,15 +371,21 @@ impl Board {
         let Some(q) = &mut self.playing[c][v] else { return };
         let p = q.patch;
         let chip = &mut self.chips[FX[c]];
-        if q.tick >= p.len as u16 {
+        if q.tick < p.wait as u16 {
+            // a later layer waits, silent
+            q.tick += 1;
+            return;
+        }
+        let q_tick = q.tick - p.wait as u16;
+        if q_tick >= p.len as u16 {
             chip.set_control(v, p.wave);
-            if q.tick >= p.len as u16 + 40 || chip.quiet(v) {
+            if q_tick >= p.len as u16 + 40 || chip.quiet(v) {
                 self.playing[c][v] = None;
             }
             q_tick_up(&mut self.playing[c][v]);
             return;
         }
-        let step = if p.arp.is_empty() { 0.0 } else { p.arp[(q.tick as usize / p.arp_ticks.max(1) as usize) % p.arp.len()] as f32 };
+        let step = if p.arp.is_empty() { 0.0 } else { p.arp[(q_tick as usize / p.arp_ticks.max(1) as usize) % p.arp.len()] as f32 };
         chip.set_hz(v, semis(q.hz, step + q.shift));
         q.hz *= p.slide;
         chip.voices[v].pw = q.pw.clamp(0, 0xFFF) as u16;
@@ -350,8 +394,8 @@ impl Board {
             // a pulse width sweep bounces
             q.pw = q.pw.clamp(0x100, 0xF00);
         }
-        let wave = if (q.tick as u8) < p.noise { NOISE } else { p.wave };
-        let gate = if q.tick < p.gate as u16 { GATE } else { 0 };
+        let wave = if (q_tick as u8) < p.noise { NOISE } else { p.wave };
+        let gate = if q_tick < p.gate as u16 { GATE } else { 0 };
         chip.set_control(v, wave | gate);
         if p.cut > 0 {
             chip.route |= 1 << v;
@@ -427,7 +471,10 @@ impl Board {
         // a chip with every voice silent, or at volume 0, costs nothing
         let mut s = 0.0;
         for (i, c) in self.chips.iter_mut().enumerate() {
-            let gain = if i == MUSIC { self.music_gain * self.fade } else { self.fx_gain };
+            // the busses: a chip's voices are a third each of its output,
+            // so the effects (one or two voices a sound) are raised and
+            // the music (three voices at once) is lowered
+            let gain = if i == MUSIC { self.music_gain * self.fade * MUSIC_BUS } else { self.fx_gain * FX_BUS };
             if gain > 0.0 && !c.idle() {
                 #[cfg(test)]
                 if i == MUSIC {
@@ -436,7 +483,8 @@ impl Board {
                 s += c.sample() * gain;
             }
         }
-        (s * 0.7).clamp(-1.0, 1.0)
+        // a soft limit: loud moments round off instead of clipping
+        s / (1.0 + 0.6 * s.abs())
     }
 }
 
@@ -466,6 +514,7 @@ mod stream {
         volume: (u8, u8),
         track: Option<Option<u8>>,
         heat: u8,
+        seed: u32,
     }
 
     impl Audio {
@@ -490,7 +539,7 @@ mod stream {
                 })
                 .map_err(|e| eprintln!("game-hud: no sound: {e}"))
                 .ok()?;
-            Some(Audio { _stream: stream, _host: host, queue, hum: false, music: false, muted: false, volume: (80, 60), track: None, heat: 0 })
+            Some(Audio { _stream: stream, _host: host, queue, hum: false, music: false, muted: false, volume: (80, 60), track: None, heat: 0, seed: 0x2545_F491 })
         }
 
         /// Send what the game asked for since the last frame: the sounds,
@@ -532,7 +581,16 @@ mod stream {
                 *n = 0;
                 let s = Sfx::ALL[i];
                 // each link of a chain a step higher
-                let shift = if s == Sfx::Chain { game.chain.min(12) as f32 } else { 0.0 };
+                let shift = match s {
+                    Sfx::Chain => game.chain.min(12) as f32,
+                    // each shot a little higher or lower, so a burst does
+                    // not drone
+                    Sfx::Carbine | Sfx::Lmg | Sfx::Scatter | Sfx::Ricochet | Sfx::Swarm | Sfx::Rocket | Sfx::EnemyShot => {
+                        self.seed = self.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        ((self.seed >> 16) as f32 / 65536.0 - 0.5) * 1.2
+                    }
+                    _ => 0.0,
+                };
                 let _ = self.queue.push(Cmd::Play(s, shift));
             }
         }
@@ -702,6 +760,31 @@ mod tests {
         }
         let tail = run(&mut b, 3.0);
         assert!(tail[tail.len() - 4800..].iter().all(|s| s.abs() < 0.01), "all quiet again");
+    }
+
+    /// The mix at the default volumes (effects 80 %, music 60 %): each
+    /// weapon's loudness (the RMS of its first tenth of a second) against
+    /// the battle music's. Every weapon is heard over the music, and none
+    /// is much louder than the rest.
+    #[test]
+    fn every_weapon_sits_over_the_music() {
+        let rms = |x: &[f32]| (x.iter().map(|s| s * s).sum::<f32>() / x.len() as f32).sqrt();
+        let mut b = Board::new(RATE);
+        b.command(Cmd::Music(true));
+        b.command(Cmd::Track(Some(1)));
+        run(&mut b, 8.0);
+        let music = rms(&run(&mut b, 4.0));
+        let mut loud = Vec::new();
+        for s in [Sfx::Carbine, Sfx::Scatter, Sfx::Ricochet, Sfx::Rocket, Sfx::Lmg, Sfx::MineDrop, Sfx::Rail, Sfx::Beam, Sfx::Swarm, Sfx::Arc] {
+            let mut b = Board::new(RATE);
+            b.command(Cmd::Play(s, 0.0));
+            loud.push((s, rms(&run(&mut b, 0.1))));
+        }
+        eprintln!("music rms {music:.4}; weapons: {loud:?}");
+        for &(s, l) in &loud {
+            assert!(l > music, "{s:?} at {l:.4} is under the music ({music:.4})");
+            assert!(l < music * 4.0, "{s:?} at {l:.4} is far over the music ({music:.4})");
+        }
     }
 
     /// What a second of sound costs on this machine, with every chip busy:
