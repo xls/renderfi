@@ -28,7 +28,7 @@
   color: var(--rf-fg);
 }
 
-#hud { width: 100%; height: 100% }
+#hud { width: 100%; height: 100%; overflow: hidden }
 #scene { position: absolute; left: 0; top: 0; width: 100%; height: 100% }
 
 /* ---- shared parts ---- */
@@ -71,7 +71,7 @@
 }
 /* key hints: a key cap, then what it does */
 .hints { flex-direction: row; align-items: center; justify-content: center; gap: 0.4rem }
-.hints text { font-size: 0.66rem; color: var(--rf-dim); letter-spacing: 0.04em }
+.hints text { font-size: 0.66rem; color: var(--rf-dim); letter-spacing: 0.04em; white-space: nowrap }
 .hints .kbd { padding: 0 0.35rem; border-width: 1; border-color: #ffffff38; border-radius: 2; font-weight: bold; color: var(--rf-fg) }
 .hints .kbd.next { margin-left: 0.8rem }
 
@@ -188,7 +188,7 @@
 
 /* ---- the wave banner and the key help, under the compass ---- */
 
-.banner-layer { position: absolute; left: 0; right: 0; top: 24%; align-items: center; pointer-events: none }
+.banner-layer { position: absolute; left: 0; right: 0; top: 24%; align-items: center; justify-content: center; pointer-events: none }
 .banner { position: absolute; flex-direction: column; align-items: center; animation: banner 2.2s cubic-bezier(0.2, 0.8, 0.2, 1) forwards }
 .banner-eyebrow { font-size: 0.7rem; font-weight: bold; letter-spacing: 0.3em; text-transform: uppercase; color: var(--rf-accent) }
 .banner-title { font-size: 3rem; font-weight: bold; letter-spacing: 0.2em; text-transform: uppercase; color: var(--rf-fg) }
@@ -230,6 +230,9 @@
 .damage .shade { position: absolute; left: 2px; top: 2px; color: #000000b0 }
 .damage.crit text { font-size: 2rem; color: var(--crit) }
 .damage.crit .shade { color: #2a1600c0 }
+/* hits on a shield are blue, hits on armor amber */
+.damage.shield .value { color: #7cc4ff }
+.damage.armor .value { color: #e8c27a }
 .damage.crit { animation: crit-pop 1000ms cubic-bezier(0.2, 0.7, 0.3, 1) forwards }
 @keyframes damage-pop {
   0% { transform: translate(-50%, -50%) scale(0.5); opacity: 0 }
@@ -320,30 +323,135 @@ cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: 
 .ability.ready .key { border-color: var(--rf-accent); color: var(--rf-accent) }
 .ability-name { margin-top: 0.25rem; font-size: 0.56rem }
 
-/* ---- weapon and ammo, bottom right ---- */
+/* ---- weapon cards, bottom right ---- */
 
-.ammo { right: var(--safe); bottom: var(--safe); flex-direction: column; align-items: flex-end; gap: 0.3rem; min-width: 12rem }
-.ammo-count { flex-direction: row; align-items: baseline; gap: 0.45rem }
-.reserve { font-size: 1.05rem; font-weight: bold; font-variant-numeric: tabular-nums; color: var(--rf-dim) }
-.reserve::before { content: "/ "; color: #ffffff40 }
-.pips { flex-direction: row; gap: 0.12rem; margin-top: 0.15rem }
-.pip-ammo { width: 0.2rem; height: 0.65rem; background-color: #eef3f7d0 }
-.pip-ammo.spent { background-color: #ffffff18 }
-.pip-ammo.gone { display: none }
-.ammo.low .big { color: var(--rf-warn) }
-.ammo.low .pip-ammo { background-color: var(--rf-warn) }
-.ammo.low .pip-ammo.spent { background-color: #ffffff18 }
-.pip-ammo.gone { display: none }
-.reload { display: none; flex-direction: column; align-items: flex-end; gap: 0.2rem; width: 100% }
-.reload-text, .empty-text { font-size: 0.66rem; font-weight: bold; letter-spacing: 0.2em; text-transform: uppercase; color: var(--rf-warn) }
-.reload-bar { width: 100%; height: 0.22rem; background-color: #ffffff18 }
-.reload-fill { position: absolute; left: 0; top: 0; height: 100%; width: 0%; background-color: var(--rf-warn) }
-.ammo.reloading .reload { display: flex }
-.ammo.reloading .reload-text { animation: blink 0.6s ease-in-out infinite }
-.ammo.reloading .pips { display: none }
-.empty-text { display: none }
-.ammo.empty .empty-text { display: flex; animation: blink 0.6s ease-in-out infinite }
+/* One slanted card for each weapon slot, side by side and a little over
+   each other. The slant is a skewed face behind the card's content, so
+   the text stays upright. An empty card is only the frame; a weapon you
+   have is a small card (its code and its rounds); the weapon in hand is
+   a wide card (its name, rounds, reserve, and a bar for the magazine or
+   the reload). Size and look change with a short transition. */
+.cards { position: absolute; right: calc(var(--safe) + 0.5rem); bottom: var(--safe); flex-direction: row; align-items: flex-end; pointer-events: none }
+.card {
+  position: relative;
+  width: 1.4rem;
+  height: 3.3rem;
+  margin-left: -0.1rem;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0.3rem 0.45rem;
+  transition: width 220ms cubic-bezier(0.2, 0.8, 0.2, 1), height 220ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 220ms ease-out;
+}
+.card:first-child { margin-left: 0 }
+.card-face {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  transform: skewX(-14deg);
+  border-width: 1;
+  border-color: #a8e6ff22;
+  background-color: #0b121960;
+  transition: border-color 220ms ease-out, background-color 220ms ease-out;
+}
+/* the content is positioned too, so it paints over the face */
+.card-code, .card-name, .card-ammo, .card-bar { position: relative }
+.card-key { position: absolute; left: 0.5rem; top: 0.2rem; font-size: 0.55rem; font-weight: bold; font-variant-numeric: tabular-nums; color: var(--rf-dim) }
+.card-code { font-size: 0.66rem; font-weight: bold; letter-spacing: 0.06em; color: var(--rf-fg) }
+.card-ammo { flex-direction: row; align-items: baseline; gap: 0.3rem }
+.card-count { font-size: 0.66rem; font-weight: bold; font-variant-numeric: tabular-nums; color: #c4d0da }
+.card-name, .card-reserve, .card-bar, .card-state { display: none }
+.card.empty { opacity: 0.6 }
+.card.empty .card-key, .card.empty .card-code, .card.empty .card-ammo { display: none }
+.card.owned { width: 2.3rem }
+.card.owned .card-face, .card.active .card-face { border-color: #a8e6ff40; background-color: var(--rf-panel); background-gradient-to: var(--panel-end) }
+.card.owned.low .card-count { color: var(--rf-warn) }
+/* the weapon in hand */
+.card.active { width: 10rem; height: 4.3rem; z-index: 2; align-items: flex-start; padding: 0.35rem 0.9rem 0.45rem 1rem }
+.card.active .card-face { border-color: #5ce1e6a0; box-shadow: 0 5px 19px #00000070 }
+.card.active .card-face::before { content: ""; position: absolute; left: -1; top: -1; width: 1.4rem; height: 2; background-color: var(--rf-accent) }
+.card.active .card-key { left: auto; right: 0.7rem; color: var(--rf-accent) }
+.card.active .card-code { display: none }
+.card.active .card-name { display: flex; white-space: nowrap; font-size: 0.62rem; font-weight: bold; text-transform: uppercase; letter-spacing: 0.14em; color: var(--rf-dim); animation: card-in 260ms ease-out }
+.card.active .card-ammo { animation: card-in 260ms ease-out }
+.card.active .card-count { font-size: 1.9rem; line-height: 1; color: var(--rf-fg) }
+.card.active .card-reserve { display: flex; font-size: 0.9rem; font-weight: bold; font-variant-numeric: tabular-nums; color: var(--rf-dim) }
+.card.active .card-reserve::before { content: "/ "; color: #ffffff40 }
+.card.active .card-bar { display: flex; width: 100%; height: 0.2rem; margin-top: 0.25rem; background-color: #ffffff18 }
+.card-fill { position: absolute; left: 0; top: 0; height: 100%; width: 0%; background-color: #eef3f7d0 }
+.card.active.low .card-count { color: var(--rf-warn) }
+.card.active.low .card-fill { background-color: var(--rf-warn) }
+.card.active.reloading .card-fill { background-color: var(--rf-warn) }
+.card.active.reloading .card-state, .card.active.dry .card-state { display: flex; position: absolute; right: 0.9rem; bottom: 0.75rem; font-size: 0.58rem; font-weight: bold; letter-spacing: 0.2em; text-transform: uppercase; color: var(--rf-warn); animation: blink 0.6s ease-in-out infinite }
+/* a weapon just unlocked: its card lights up */
+.card.fresh .card-face { animation: card-fresh 1.4s ease-out }
+@keyframes card-in { from { transform: translateX(-8px) } to { transform: translateX(0px) } }
+@keyframes card-fresh {
+  0% { background-color: #ffc54d90; border-color: #ffc54d }
+  100% { background-color: #0b1219c8; border-color: #a8e6ff40 }
+}
 @keyframes blink { 0% { opacity: 1 } 50% { opacity: 0.3 } 100% { opacity: 1 } }
+
+/* the kind of damage: a short stripe at the card's foot, in its colour
+   (grey kinetic, amber armor-piercing, violet energy, red blast) */
+.card-type { position: absolute; left: 0.25rem; bottom: 0; width: 0.9rem; height: 0.18rem; transform: skewX(-14deg) }
+.card.empty .card-type { display: none }
+.card.active .card-type { left: 0.55rem; width: 2.2rem }
+.card-type.kinetic { background-color: #c4d0da }
+.card-type.piercing { background-color: #ffb03b }
+.card-type.energy { background-color: #c08cff }
+.card-type.blast { background-color: #ff6a3c }
+
+/* ---- the chain counter, under the compass ---- */
+
+.chain { position: absolute; left: 0; right: 0; top: 34%; flex-direction: row; justify-content: center; align-items: baseline; gap: 0.5rem; pointer-events: none; opacity: 0; transform: scale(0.8); transition: opacity 250ms ease-out, transform 250ms cubic-bezier(0.2, 0.8, 0.2, 1) }
+.chain.on { opacity: 1; transform: scale(1) }
+.chain-label { font-size: 0.8rem; font-weight: bold; letter-spacing: 0.3em; text-transform: uppercase; color: #ff9af4 }
+.chain-count { font-size: 2rem; font-weight: bold; font-variant-numeric: tabular-nums; color: #fff0ff }
+.chain.bump .chain-count { animation: chain-bump 260ms cubic-bezier(0.2, 0.8, 0.2, 1) }
+@keyframes chain-bump { from { transform: scale(1.5) } to { transform: scale(1) } }
+
+/* ---- the notice of a new level, above the abilities ---- */
+
+.notice-layer { position: absolute; left: 0; right: 0; bottom: calc(var(--safe) + 7rem); align-items: center; justify-content: center; pointer-events: none }
+.notice { position: absolute; bottom: 0; flex-direction: column; align-items: center; gap: 0.15rem; padding: 0.6rem 1.4rem; border-radius: var(--corner); border-width: 1; border-color: #ffc54d80; background-color: #0b1219e0; background-gradient-to: #060a10f0; box-shadow: 0 6px 22px #000000a0; animation: notice 3.2s cubic-bezier(0.2, 0.8, 0.2, 1) forwards }
+.notice::before { content: ""; position: absolute; left: -1; right: -1; top: -1; height: 2; background-color: var(--crit) }
+.notice-eyebrow { font-size: 0.62rem; font-weight: bold; letter-spacing: 0.24em; text-transform: uppercase; color: var(--crit) }
+.notice-title { font-size: 1.4rem; font-weight: bold; letter-spacing: 0.08em; color: var(--rf-fg) }
+.notice-hint { font-size: 0.66rem; color: var(--rf-dim) }
+@keyframes notice {
+  0% { transform: translateY(16px) scale(0.92); opacity: 0 }
+  10% { transform: translateY(0px) scale(1); opacity: 1 }
+  82% { transform: translateY(0px) scale(1); opacity: 1 }
+  100% { transform: translateY(-10px) scale(1); opacity: 0 }
+}
+
+/* ---- level and experience, the sound button, map marks ---- */
+
+.xp-bar { height: 0.18rem; margin-top: -0.2rem; background-color: #ffffff12 }
+.xp-fill { position: absolute; left: 0; top: 0; height: 100%; width: 0%; background-color: var(--rf-accent); transition: width 300ms ease-out }
+.goal.level .goal-meta { color: var(--rf-accent); font-weight: bold }
+
+.sound { flex-direction: row; align-items: center; gap: 0.35rem; padding: 0.15rem 0.5rem; border-radius: var(--corner); background-color: #0b1219b0; cursor: pointer; pointer-events: auto }
+.sound text { pointer-events: none }
+.sound .kbd { padding: 0 0.3rem; border-width: 1; border-color: #ffffff38; border-radius: 2; font-size: 0.6rem; font-weight: bold; color: var(--rf-fg) }
+.sound-text { font-size: 0.6rem; font-weight: bold; letter-spacing: 0.14em; text-transform: uppercase; color: var(--rf-accent) }
+.sound.muted .sound-text { color: var(--rf-warn) }
+.sound:hover .kbd { border-color: var(--rf-accent) }
+
+/* pickups and mines on the minimap: their own shapes and colours, apart
+   from the round red enemy dots */
+.map-mark { position: absolute; width: 0; height: 0 }
+.map-mark::before { content: ""; position: absolute; left: -0.17rem; top: -0.17rem; width: 0.34rem; height: 0.34rem; transform: rotate(45deg) }
+.map-mark.off { display: none }
+.map-mark.ammo::before { transform: none; border-radius: 1; background-color: #ffd34d }
+.map-mark.medkit::before { background-color: #ff5a52; border-width: 1; border-color: #ffffff }
+.map-mark.cell::before { background-color: #5ce1e6 }
+.map-mark.charge::before { background-color: #b46cff }
+.map-mark.gun::before { left: -0.24rem; top: -0.24rem; width: 0.48rem; height: 0.48rem; background-color: #ffb03b }
+.map-mark.mine::before { transform: none; left: -0.22rem; top: -0.22rem; width: 0.44rem; height: 0.44rem; border-radius: 0.22rem; border-width: 1.5; border-color: #ffc54d }
 
 /* ---- overlays: the pause menu and the inventory ---- */
 
@@ -438,6 +546,75 @@ cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: 
 .new-best { display: none; margin-bottom: 0.6rem; font-size: 0.8rem; font-weight: bold; letter-spacing: 0.18em; text-transform: uppercase; color: var(--crit) }
 .over.new .new-best { display: flex }
 .over .menu-title { color: var(--rf-warn) }
+
+/* the volumes in the pause menu: a name, minus, a bar, plus, percent */
+.item.volume { align-items: center; gap: 0.5rem; padding-top: 0.45rem; padding-bottom: 0.45rem }
+.volume-name { flex-grow: 1 }
+.volume-button { width: 1.5rem; height: 1.3rem; align-items: center; justify-content: center; border-radius: 2; border-width: 1; border-color: #ffffff30; background-color: #0b1219e0; cursor: pointer }
+.volume-button:hover { border-color: var(--rf-accent) }
+.volume-button text { pointer-events: none; transform: none }
+.item.volume.focused .volume-button text { transform: none }
+.volume-bar { width: 5rem; height: 0.4rem; background-color: #ffffff14 }
+/* the name keeps its room, and the focus does not move it into the
+   minus button */
+.item .volume-name { margin-right: 0.3rem }
+.item.volume.focused .volume-name { transform: none }
+.volume-fill { position: absolute; left: 0; top: 0; height: 100%; width: 80%; background-color: var(--rf-accent); transition: width 120ms ease-out }
+.item .volume-value { width: 2.8rem; text-align: right; font-variant-numeric: tabular-nums; color: var(--rf-fg) }
+.item.volume.focused .volume-value { transform: none }
+
+/* the title screen */
+.title { cursor: pointer; background-color: #02050ae0 }
+.title-menu { width: 38rem; align-items: center }
+.title-name { font-size: 4.4rem; letter-spacing: 0.4em; margin-bottom: 0.4rem; color: var(--rf-fg) }
+.title-tag { font-size: 0.9rem; color: #c4d0da }
+.title-start { margin-top: 1.6rem; font-size: 0.8rem; font-weight: bold; letter-spacing: 0.24em; text-transform: uppercase; color: var(--rf-accent); animation: blink 1.2s ease-in-out infinite }
+.title-menu .hints { margin-top: 1.4rem; justify-content: center }
+
+/* the tuning panel: a scrolling list of rows, one for each number */
+.tune { width: 30rem; flex-direction: column; gap: 0.6rem; padding: 1rem 1.1rem; animation: rise-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) }
+.tune-list { height: 26rem; overflow-y: auto; flex-direction: column; gap: 0.15rem; padding-right: 0.4rem }
+.tune-group { margin-top: 0.6rem; margin-bottom: 0.1rem; font-size: 0.62rem; font-weight: bold; letter-spacing: 0.18em; text-transform: uppercase; color: var(--rf-accent) }
+.tune-row { flex-shrink: 0; flex-direction: row; align-items: center; gap: 0.4rem; padding: 0.15rem 0.4rem; border-radius: var(--corner); border-width: 1; border-color: transparent }
+.tune-row.selected { border-color: #5ce1e680; background-color: var(--accent-soft) }
+.tune-label { flex-grow: 1; font-size: 0.76rem; color: #c4d0da }
+/* the number fields (rf-widgets' number-field) in the HUD's look: a
+   dark slab with a thin line, the number in the HUD's font, an accent
+   line while it is dragged or typed, and slim arrows; drag scrubs, a
+   click types */
+.tune-row number-field {
+  width: 7.5rem;
+  height: 1.45rem;
+  border-radius: 2;
+  border-width: 1;
+  border-color: #ffffff26;
+  background-color: #070c12e0;
+  font-family: sans;
+  font-size: 0.8rem;
+  font-weight: bold;
+  color: var(--rf-fg);
+  --rf-field: #070c12e0;
+  --rf-button: #ffffff14;
+  --rf-button-hover: #5ce1e640;
+  --rf-muted: var(--rf-dim);
+  --rf-accent: #5ce1e6;
+}
+.tune-row number-field:hover { background-color: #0d1822f0; border-color: #5ce1e660 }
+.tune-row number-field:focus, .tune-row number-field.editing { border-color: var(--rf-accent); background-color: #0b1620 }
+.tune-row number-value { justify-content: center }
+.tune-row number-arrow { width: 1rem; color: var(--rf-dim) }
+.tune-row.changed number-field { color: var(--crit); border-color: #ffc54d55 }
+.tune-row.changed .tune-label { color: var(--rf-fg) }
+/* a damage type: a button that goes round the four kinds */
+.tune-type { width: 7.5rem; height: 1.45rem; align-items: center; justify-content: center; border-radius: 2; border-width: 1; border-color: #ffffff26; background-color: #070c12e0; cursor: pointer }
+.tune-type:hover { border-color: var(--rf-accent) }
+.tune-type-name { font-size: 0.74rem; font-weight: bold; letter-spacing: 0.1em; text-transform: uppercase; color: var(--rf-fg); pointer-events: none }
+.tune-row.changed .tune-type-name { color: var(--crit) }
+.tune-foot { flex-direction: row; gap: 0.4rem }
+.tune-action { flex-grow: 1; padding: 0.45rem 0.7rem; justify-content: center }
+.tune-action text { font-size: 0.7rem }
+.tune-file { font-size: 0.64rem; color: var(--rf-dim); white-space: nowrap }
+.tune .hints { justify-content: flex-start }
 
 /* less motion when the user asked for it: no animations or transitions */
 #hud.calm * { transition: none; animation: none }
