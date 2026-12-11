@@ -771,8 +771,9 @@ impl DisplayList {
         }
     }
     /// A sheet of glass over what is drawn so far (see [`Cmd::Glass`]).
+    /// Without the `liquid-glass` feature it adds nothing.
     pub fn glass(&mut self, glass: Glass) {
-        if !glass.bounds().is_empty() {
+        if cfg!(feature = "liquid-glass") && !glass.bounds().is_empty() {
             self.cmds.push(Cmd::Glass(Box::new(glass)));
         }
     }

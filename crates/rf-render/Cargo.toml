@@ -18,6 +18,11 @@ cpu-renderer = ["dep:fatmap-sys"]
 # it a graph does nothing. renderfi turns it on with its feature
 # `svg-filters` (a default).
 svg-filters = []
+# The glass material (`Cmd::Glass`, CSS `material: liquid-glass`): its
+# passes on the CPU and the GPU. Without it `DisplayList::glass` adds
+# nothing. renderfi turns it on with its feature `liquid-glass` (a
+# default).
+liquid-glass = []
 
 [dependencies]
 rf-util = { path = "../rf-util" }
@@ -34,7 +39,7 @@ fatmap-sys = { path = "../fatmap-sys", optional = true }
 
 [dev-dependencies]
 # The tests draw with the CPU renderer.
-rf-render = { path = ".", features = ["cpu-renderer", "svg-filters"] }
+rf-render = { path = ".", features = ["cpu-renderer", "svg-filters", "liquid-glass"] }
 # The tests use every text and image feature.
 rf-text = { path = "../rf-text" }
 rf-image = { path = "../rf-image" }

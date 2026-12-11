@@ -5016,6 +5016,12 @@ fn effects(set: &[(Atom, &Value)], warnings: &mut Vec<String>) -> Option<Box<Nod
             }
         };
         match *name {
+            // (without the feature the glass is not in the program)
+            name if !cfg!(feature = "liquid-glass") && is_glass(name) => {
+                if name == a::MATERIAL && matches!(value, Value::Atom(x) if *x == a::LIQUID_GLASS) {
+                    read(Err("material: liquid-glass needs the renderfi feature 'liquid-glass', which this build leaves out".into()));
+                }
+            }
             a::FILTER => read(FilterList::parse_as("filter", text).map(|l| e.filter = l)),
             a::BACKDROP_FILTER => read(FilterList::parse_as("backdrop-filter", text).map(|l| e.backdrop = l)),
             a::CLIP_PATH => read(ClipPath::parse(text).map(|c| e.clip_path = c)),

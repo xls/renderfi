@@ -658,7 +658,7 @@ impl<D: Device> GpuRenderer<D> {
     /// since the last call (`Glass::stats`, see `crate::glass::stats`),
     /// oldest first. Asks the device which frames are done; does not wait.
     pub fn take_glass_stats(&mut self) -> Vec<crate::GlassStats> {
-        if self.glass_keys.is_empty() {
+        if !cfg!(feature = "liquid-glass") || self.glass_keys.is_empty() {
             return Vec::new();
         }
         let done: [bool; FRAMES_IN_FLIGHT] = std::array::from_fn(|slot| self.device.slot_done(slot));
@@ -670,7 +670,7 @@ impl<D: Device> GpuRenderer<D> {
     /// A frame that measures glass is on the GPU: its numbers come with
     /// [`take_glass_stats`](Self::take_glass_stats) once it is done.
     pub fn glass_stats_pending(&self) -> bool {
-        !self.glass_keys.is_empty()
+        cfg!(feature = "liquid-glass") && !self.glass_keys.is_empty()
     }
 
     /// The numbers of the finished glass reads: two texels each, the mean

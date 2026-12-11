@@ -1021,7 +1021,12 @@ impl Builder {
                 }
                 Cmd::PopLayer => {}
                 Cmd::Backdrop { rect, radii, filter, cache } => self.backdrop(rect, radii, filter, *cache, off, fonts, scale),
-                Cmd::Glass(glass) => self.glass(glass, off, fonts, scale),
+                // (without the feature there is no glass: `DisplayList::glass`)
+                Cmd::Glass(glass) => {
+                    if cfg!(feature = "liquid-glass") {
+                        self.glass(glass, off, fonts, scale);
+                    }
+                }
                 Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating, cut } => self.open_3d(matrix, *flatten, *backface_hidden, *animating, cut.as_deref(), off, scale),
                 Cmd::PopClip => {
                     if self.clip_stack.len() > 1 {

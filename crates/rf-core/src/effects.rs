@@ -1249,13 +1249,21 @@ impl NodeEffects {
         *self == NodeEffects { will_change: self.will_change, will_change_block: self.will_change_block, ..Default::default() }
     }
 
-    /// The node has the glass material (`material: liquid-glass`).
+    /// The node has the glass material (`material: liquid-glass`). Always
+    /// `None` without the `liquid-glass` feature.
     pub fn glass_on(&self) -> Option<&GlassStyle> {
+        if !cfg!(feature = "liquid-glass") {
+            return None;
+        }
         self.glass.as_deref().filter(|g| g.on)
     }
 
-    /// The reach of a glass group (`glass-merge` on a container).
+    /// The reach of a glass group (`glass-merge` on a container). Always
+    /// `None` without the `liquid-glass` feature.
     pub fn glass_merge(&self) -> Option<f32> {
+        if !cfg!(feature = "liquid-glass") {
+            return None;
+        }
         self.glass.as_deref().and_then(|g| g.merge)
     }
 

@@ -15,7 +15,7 @@ rf-trace = { path = "../rf-trace" }
 
 [dev-dependencies]
 # The tests compare with the CPU renderer's pictures (rf-render and renderfi).
-rf-render = { path = "../rf-render", features = ["cpu-renderer", "svg-filters"] }
+rf-render = { path = "../rf-render", features = ["cpu-renderer", "svg-filters", "liquid-glass"] }
 rf-widgets = { path = "../rf-widgets" }
 rf-nodegraph = { path = "../rf-nodegraph" }
 renderfi = { path = "../renderfi", features = ["cpu-renderer"] }

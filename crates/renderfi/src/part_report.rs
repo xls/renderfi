@@ -19,6 +19,8 @@
 //! and the sheets of the other widget crates. Their rules are never notes.
 //!
 //! With the report off this costs one check of an `Option` per update.
+//! The report is a tool: without the `inspect` feature it stays off and its
+//! code is not in the program.
 
 use crate::frame::{El, ElEnv};
 use crate::{NodeId, Ui, atoms};
@@ -108,8 +110,9 @@ impl Ui {
     /// `part_report.rs` and the porting guide, "Page rules and widget
     /// parts"). `RF_PART_REPORT=1` turns it on for every `Ui`. Turning it
     /// off forgets the notes. With it off, normal apps pay nothing.
+    /// Without the `inspect` feature the report stays off.
     pub fn set_part_reach_report(&mut self, on: bool) {
-        match on {
+        match on && cfg!(feature = "inspect") {
             true if self.part_report.is_none() => {
                 self.part_report = Some(Box::default());
                 // (the parts styled before count too)

@@ -248,7 +248,7 @@ impl Ui {
     /// `input`, `textarea`, `select` or a widget made of one, in a page
     /// with the preset): false for any other node.
     pub fn set_custom_validity(&mut self, node: NodeId, info: &CustomValidity) -> bool {
-        if self.html.as_ref().and_then(|h| h.own_form).is_none() || !self.html_validated(node) {
+        if !self.html_preset() || self.html.as_ref().and_then(|h| h.own_form).is_none() || !self.html_validated(node) {
             return false;
         }
         let Some(h) = self.html.as_mut() else { return false };

@@ -239,15 +239,16 @@ renderer (fatmap), the developer tools or the screen reader bridge.
 | `system-fonts` | the fonts installed on the system, for fallback and `font-family` names |
 | `components` | markup components: `<component>`, `<link rel="component">`, `load_components` |
 | `sandbox` | documents that are not trusted: `load_document` and its policies |
-| `html-preset` | the HTML preset: `div`, `p`, `ul` and friends as elements |
+| `html-preset` | the HTML preset: `div`, `p`, `ul` and friends as elements, and its forms, links, details and dialogs with their input code (`:valid`, `pattern`, submit) |
 | `contenteditable` | rich text editing in place: `contenteditable`, `Ui::text_edit`, the Selection API of editable content ([rich-text.md](rich-text.md)); without it `contenteditable` does nothing |
 | `observers` | resize and intersection observers ([observers.md](observers.md)): `Ui::create_observer`, `on-resize`, `on-intersect`, `in-view`, `content-width`, `content-height`, and `loading="lazy"` images. Without it `create_observer` fails with an error that names the feature, the markup properties do nothing and lazy images load at once. The C library always has it |
 | `virtual-lists` | virtual lists ([virtual-lists.md](virtual-lists.md)): a `<repeat>` with `item-size`, `estimate-size` or `virtual` builds only the rows in view. Without it such a repeat builds every row, and `scroll_to_index` and `virtual_range` find no virtual repeat. The C library always has it |
-| `inspect` | source positions of nodes and rules for the inspector and the layout editor |
-| `accessibility` | the accessibility tree for screen readers (`accessibility_tree`) |
+| `inspect` | source positions of nodes and rules for the inspector and the layout editor, and the part report (`set_part_reach_report`, `RF_PART_REPORT`); without it the part report stays off |
+| `accessibility` | the accessibility tree for screen readers (`accessibility_tree`) and their requests (`Input::Access`); without it a request does nothing |
 | `animations` | CSS `transition` and `animation`, and view transitions; without them style changes jump, and `start_view_transition` makes its change with no motion |
 | `motion-path` | CSS motion paths: `offset-path`, `offset-distance`, `offset-rotate`, `offset-anchor` and `offset-position` ([Motion path](css.md#motion-path)); without it they give a warning and nothing moves along a path. The C library always has it |
 | `svg-filters` | SVG filters on nodes: `filter: url(#id)` and `backdrop-filter: url(#id)` ([Effects](css.md#effects)): the filter graphs on the CPU and the GPU, their shader, and the reading of `<filter>` elements (about 0.13 MB). Without it a `url()` filter is left out of the list and the node is drawn without it. The filter functions (`blur()`, `drop-shadow()` ...) are always in |
+| `liquid-glass` | the glass material: `material: liquid-glass` and the `glass-*` properties ([Liquid glass](css.md#liquid-glass)), used by the Liquid Glass skin of rf-widgets. Without it `material: liquid-glass` gives a warning and the node is drawn without the glass. The glass code of the GPU shader stays in |
 | `images` | all image decoders below |
 | `intl` | locale formatting like JavaScript's `Intl` (rf-intl): `formatNumber`, `formatDate`, `relativeTime`, `plural`, `formatList` in expressions and the plural rules of language tables, in English. Without it the functions write plain numbers and dates ([locale-formatting.md](locale-formatting.md)) |
 | `intl-locales` | `intl` with the tables of 34 locales (about 360 KB of text) |

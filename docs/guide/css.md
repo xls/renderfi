@@ -2457,7 +2457,7 @@ SVG filters are the Cargo feature `svg-filters`, on by default; a slim build wit
 
 #### Liquid glass
 
-**`material: liquid-glass`** makes the node's rounded box a sheet of thick glass over what is drawn behind it. This is the look of Apple's Liquid Glass. `material` and the `glass-` properties are properties of renderfi: the web has no standard for them, and a browser ignores them (see "From a web demo" below).
+**`material: liquid-glass`** makes the node's rounded box a sheet of thick glass over what is drawn behind it. This is the look of Apple's Liquid Glass. `material` and the `glass-` properties are properties of renderfi: the web has no standard for them, and a browser ignores them (see "From a web demo" below). The glass is the Cargo feature `liquid-glass`, on by default; in a slim build without it `material: liquid-glass` gives a warning and the node is drawn without the glass ([Slim builds](slim-builds.md)).
 
 The glass is computed on the GPU from the shape itself, in the same draw as the node. There is no displacement picture and no SVG filter. For each pixel the renderer knows the distance to the edge of the box and the direction of the edge. From these two numbers it knows the surface of the glass there: the glass is a slab with a flat top and a curved rim (the bezel). `glass-edge` is the width of the rim, `glass-thickness` the height of the glass, and `glass-profile` the shape of the rim in a cut through the glass. From the surface it makes:
 

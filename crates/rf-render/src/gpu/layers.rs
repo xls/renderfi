@@ -929,7 +929,7 @@ impl Builder {
     /// copies back (see `glass.rs`). Each reads a kept backdrop, so the
     /// pass can run after all others. No pass when no glass asks.
     fn measure_glass(&mut self) {
-        if self.fx.stats.is_empty() {
+        if !cfg!(feature = "liquid-glass") || self.fx.stats.is_empty() {
             return;
         }
         let Some(slot) = self.fx.pool.acquire(self.fx.stats.len() as u32, 1) else { return };

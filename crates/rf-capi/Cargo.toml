@@ -19,6 +19,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 default = [
     "widgets", "code-editor", "lsp", "tools", "accessibility", "sandbox", "components", "default-fonts", "bidi",
     "color-emoji", "system-fonts", "hyphenation", "html-preset", "inspect", "animations", "images", "net", "store", "node-graph", "router", "intl", "contenteditable", "svg-filters",
+    "liquid-glass",
 ]
 # The CPU renderer (fatmap): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the
 # CPU fallback of windows and the CPU path of rfSetTargetScene.
@@ -65,6 +66,7 @@ hyphenation = ["renderfi/hyphenation"]
 html-preset = ["renderfi/html-preset"]
 contenteditable = ["renderfi/contenteditable"]
 svg-filters = ["renderfi/svg-filters"]
+liquid-glass = ["renderfi/liquid-glass"]
 inspect = ["renderfi/inspect"]
 animations = ["renderfi/animations"]
 images = ["renderfi/images"]

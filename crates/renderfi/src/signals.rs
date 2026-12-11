@@ -1325,7 +1325,7 @@ impl Ui {
             self.sync_show(node);
         } else if prop == atoms::PASSWORD {
             self.secret_text(node);
-        } else if self.html.as_ref().is_some_and(|h| h.type_attr == prop) {
+        } else if self.html_preset() && self.html.as_ref().is_some_and(|h| h.type_attr == prop) {
             self.html_input_type_changed(node);
         }
         self.sync_component(node); // (one map lookup when there are components)

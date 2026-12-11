@@ -109,7 +109,7 @@ impl Ui {
         }
         match root {
             Some(root) if errors.is_empty() => {
-                if self.html.is_some() {
+                if self.html_preset() {
                     self.html_page_built(); // what needs the whole page: datalists (html_elements.rs)
                 }
                 self.markup_sheets(sheet_name(root), doc.stylesheets.clone(), file, root);
@@ -283,7 +283,7 @@ impl Ui {
         }
         // (the HTML preset makes some inputs widgets of rf-widgets, html.rs)
         let mut placeholder = None;
-        let made = match self.html.is_some().then(|| self.html_type(tag, attrs)).transpose() {
+        let made = match self.html_preset().then(|| self.html_type(tag, attrs)).transpose() {
             Ok(t) => t.flatten().unwrap_or(tag.as_str()),
             // an HTML page without the widgets loads: the control is a
             // text field (an input) or an inline element, with a warning

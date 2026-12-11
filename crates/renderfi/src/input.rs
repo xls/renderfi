@@ -184,7 +184,8 @@ pub enum Input {
     Paste { text: Option<String>, html: Option<String> },
     /// A screen reader's request: press, focus, a new text or value, a
     /// selection, copy and paste... (see the `access_request` module). Its
-    /// actions come as those of a click or a key do.
+    /// actions come as those of a click or a key do. Without the
+    /// `accessibility` feature it does nothing.
     Access(crate::AccessRequest),
     /// The system took the pointer (an OS drag started, a touch was
     /// cancelled). Ends a press without a click, a text selection drag, a
@@ -478,7 +479,7 @@ impl Ui {
         self.check_composition();
         self.sync_two_way(); // `{bind path}`: what the user changed is in the signal before the actions (signals.rs)
         self.route_component_actions(&mut out); // `@name` actions of components (component.rs)
-        if self.html.is_some() {
+        if self.html_preset() {
             self.rich_filter_actions(&mut out); // links in editable content are not followed (rich/)
             self.html_actions(&mut out); // links, details, dialogs and forms of the HTML preset (html_forms.rs)
         }
@@ -660,7 +661,7 @@ impl Ui {
                     {
                         // a click: released over the pressed node or one of its children
                         self.bubble(p, atoms::ON_CLICK, "click", (x, y), &mut actions);
-                        if self.html.is_some() {
+                        if self.html_preset() {
                             self.html_label_click(t, &mut actions); // a label works its control (html_forms.rs)
                         }
                         let now = self.now();
@@ -711,7 +712,7 @@ impl Ui {
                 self.copy_plain_text();
             }
             // the HTML preset: Enter clicks a focused button or link, Space a button (html_forms.rs)
-            Input::Key { key, pressed: true, mods } if self.html.is_some() && self.html_activates(&key, mods).is_some() => {
+            Input::Key { key, pressed: true, mods } if self.html_preset() && self.html_activates(&key, mods).is_some() => {
                 if let Some(f) = self.html_activates(&key, mods) {
                     actions.extend(self.activate(f));
                 }
@@ -746,8 +747,13 @@ impl Ui {
             // (clipboard.rs; the hooks see it there, as a paste)
             Input::Paste { text: None, html: None } => {}
             Input::Paste { text, html } => actions.extend(self.paste(text.as_deref(), html.as_deref())),
-            // (access_request.rs)
-            Input::Access(request) => actions.extend(self.access_request(request)),
+            // (access_request.rs; without the `accessibility` feature there
+            // is no tree a screen reader could name a node from)
+            Input::Access(request) => {
+                if cfg!(feature = "accessibility") {
+                    actions.extend(self.access_request(request));
+                }
+            }
             Input::PointerCancel => self.pointer_cancel(&mut actions),
             Input::DropEnter { x, y, mimes } => {
                 self.input.last_drop = None;
@@ -1114,7 +1120,7 @@ impl Ui {
         }
         let mut out = std::mem::take(&mut self.input.pending);
         self.bubble(node, atoms::ON_CLICK, "click", center, &mut out);
-        if self.html.is_some() {
+        if self.html_preset() {
             self.html_actions(&mut out); // (html_forms.rs)
         }
         self.autofill_note(&out); // (autofill.rs)

@@ -16,3 +16,8 @@ rf-svg = { path = "../rf-svg" }
 # Motion paths: `offset-path` and the other `offset-*` properties. Without
 # it they give a warning and the node does not move.
 motion-path = []
+# The glass material: `material: liquid-glass` and the `glass-*`
+# properties (renderfi's own, not of the web). Without it
+# `material: liquid-glass` gives a warning, the `glass-*` properties do
+# nothing and no node is drawn as glass.
+liquid-glass = []

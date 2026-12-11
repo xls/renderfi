@@ -377,6 +377,10 @@ impl Ui {
     /// form. For a widget that takes Enter itself (a number input of a
     /// page): it calls this when its Enter has taken the typed value.
     pub fn implicit_submit(&mut self, field: NodeId) -> Option<Action> {
+        // (without the HTML preset there is no such form)
+        if !self.html_preset() {
+            return None;
+        }
         let (x, y) = self.layout(field).map_or((0.0, 0.0), |l| (l.rect.x, l.rect.y));
         let a = Action { name: SUBMIT.into(), event: "submit", node: field, target: field, x, y, key: Some(crate::Key::Enter), ..Default::default() };
         self.html_submit(&a).flatten()

@@ -12,6 +12,7 @@ description = "renderfi: GPU-first retained UI engine (milestone 1: CPU backend 
 default = [
     "default-fonts", "bidi", "color-emoji", "system-fonts", "hyphenation", "components", "sandbox", "html-preset", "inspect",
     "accessibility", "animations", "motion-path", "images", "intl-locales", "contenteditable", "observers", "virtual-lists", "svg-filters",
+    "liquid-glass",
 ]
 # The CPU renderer (fatmap): `Ui::render`, `render_to_png`, `render_into`,
 # `FatmapRenderer` and the CPU 3D renderer. Without it fatmap (C code) is
@@ -57,11 +58,13 @@ observers = []
 # builds only the rows in view (`Ui::scroll_to_index`, `virtual_range`).
 # Without it such a repeat builds every row.
 virtual-lists = []
-# What tools read: source positions of nodes and rules, live style edits.
-# Without it the inspect API gives no source positions.
+# What tools read: source positions of nodes and rules, live style edits,
+# the part report (`set_part_reach_report`, `RF_PART_REPORT`). Without it
+# the inspect API gives no source positions and the part report stays off.
 inspect = []
-# Snapshots for screen readers (`access_tree` and friends; rf-access).
-# Without it the snapshot is empty.
+# Snapshots for screen readers (`access_tree` and friends; rf-access) and
+# their requests (`Input::Access`). Without it the snapshot is empty and a
+# request does nothing.
 accessibility = []
 # CSS `transition` and `animation`. Without them style changes jump.
 animations = []
@@ -70,6 +73,11 @@ animations = []
 # `<filter>` elements). Without it a `url()` filter is left out of the
 # list and the node is drawn without it.
 svg-filters = ["rf-render/svg-filters"]
+# The glass material: `material: liquid-glass` and the `glass-*`
+# properties (renderfi's own, not of the web; the Liquid Glass skin of
+# rf-widgets uses them). Without it `material: liquid-glass` gives a
+# warning and the node is drawn without the glass.
+liquid-glass = ["rf-core/liquid-glass", "rf-render/liquid-glass"]
 # CSS motion paths: `offset-path`, `offset-distance`, `offset-rotate`,
 # `offset-anchor`, `offset-position`. Without it they give a warning and
 # the node does not move along a path.

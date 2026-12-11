@@ -218,6 +218,7 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("animations", cfg!(feature = "animations")),
     ("motion-path", cfg!(feature = "motion-path")),
     ("svg-filters", cfg!(feature = "svg-filters")),
+    ("liquid-glass", cfg!(feature = "liquid-glass")),
     ("intl", cfg!(feature = "intl")),
     ("intl-locales", cfg!(feature = "intl-locales")),
 ];
@@ -510,7 +511,7 @@ impl Ui {
             missing_elements: HashMap::new(),
             type_hooks: HashMap::new(),
             memory_log: memory::MemoryLog::from_env(),
-            part_report: rf_util::env::on("RF_PART_REPORT").then(Box::default),
+            part_report: (cfg!(feature = "inspect") && rf_util::env::on("RF_PART_REPORT")).then(Box::default),
             part_report_due: true,
             part_report_checks: 0,
             hooks: hook::Hooks::default(),
@@ -1752,7 +1753,7 @@ impl Ui {
         { rf_trace::zone!("ui.apply.native"); self.native_sync(); } // native widgets (native.rs): new nodes, changed properties, frames
         { rf_trace::zone!("ui.apply.rich"); self.rich_sync(); } // editable nodes (rich/): new ones, markup set by the app
         { rf_trace::zone!("ui.apply.hooks"); self.run_type_hooks(); } // new nodes of types with a hook: before they are styled
-        if self.html.is_some() {
+        if self.html_preset() {
             { rf_trace::zone!("ui.apply.html_tables"); self.html_tables(); } // the places of table cells (html.rs)
             { rf_trace::zone!("ui.apply.html_validity"); self.html_validity(); } // :valid and :invalid of the page's fields (html_validity.rs)
         }
@@ -1802,7 +1803,7 @@ impl Ui {
         // (anchored nodes that try other places: did their anchors scroll? anchor_pos.rs)
         self.frame.anchors_scrolled(&self.ctx, &self.input.scroll);
         let stats = self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height);
-        if self.part_report.is_some() && (stats.styled > 0 || self.part_report_due) {
+        if cfg!(feature = "inspect") && self.part_report.is_some() && (stats.styled > 0 || self.part_report_due) {
             self.part_report_pass(); // page rules that reach widget parts (part_report.rs)
         }
         // a new layout: scroll offsets past the end of shorter content

@@ -413,7 +413,7 @@ impl Ui {
         let label_node = self
             .own_string(node, atoms::LABELLED_BY)
             .and_then(|id| self.find(&id))
-            .or_else(|| self.html.as_ref().and_then(|_| self.html_label_for(node)))
+            .or_else(|| self.html_preset().then(|| self.html_label_for(node)).flatten())
             .or_else(|| value.as_ref().and_then(|_| self.labelling_sibling(node)));
         if let Some(l) = label_node {
             relations.push((Relation::LabelledBy, l));

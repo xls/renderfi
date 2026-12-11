@@ -335,6 +335,9 @@ impl FrameState {
     pub(crate) fn step_glass(&mut self, ctx: &Context, now: f64, reduced: bool) {
         self.glass_now = now;
         self.glass_reduced = reduced;
+        if !cfg!(feature = "liquid-glass") {
+            return;
+        }
         if !self.glows.get_mut().is_empty() {
             self.step_glows(ctx, now);
         }
@@ -417,6 +420,9 @@ impl crate::Ui {
     /// numbers of a glass, `prepare_frame` gives guessed ones (from the
     /// display list), so its first frame already looks as it settles.
     pub fn set_glass_stats(&mut self, stats: &[rf_render::GlassStats]) {
+        if !cfg!(feature = "liquid-glass") {
+            return;
+        }
         let now = self.now();
         for (id, dark) in self.frame.glass_seen(stats, now) {
             if self.ctx.get_set(id, rf_core::atoms::GLASS_DARK).is_some_and(|v| *v == rf_core::Value::Bool(dark)) || (!dark && self.ctx.get_set(id, rf_core::atoms::GLASS_DARK).is_none()) {
