@@ -312,8 +312,7 @@ fn a_button_text_is_centered_with_its_icon_in_every_skin() {
 /// A button whose text wraps grows with it, as a browser's button does
 /// (its height is its content): its lines stay in its box, none cut at
 /// its border. In a tall row it keeps the skin's height and does not
-/// stretch to the row. (Liquid Glass sets a fixed height of its own on
-/// top of Harbor: not yet.)
+/// stretch to the row.
 #[test]
 fn a_button_grows_with_its_wrapped_text() {
     let markup = r#"<box style="flex-direction: column; gap: 8">

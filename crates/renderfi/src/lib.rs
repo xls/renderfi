@@ -57,7 +57,6 @@ mod select;
 mod skip;
 mod sheet_cache;
 mod frame;
-mod glass;
 mod kept;
 mod match_memo;
 mod generated;
@@ -218,7 +217,6 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("animations", cfg!(feature = "animations")),
     ("motion-path", cfg!(feature = "motion-path")),
     ("svg-filters", cfg!(feature = "svg-filters")),
-    ("liquid-glass", cfg!(feature = "liquid-glass")),
     ("intl", cfg!(feature = "intl")),
     ("intl-locales", cfg!(feature = "intl-locales")),
 ];
@@ -1472,9 +1470,6 @@ impl Ui {
             if bits & st::AUTOFILL != 0 {
                 props.push(atoms::AUTOFILLED);
             }
-            if bits & st::GLASS_DARK != 0 {
-                props.push(atoms::GLASS_DARK);
-            }
             if bits & (st::IN_RANGE | st::OUT_OF_RANGE) != 0 {
                 props.extend([atoms::MIN, atoms::MAX, atoms::TEXT, self.ctx.intern("value")]);
             }
@@ -2217,25 +2212,6 @@ impl Ui {
             self.update(width, height);
         }
         self.paint_frame();
-        // A glass came that the renderer has not measured yet: its look is
-        // guessed from the list, and the frame is made again with it. So
-        // the first frame shows the glass as it settles (light or dark,
-        // its shadow), not as a glass over nothing; the renderer's own
-        // numbers follow a frame or two later (glass.rs).
-        if self.frame.glass_unseen.take() {
-            let looks = &self.frame.glass_looks;
-            let guesses = glass::guess_stats(self.frame.last_list(), self.clear_color, |k| !looks.contains_key(&NodeId(k)));
-            if !guesses.is_empty() {
-                // (what appeared in this frame still appears: the text of a
-                // glass that turns dark starts light, it does not fade there)
-                self.frame.appearing = self.frame.appeared.iter().copied().collect();
-                self.set_glass_stats(&guesses);
-                self.update(width, height);
-                self.frame.appearing.clear();
-                self.paint_frame();
-            }
-        }
-        self.frame.appeared.clear();
         (self.frame.last_list(), &self.fonts)
     }
 
@@ -2405,8 +2381,6 @@ mod deco_tests;
 mod layer_tests;
 #[cfg(all(test, feature = "svg-filters"))]
 mod svg_filter_tests;
-#[cfg(test)]
-mod glass_tests;
 #[cfg(test)]
 mod placing_tests;
 #[cfg(test)]

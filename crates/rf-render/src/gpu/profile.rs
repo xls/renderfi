@@ -15,8 +15,7 @@
 //!
 //! The three draw the same UI pixels: they differ in budgets. `Low` also
 //! draws 3D scenes without multisampling, caps animations at 60 frames a
-//! second and draws the glass material with less work
-//! ([`ProfileSettings::glass_reduced`]: no dispersion, a smaller blur). Two more knobs change pixels, and no profile turns
+//! second. Two more knobs change pixels, and no profile turns
 //! them: `picture_density` and `blur_sigma`. They were measured (see
 //! docs/perf-log.md): the first saves memory and costs GPU time, the
 //! second saved no time on the GPU it was measured on. An app that needs
@@ -108,7 +107,6 @@ impl DeviceProfile {
                 // (as the other profiles: see the two fields for what was measured)
                 picture_density: f32::INFINITY,
                 blur_sigma: 4.0,
-                glass_reduced: true,
                 max_frame_rate: Some(60),
             },
             DeviceProfile::Normal => ProfileSettings {
@@ -119,7 +117,6 @@ impl DeviceProfile {
                 scene_samples: 4,
                 picture_density: f32::INFINITY,
                 blur_sigma: 4.0,
-                glass_reduced: false,
                 max_frame_rate: None,
             },
             DeviceProfile::High => ProfileSettings {
@@ -130,7 +127,6 @@ impl DeviceProfile {
                 scene_samples: 4,
                 picture_density: f32::INFINITY,
                 blur_sigma: 4.0,
-                glass_reduced: false,
                 max_frame_rate: None,
             },
         }
@@ -186,13 +182,6 @@ pub struct ProfileSettings {
     /// the same (the passes of a blur are small already).
     /// `RF_BLUR_SIGMA`.
     pub blur_sigma: f32,
-    /// The glass material (`Cmd::Glass`, CSS `material: liquid-glass`)
-    /// is drawn with less work: no dispersion (one read of the backdrop
-    /// for a pixel of the rim, not three), and its blur from a picture
-    /// halved once more (a `blur_sigma` of 2 at most, for the glass
-    /// only). The shape, the refraction, the tint and the highlight stay.
-    /// True for `Low`. `RF_GLASS_REDUCED` (0 or 1).
-    pub glass_reduced: bool,
     /// The most frames per second for frames that only an animation asks
     /// for (rf-app's frame clock; input is never held back). `None`: every
     /// frame of the display. `RF_MAX_FPS` (read by rf-app).
@@ -227,7 +216,6 @@ impl ProfileSettings {
         s.picture_density = if density > 0.0 { density.max(0.25) } else { f32::INFINITY };
         let sigma = options.blur_sigma.or_else(|| rf_util::env::number("RF_BLUR_SIGMA")).unwrap_or(s.blur_sigma);
         s.blur_sigma = if sigma.is_finite() { sigma.clamp(1.0, 4.0) } else { 4.0 };
-        s.glass_reduced = options.glass_reduced.or_else(|| rf_util::env::flag("RF_GLASS_REDUCED")).unwrap_or(s.glass_reduced);
         s
     }
 
@@ -235,7 +223,7 @@ impl ProfileSettings {
     pub fn describe(&self) -> String {
         let mb = |bytes: usize| bytes / MB;
         format!(
-            "profile {}: pictures {} MB, glyphs and paths {} MB, kept layers {} MB, scene samples {}, picture density {}, blur sigma {}, glass {}, frame rate {}",
+            "profile {}: pictures {} MB, glyphs and paths {} MB, kept layers {} MB, scene samples {}, picture density {}, blur sigma {}, frame rate {}",
             self.profile.name(),
             mb(self.picture_budget),
             mb(self.atlas_budget),
@@ -243,7 +231,6 @@ impl ProfileSettings {
             self.scene_samples,
             if self.picture_density.is_finite() { format!("{}", self.picture_density) } else { "of the screen".to_string() },
             self.blur_sigma,
-            if self.glass_reduced { "reduced" } else { "full" },
             self.max_frame_rate.map_or("of the display".to_string(), |f| format!("{f} at most")),
         )
     }

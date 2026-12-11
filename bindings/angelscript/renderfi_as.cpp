@@ -6893,15 +6893,6 @@ void g_rfSetSkinScheme(asIScriptGeneric* gen) {
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
-void g_rfSetSkinSetting(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfSkinSetting v0 = (RfSkinSetting)(int32_t)gen->GetArgDWord(0);
-    float v1 = (float)gen->GetArgFloat(1);
-    RfResult r = rfSetSkinSetting(self, v0, v1);
-    if (r < 0) { fail("rfSetSkinSetting", r); return; }
-    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
-}
-
 void g_rfDataGridSetColumnTemplate(asIScriptGeneric* gen) {
     RfNode node = *static_cast<RfNode*>(gen->GetObject());
     RfContext self = nodeContext(gen->GetEngine());
@@ -8995,7 +8986,6 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "NodeGraphViewMode",
         "NodeGraphPointSpace",
         "TerminalMode",
-        "SkinSetting",
         "TreeEventType",
         "TreeDropPosition",
         "DockZone",
@@ -9484,7 +9474,6 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Skin", "RF_SKIN_SLATE", 3},
         {"Skin", "RF_SKIN_PLATFORM", 4},
         {"Skin", "RF_SKIN_TOKYO", 5},
-        {"Skin", "RF_SKIN_LIQUID_GLASS", 6},
         {"SkinScheme", "RF_SKIN_SCHEME_DARK", 0},
         {"SkinScheme", "RF_SKIN_SCHEME_LIGHT", 1},
         {"NodeGraphViewMode", "RF_NODE_GRAPH_VIEW_MODE_SET", 0},
@@ -9495,8 +9484,6 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"NodeGraphPointSpace", "RF_NODE_GRAPH_POINT_SPACE_WINDOW_TO_GRAPH", 1},
         {"TerminalMode", "RF_TERMINAL_MODE_APP", 0},
         {"TerminalMode", "RF_TERMINAL_MODE_PROCESS", 1},
-        {"SkinSetting", "RF_SKIN_SETTING_GLASS_CLARITY", 0},
-        {"SkinSetting", "RF_SKIN_SETTING_GLASS_VARIANT", 1},
         {"TreeEventType", "RF_TREE_EVENT_NONE", 0},
         {"TreeEventType", "RF_TREE_EVENT_SELECT", 1},
         {"TreeEventType", "RF_TREE_EVENT_EXPAND", 2},
@@ -11619,7 +11606,6 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"NodeTerminal", nullptr, "string getText()", g_rfTerminalGetText, RfFeatureFlags(RF_FEATURE_WIDGETS_BIT)},
         {"NodeTerminal", nullptr, "bool find(const TerminalFindInfo &in info)", g_rfTerminalFind, RfFeatureFlags(RF_FEATURE_WIDGETS_BIT)},
         {"UiStyles", nullptr, "bool setSkinScheme(SkinScheme scheme)", g_rfSetSkinScheme, RfFeatureFlags(RF_FEATURE_WIDGETS_BIT)},
-        {"UiStyles", nullptr, "bool setSkinSetting(SkinSetting setting, float value)", g_rfSetSkinSetting, RfFeatureFlags(RF_FEATURE_WIDGETS_BIT)},
         {"NodeDataGrid", nullptr, "void setColumnTemplate(uint column, const string &in type, const string &in props)", g_rfDataGridSetColumnTemplate, RfFeatureFlags(RF_FEATURE_WIDGETS_BIT)},
         {"NodeTree", nullptr, "void clear(uint toggleCount)", g_rfTreeClear, RfFeatureFlags(RF_FEATURE_WIDGETS_BIT)},
         {"NodeTree", nullptr, "uint addItem(uint parent, const string &in label)", g_rfTreeAddItem, RfFeatureFlags(RF_FEATURE_WIDGETS_BIT)},
@@ -13879,12 +13865,9 @@ const DocEntry kDocs[] = {
     {"RF_SIGNAL_OP_SPLICE_LIST", "In the list at path, at index: take out removeCount rows and put in pRows."},
     {"RF_SKIN_DEFAULT", "The default look, the one the Rust apps use."},
     {"RF_SKIN_HARBOR", "Inspired by macOS: round push buttons, a blue focus ring."},
-    {"RF_SKIN_LIQUID_GLASS", "The look of macOS 26: Harbor with menus, sheets, toasts and bars of glass (the glass material of renderfi, material: liquid-glass)."},
     {"RF_SKIN_MONO", "Flat: square corners, outlines, monospace."},
     {"RF_SKIN_PLATFORM", "The skin made for the running system: Harbor on macOS and iOS, Slate on Windows, else the default."},
     {"RF_SKIN_SCHEME_DARK", "The dark side (what a skin shows without a class)."},
-    {"RF_SKIN_SETTING_GLASS_CLARITY", "How clear the glass of RF_SKIN_LIQUID_GLASS is, from 0 (tinted: thick fills and frost, best for reading) to 1 (clear: thin fills, less blur, more refraction). The default, 0.7, is the Clear look of macOS 26. The variable --rf-glass-clarity."},
-    {"RF_SKIN_SETTING_GLASS_VARIANT", "The variant of the glass of RF_SKIN_LIQUID_GLASS for the whole UI: 0 Regular (the default: it adapts to what is behind it, and small parts turn light or dark with it), 1 Clear (more transparent, no adaptive look, a dimming layer under white content; for glass over photos and video). The two are never mixed. The variable --rf-glass-variant (regular or clear)."},
     {"RF_SKIN_SLATE", "Inspired by Windows 11."},
     {"RF_SKIN_TOKYO", "The colors of the Tokyo Night theme: deep navy with soft blue, purple and cyan."},
     {"RF_SOCKET_EVENT_BINARY", "A WebSocket binary message (rfSocketGetData)."},
@@ -14160,7 +14143,6 @@ const DocEntry kDocs[] = {
     {"Size", "A width and a height in logical pixels."},
     {"Skin", "A built-in skin: a whole look for every widget (docs/guide/skinning.md)."},
     {"SkinScheme", "The dark or the light side of a skin. (Not the color scheme of '@media (prefers-color-scheme)': that is RfPreferredColorScheme.)"},
-    {"SkinSetting", "A setting of a skin: a number that the skin's CSS reads from a variable on the root (rf_widgets::skin::Setting). A skin that does not have the setting ignores it."},
     {"Socket", "A WebSocket or an event stream of rfSocketOpen. 0 is none. Valid until rfSocketRelease or until the context is destroyed. [own: caller, destroy: rfSocketRelease]"},
     {"Socket::isNull", "True for the null handle (0)."},
     {"SocketEvent", "One event of a socket. The texts are valid until the next event of this socket."},
@@ -14472,7 +14454,6 @@ const DocEntry kDocs[] = {
     {"UiStyles::setSkin", "Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets."},
     {"UiStyles::setSkinCss", "Use a skin given as CSS text (the stylesheet 'widgets-skin'). A sheet that does not parse changes nothing: RF_ERROR_PARSE, and rfGetLastError has the problems. Needs rfEnableWidgets."},
     {"UiStyles::setSkinScheme", "Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet."},
-    {"UiStyles::setSkinSetting", "Change a setting of the skin for the whole app: sets its CSS variable on the root node, so every rule that reads it follows (a change of the glass clarity moves in a short transition). The value is kept in the setting's range. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet."},
     {"UiStyles::setSubpixelOrder", "Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba)."},
     {"UiStyles::setTextContrast", "How much of Chrome's text gamma on Linux (Skia's, which makes light text a little stronger) is used: 0 (plain coverage) to 1. The default is 1."},
     {"UiTargets", "Render targets: images the app or a 3D scene draws into (like a canvas)."},

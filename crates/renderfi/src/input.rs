@@ -587,8 +587,6 @@ impl Ui {
                     if let Some(a) = active {
                         // `--rf-press-x` and `--rf-press-y` for the nodes an `:active` rule styles
                         self.frame.press_point(&self.ctx, &self.input.scroll, a, x, y);
-                        // (where the glow of a glass starts)
-                        self.frame.last_press = Some(([x, y], self.now()));
                     }
                     self.input.pressed = hit;
                     // a finger or a pen gives the focus when it taps, not when

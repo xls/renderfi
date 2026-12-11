@@ -550,7 +550,6 @@ pub unsafe extern "C" fn rfSetSkin(context: RfContext, skin: RfSkin) -> RfResult
             RF_SKIN_SLATE => Skin::Slate,
             RF_SKIN_PLATFORM => Skin::platform(),
             RF_SKIN_TOKYO => Skin::Tokyo,
-            RF_SKIN_LIQUID_GLASS => Skin::LiquidGlass,
             _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetSkin: unknown skin"),
         };
         skin_result("rfSetSkin", rf_widgets::skin::set(ui, skin))
@@ -588,30 +587,6 @@ pub unsafe extern "C" fn rfSetSkinScheme(context: RfContext, scheme: RfSkinSchem
             return RF_EMPTY;
         }
         rf_widgets::skin::set_scheme(ui, scheme);
-        RF_SUCCESS
-    })
-}
-
-#[cfg(feature = "widgets")]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfSetSkinSetting(context: RfContext, setting: RfSkinSetting, value: f32) -> RfResult {
-    guard(|| {
-        use rf_widgets::skin::Setting;
-        let ui = match unsafe { widgets_ui(context, "rfSetSkinSetting") } {
-            Ok(v) => v,
-            Err(r) => return r,
-        };
-        let setting = match setting {
-            RF_SKIN_SETTING_GLASS_CLARITY => Setting::GlassClarity,
-            RF_SKIN_SETTING_GLASS_VARIANT => Setting::GlassVariant,
-            _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetSkinSetting: setting must be RF_SKIN_SETTING_GLASS_CLARITY or RF_SKIN_SETTING_GLASS_VARIANT"),
-        };
-        if !value.is_finite() {
-            return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetSkinSetting: value is not a finite number");
-        }
-        if !rf_widgets::skin::set_setting(ui, setting, value) {
-            return RF_EMPTY;
-        }
         RF_SUCCESS
     })
 }

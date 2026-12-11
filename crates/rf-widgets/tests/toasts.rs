@@ -480,7 +480,7 @@ fn less_motion_puts_toasts_in_place_at_once() {
 #[test]
 fn the_header_of_an_open_pile_is_readable_in_every_skin() {
     let busy = r#"<box id="root" style="flex-direction: column; padding: 10; gap: 4; background-color: var(--rf-bg, #1e1f22)">
-        <box style="flex-direction: row; gap: 6; justify-content: flex-end"><button>Default</button><button>Harbor</button><button>Liquid Glass</button><button>Platform</button><checkbox checked="true">Dark</checkbox></box>
+        <box style="flex-direction: row; gap: 6; justify-content: flex-end"><button>Default</button><button>Harbor</button><button>Platform</button><checkbox checked="true">Dark</checkbox></box>
         <text style="font-size: 28; align-self: flex-end">Busy header text under the toasts</text></box>"#;
     for s in Skin::ALL {
         for scheme in [Scheme::Dark, Scheme::Light] {

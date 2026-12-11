@@ -28,9 +28,6 @@ pub mod filter_graph;
 pub const SVG_FILTERS: bool = cfg!(feature = "svg-filters");
 #[cfg(any(not(all(feature = "cpu-renderer", not(target_arch = "wasm32"))), test))]
 mod raster;
-pub mod glass;
-#[cfg(test)]
-mod glass_tests;
 pub mod glyph;
 pub mod gpu;
 pub mod lines;
@@ -45,7 +42,6 @@ pub mod svg;
 
 pub use damage::{DamageTracker, PixelRect};
 pub use effect::{BlendMode, ColorMatrix, Filter, FilterOp, Layer, Matrix3d};
-pub use glass::{Glass, GlassGlow, GlassShape, GlassStats, Profile as GlassProfile};
 #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
 pub use fatmap::{FatmapRenderer, Surface, cpu_info, surfaces_created};
 #[cfg(not(all(feature = "cpu-renderer", not(target_arch = "wasm32"))))]
@@ -428,12 +424,6 @@ pub enum Cmd {
     /// something drawn before it under the box changed. `None`: filtered
     /// in every frame.
     Backdrop { rect: Rect, radii: Radii, filter: Filter, cache: Option<u64> },
-    /// A sheet of glass over what is drawn so far: one or more rounded
-    /// boxes that bend, blur and tint what is under them, with a
-    /// highlight on the edge (see [`glass`]). Shapes of one glass that
-    /// come close flow together. Like `Backdrop` it reads the pixels drawn
-    /// before it; the filter of the glass takes the place of a `Backdrop`.
-    Glass(Box<Glass>),
     /// [`Cmd::PushTransform`] with a 4 x 4 matrix (CSS 3D transforms),
     /// closed by `PopTransform`.
     ///
@@ -502,7 +492,6 @@ impl Cmd {
             Cmd::PushTransform3d { matrix, .. } => *matrix = effect::mul3d(&effect::translate3d(dx, dy, 0.0), matrix),
             Cmd::StyledBox(b) => b.move_by(dx, dy),
             Cmd::BoxShadow(s) => s.move_by(dx, dy),
-            Cmd::Glass(g) => g.move_by(dx, dy),
             Cmd::PopClip | Cmd::PopTransform | Cmd::PopLayer => {}
         }
     }
@@ -537,7 +526,6 @@ impl DisplayList {
                 Cmd::PushLayer(_) => size_of::<Layer>(),
                 Cmd::StyledBox(_) => size_of::<StyledBox>(),
                 Cmd::BoxShadow(_) => size_of::<BoxShadow>(),
-                Cmd::Glass(g) => size_of::<Glass>() + g.shapes.capacity() * size_of::<GlassShape>(),
                 _ => 0,
             };
         }
@@ -770,13 +758,6 @@ impl DisplayList {
             self.cmds.push(Cmd::Backdrop { rect, radii, filter, cache });
         }
     }
-    /// A sheet of glass over what is drawn so far (see [`Cmd::Glass`]).
-    /// Without the `liquid-glass` feature it adds nothing.
-    pub fn glass(&mut self, glass: Glass) {
-        if cfg!(feature = "liquid-glass") && !glass.bounds().is_empty() {
-            self.cmds.push(Cmd::Glass(Box::new(glass)));
-        }
-    }
     /// Open a 3D transform (see [`Cmd::PushTransform3d`]). Close it with
     /// `pop_transform`.
     pub fn push_transform3d(&mut self, matrix: Matrix3d, flatten: bool, backface_hidden: bool, animating: bool) {
@@ -943,7 +924,6 @@ fn each_bounds(cmds: &[Cmd], offset: (f32, f32), spaces: &mut Vec<effect::Homogr
             Cmd::Shadow { rect, blur, .. } => add(of(rect, shadow::reach(shadow::sigma(*blur))), spaces),
             Cmd::StyledBox(b) => add(of(&b.rect, 0.0), spaces),
             Cmd::BoxShadow(s) => add(of(&s.reach(), 0.0), spaces),
-            Cmd::Glass(g) => add(of(&g.bounds(), 0.0), spaces),
             Cmd::Glyphs { origin, glyphs, .. } => {
                 for g in glyphs {
                     let (x, y) = (origin.0 + g.x, origin.1 + g.y);
@@ -1064,7 +1044,7 @@ pub(crate) fn faded(cmds: &[Cmd], opacity: f32) -> Vec<Cmd> {
                     }
                 }
                 Cmd::BoxShadow(s) => s.color = fade(s.color),
-                Cmd::PushClip { .. } | Cmd::PopClip | Cmd::PushTransform { .. } | Cmd::PopTransform | Cmd::PopLayer | Cmd::Backdrop { .. } | Cmd::Glass(_) | Cmd::PushTransform3d { .. } => {}
+                Cmd::PushClip { .. } | Cmd::PopClip | Cmd::PushTransform { .. } | Cmd::PopTransform | Cmd::PopLayer | Cmd::Backdrop { .. } | Cmd::PushTransform3d { .. } => {}
             }
             cmd
         })

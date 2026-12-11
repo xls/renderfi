@@ -392,9 +392,7 @@ impl FrameClock {
         // step with the caller in tests) is shown now
         renderer.finish(window);
         // (new pictures the renderer left for later come in the next frames)
-        // (and the numbers of the glass of a frame on the GPU: the loop
-        // turns until they are in, and draws only if they change the picture)
-        let animating = ui.is_animating() || within_a_frame(ui.next_frame_in(), time.interval) || renderer.images_waiting() || renderer.glass_pending();
+        let animating = ui.is_animating() || within_a_frame(ui.next_frame_in(), time.interval) || renderer.images_waiting();
         self.animating_from = (animating && drew).then_some(time.present);
         if !animating {
             return;

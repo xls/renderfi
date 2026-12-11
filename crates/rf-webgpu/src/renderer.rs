@@ -531,7 +531,6 @@ unsafe impl rf_render::gpu::Device for WebGpuDevice {
         let texture = match from {
             CopySource::Frame(attachment) => attachment.texture,
             CopySource::Target(texture) => texture.texture,
-            CopySource::Layer(texture) => texture.texture,
         };
         // the canvas cannot be read
         if texture != 0 {

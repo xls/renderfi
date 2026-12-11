@@ -66,8 +66,8 @@ The parity matrix [docs/parity.md](../../../docs/parity.md) has the full lists w
 
 | web | renderfi | read |
 |---|---|---|
-| Apple's Liquid Glass built from `backdrop-filter: url(#filter)` with an SVG displacement map, inset shadows for the edge light, and script for a light that moves | `material: liquid-glass` with the `glass-` properties: the GPU computes the glass from the box. Keep `backdrop-filter: blur() saturate()` | [css.md](../../../docs/guide/css.md#liquid-glass) |
-| an SVG "goo" filter that melts buttons together | `glass-merge` on the container of the glass buttons | [css.md](../../../docs/guide/css.md#liquid-glass) |
+| Apple's Liquid Glass built from `backdrop-filter: url(#filter)` with an SVG displacement map, inset shadows for the edge light, and script for a light that moves | the same: renderfi draws SVG filters in `backdrop-filter` (`feDisplacementMap`, `feSpecularLighting`), and inset shadows. Keep `backdrop-filter: blur() saturate()` | [css.md](../../../docs/guide/css.md#effects) |
+| an SVG "goo" filter that melts buttons together | the same SVG filter: `filter: url(#goo)` | [css.md](../../../docs/guide/css.md#effects) |
 
 ## Platform calls
 

@@ -567,14 +567,6 @@ pub(super) struct Effects {
     pub(super) filter_passes: usize,
     /// The plans and the kept pictures of SVG filter graphs.
     graphs: graph::Graphs,
-    /// Sheets of glass of this frame (`glass.rs`).
-    pub(super) glass: usize,
-    /// The glass this frame measures (`Glass::stats`, see `glass.rs`):
-    /// the instance and the color page of each, and their names.
-    pub(super) stats: Vec<(Instance, u32)>,
-    pub(super) stats_keys: Vec<u64>,
-    /// The pool slot the frame writes their numbers into.
-    pub(super) stats_slot: Option<u32>,
     /// For each cut of the top-level pass in this frame: the index in
     /// `done` where its batches went (see `Builder::keep_store`).
     pub(super) top_cuts: Vec<u32>,
@@ -660,11 +652,8 @@ impl Effects {
         self.clip = None;
         self.frame_size = [width, height];
         self.overflow = 0;
-        (self.layers_drawn, self.layers_reused, self.effect_passes, self.effect_texels, self.sheet_layers, self.glass) = (0, 0, 0, 0, 0, 0);
+        (self.layers_drawn, self.layers_reused, self.effect_passes, self.effect_texels, self.sheet_layers) = (0, 0, 0, 0, 0);
         self.filter_passes = 0;
-        self.stats.clear();
-        self.stats_keys.clear();
-        self.stats_slot = None;
         self.graphs.begin_frame(self.pool.frame, &mut self.pool);
         self.top_cuts.clear();
         let frame = self.pool.frame;
@@ -877,7 +866,6 @@ impl Builder {
     /// The end of `build`: the step of the top-level pass.
     pub(super) fn finish_passes(&mut self) {
         self.flush_sheets(0);
-        self.measure_glass();
         if self.fx.steps.is_empty() {
             // No effects: the builder's batch list is the frame's.
             std::mem::swap(&mut self.fx.done, &mut self.batches);
@@ -922,23 +910,6 @@ impl Builder {
         self.fx.done.extend(copy);
         let count = self.fx.done.len() as u32 - first;
         self.fx.steps.push(Step::Draw { target: None, first, count, clear: Clear::Frame, size: [w, h] });
-    }
-
-    /// One pass for the numbers of all glass the frame measures: a texel
-    /// each in the first row of a small pool texture, which the renderer
-    /// copies back (see `glass.rs`). Each reads a kept backdrop, so the
-    /// pass can run after all others. No pass when no glass asks.
-    fn measure_glass(&mut self) {
-        if !cfg!(feature = "liquid-glass") || self.fx.stats.is_empty() {
-            return;
-        }
-        let Some(slot) = self.fx.pool.acquire(self.fx.stats.len() as u32, 1) else { return };
-        let parts: Vec<(Instance, u32, u32)> =
-            std::mem::take(&mut self.fx.stats).into_iter().enumerate().map(|(i, (instance, page))| (Instance { rect: [i as f32, 0.0, i as f32 + 1.0, 1.0], ..instance }, page, NO_PAGE)).collect();
-        self.effect_step(slot, &parts);
-        // (in use until the frame ends: the renderer copies it then)
-        self.fx.pool.sheet(slot);
-        self.fx.stats_slot = Some(slot);
     }
 
     /// Open a pass into the pool texture `slot`: the batches from here on are its.

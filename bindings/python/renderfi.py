@@ -1605,7 +1605,6 @@ RF_SKIN_MONO = 2
 RF_SKIN_SLATE = 3
 RF_SKIN_PLATFORM = 4
 RF_SKIN_TOKYO = 5
-RF_SKIN_LIQUID_GLASS = 6
 
 RfSkinScheme = ctypes.c_int32
 RF_SKIN_SCHEME_DARK = 0
@@ -1698,10 +1697,6 @@ class RfTerminalFindInfo(_Struct):
     _stype_ = RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO
     _strings_ = ("pText",)
     __setattr__ = _Struct._set_field
-
-RfSkinSetting = ctypes.c_int32
-RF_SKIN_SETTING_GLASS_CLARITY = 0
-RF_SKIN_SETTING_GLASS_VARIANT = 1
 
 RfTreeEventType = ctypes.c_int32
 RF_TREE_EVENT_NONE = 0
@@ -3753,7 +3748,6 @@ _SIGNATURES = {
     "rfTerminalGetText": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfTerminalFind": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfTerminalFindInfo)]),
     "rfSetSkinScheme": (RfResult, [RfContext, RfSkinScheme]),
-    "rfSetSkinSetting": (RfResult, [RfContext, RfSkinSetting, ctypes.c_float]),
     "rfDataGridSetColumnTemplate": (RfResult, [RfContext, RfNode, ctypes.c_uint32, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfTreeClear": (RfResult, [RfContext, RfNode, ctypes.c_uint32]),
     "rfTreeAddItem": (RfResult, [RfContext, RfNode, ctypes.c_uint32, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint32)]),
@@ -5494,12 +5488,6 @@ class UiStyles:
         ui = self._ui
         lib = ui.lib
         return _ok(lib, ui.handle, lib.rfSetSkinScheme(ui.handle, scheme), "rfSetSkinScheme")
-
-    def set_skin_setting(self, setting, value):
-        """Change a setting of the skin for the whole app: sets its CSS variable on the root node, so every rule that reads it follows (a change of the glass clarity moves in a short transition). The value is kept in the setting's range. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet. (rfSetSkinSetting)"""
-        ui = self._ui
-        lib = ui.lib
-        return _ok(lib, ui.handle, lib.rfSetSkinSetting(ui.handle, setting, value), "rfSetSkinSetting")
 
 class UiAssets:
     """Files, images, SVGs, drawings and markup components: where they come from and the image cache. (`ui.assets`)"""

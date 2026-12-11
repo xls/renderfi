@@ -86,12 +86,6 @@ pub struct GpuRenderer<D: Device> {
     read_buffers: Vec<D::ReadBuffer>,
     /// Gets the pixels of offscreen frames.
     offscreen_read: Option<D::ReadBuffer>,
-    /// The numbers of the glass of frames on the GPU (`Frame::glass_stats`),
-    /// as reads of one row each, and the names of the glass of each read
-    /// (by ticket).
-    glass_reads: TargetReads<D::ReadBuffer>,
-    glass_keys: Vec<(u64, Vec<u64>)>,
-    glass_ticket: u64,
     /// What the images and buffers still hold of earlier frames.
     kept: Kept,
     stats: FrameStats,
@@ -197,9 +191,6 @@ impl<D: Device> GpuRenderer<D> {
             reads: TargetReads::default(),
             read_buffers: Vec::new(),
             offscreen_read: None,
-            glass_reads: TargetReads::default(),
-            glass_keys: Vec::new(),
-            glass_ticket: 0,
             kept: Kept::default(),
             stats: FrameStats::default(),
         }
@@ -654,43 +645,6 @@ impl<D: Device> GpuRenderer<D> {
         reads.take()
     }
 
-    /// What the GPU found behind the glass of the frames it finished
-    /// since the last call (`Glass::stats`, see `crate::glass::stats`),
-    /// oldest first. Asks the device which frames are done; does not wait.
-    pub fn take_glass_stats(&mut self) -> Vec<crate::GlassStats> {
-        if !cfg!(feature = "liquid-glass") || self.glass_keys.is_empty() {
-            return Vec::new();
-        }
-        let done: [bool; FRAMES_IN_FLIGHT] = std::array::from_fn(|slot| self.device.slot_done(slot));
-        let GpuRenderer { device, glass_reads, read_buffers, .. } = self;
-        glass_reads.collect(|slot| done[slot], |buffer, width, height| finish_read(device, read_buffers, buffer, width, height));
-        self.glass_answers()
-    }
-
-    /// A frame that measures glass is on the GPU: its numbers come with
-    /// [`take_glass_stats`](Self::take_glass_stats) once it is done.
-    pub fn glass_stats_pending(&self) -> bool {
-        cfg!(feature = "liquid-glass") && !self.glass_keys.is_empty()
-    }
-
-    /// The numbers of the finished glass reads: two texels each, the mean
-    /// luminance in red and twice the deviation in green, then the colour
-    /// that spills onto the glass and how colourful it is (`glass_stats`
-    /// in `shaders/ui.frag`).
-    fn glass_answers(&mut self) -> Vec<crate::GlassStats> {
-        let mut out = Vec::new();
-        for answer in self.glass_reads.take() {
-            let Some(i) = self.glass_keys.iter().position(|(ticket, _)| *ticket == answer.ticket) else { continue };
-            let (_, keys) = self.glass_keys.swap_remove(i);
-            for (key, texels) in keys.into_iter().zip(answer.pixels.as_chunks::<2>().0) {
-                let channel = |i: usize, shift: u32| ((texels[i] >> shift) & 0xFF) as f32 / 255.0;
-                let spill = [channel(1, 16), channel(1, 8), channel(1, 0), channel(1, 24)];
-                out.push(crate::GlassStats { key, luminance: channel(0, 16), contrast: channel(0, 8) * 0.5, spill });
-            }
-        }
-        out
-    }
-
     // ---- the frame ---------------------------------------------------------------------------
 
     /// Wait until the GPU finished the last frame of `slot`.
@@ -705,9 +659,8 @@ impl<D: Device> GpuRenderer<D> {
         self.wait_slot(slot)?;
         if D::WAITS {
             // the reads of the slot's last frame are done
-            let GpuRenderer { device, reads, glass_reads, read_buffers, .. } = self;
+            let GpuRenderer { device, reads, read_buffers, .. } = self;
             reads.slot_free(slot, |buffer, width, height| finish_read(device, read_buffers, buffer, width, height));
-            glass_reads.slot_free(slot, |buffer, width, height| finish_read(device, read_buffers, buffer, width, height));
         }
         self.device.collect_timing();
         Ok(slot)
@@ -727,7 +680,6 @@ impl<D: Device> GpuRenderer<D> {
     /// The frame of `slot` was given to the GPU (at `t0`).
     fn submitted(&mut self, slot: usize, t0: Instant) {
         self.reads.submitted(slot);
-        self.glass_reads.submitted(slot);
         self.stats.submit_micros = t0.elapsed().as_micros();
     }
 
@@ -800,12 +752,6 @@ impl<D: Device> GpuRenderer<D> {
             }
             Err(e) => {
                 self.device.abandon(slot);
-                // (a glass read of the frame copies nothing: forget it)
-                let GpuRenderer { device, glass_reads, glass_keys, read_buffers, .. } = self;
-                glass_reads.slot_free(slot, |buffer, width, height| finish_read(device, read_buffers, buffer, width, height));
-                for read in glass_reads.take_waiting() {
-                    glass_keys.retain(|(ticket, _)| *ticket != read.ticket);
-                }
                 // (what the image and the buffers hold now is not known)
                 self.kept.forget();
                 // the atlas texels of this frame never reached the GPU:
@@ -981,25 +927,6 @@ impl<D: Device> GpuRenderer<D> {
             device.end_pass(slot);
         }
         device.zone_end(slot);
-        // the numbers of the frame's glass: one row back to the CPU
-        if let Some((pool_slot, keys)) = frame.glass_stats
-            && let Some(texture) = layers.get(pool_slot as usize)
-        {
-            // (two texels a glass: the luminance, the colour that spills)
-            let width = keys.len() as u32 * 2;
-            let pitch = read_pitch::<D>(width);
-            let buffer = match self.read_buffers.iter().position(|b| D::read_buffer_size(b) >= pitch) {
-                Some(i) => Some(self.read_buffers.swap_remove(i)),
-                None => device.create_read_buffer(pitch.max(4)).ok(),
-            };
-            if let Some(mut buffer) = buffer {
-                device.copy_to_buffer(slot, CopySource::Layer(texture), [0, 0, width, 1], &mut buffer, pitch);
-                self.glass_ticket += 1;
-                let read = super::TargetRead { ticket: self.glass_ticket, name: String::new(), rect: [0, 0, width, 1] };
-                self.glass_reads.recorded(read, [0, 0, width, 1], buffer, slot);
-                self.glass_keys.push((self.glass_ticket, keys.to_vec()));
-            }
-        }
         Ok(Recorded { atlas_bytes, target_fills, written, counts })
     }
 
@@ -1202,7 +1129,7 @@ impl<D: Device> Drop for GpuRenderer<D> {
                 self.device.destroy_target(texture);
             }
         }
-        let flying: Vec<D::ReadBuffer> = self.reads.drain().chain(self.glass_reads.drain()).collect();
+        let flying: Vec<D::ReadBuffer> = self.reads.drain().collect();
         for buffer in flying.into_iter().chain(self.read_buffers.drain(..)).chain(self.offscreen_read.take()) {
             self.device.destroy_read_buffer(buffer);
         }

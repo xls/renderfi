@@ -29,7 +29,7 @@ impl Ui {
     /// `env.visible`, `env.focused` and `env.online`; the next update
     /// writes the signals that changed. CSS reads the focus as `@media
     /// (window-focus: active)` and `(window-focus: inactive)` (renderfi's,
-    /// not of the web): a skin's glass recedes in a window without the
+    /// not of the web): a skin can fade its bars in a window without the
     /// focus. Cheap: nothing happens when the state is the same.
     pub fn set_page_state(&mut self, state: PageState) {
         self.page = state;

@@ -122,7 +122,7 @@ fn a_pointer_that_moves_over_the_list_costs_no_more_than_a_few_rows() {
 #[test]
 fn the_mouse_drags_the_dialog_by_its_title_bar_in_the_real_loop() {
     let mut failures = Vec::new();
-    for skin in ["default", "harbor", "mono", "slate", "tokyo", "liquid-glass", "platform"] {
+    for skin in ["default", "harbor", "mono", "slate", "tokyo", "platform"] {
         let mut platform = pf::Platform::headless();
         platform.set_virtual_clock(DISPLAY);
         let mut app = showcase::app::App::new();

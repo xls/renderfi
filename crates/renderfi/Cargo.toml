@@ -12,7 +12,6 @@ description = "renderfi: GPU-first retained UI engine (milestone 1: CPU backend 
 default = [
     "default-fonts", "bidi", "color-emoji", "system-fonts", "hyphenation", "components", "sandbox", "html-preset", "inspect",
     "accessibility", "animations", "motion-path", "images", "intl-locales", "contenteditable", "observers", "virtual-lists", "svg-filters",
-    "liquid-glass",
 ]
 # The CPU renderer (fatmap): `Ui::render`, `render_to_png`, `render_into`,
 # `FatmapRenderer` and the CPU 3D renderer. Without it fatmap (C code) is
@@ -73,11 +72,6 @@ animations = []
 # `<filter>` elements). Without it a `url()` filter is left out of the
 # list and the node is drawn without it.
 svg-filters = ["rf-render/svg-filters"]
-# The glass material: `material: liquid-glass` and the `glass-*`
-# properties (renderfi's own, not of the web; the Liquid Glass skin of
-# rf-widgets uses them). Without it `material: liquid-glass` gives a
-# warning and the node is drawn without the glass.
-liquid-glass = ["rf-core/liquid-glass", "rf-render/liquid-glass"]
 # CSS motion paths: `offset-path`, `offset-distance`, `offset-rotate`,
 # `offset-anchor`, `offset-position`. Without it they give a warning and
 # the node does not move along a path.

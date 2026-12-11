@@ -117,12 +117,7 @@ impl Ui {
         }
         self.frame.stats.render_micros = renderer.stats().micros;
         self.frame.stats.glyphs = renderer.stats().glyphs;
-        // what was behind the glass: the next frame follows it
-        let glass = renderer.take_glass_stats();
         self.renderer = Some(renderer);
-        if !glass.is_empty() {
-            self.set_glass_stats(&glass);
-        }
         self.frame.stats
     }
 

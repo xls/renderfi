@@ -13,11 +13,9 @@
 //!   menus); the platform skin there.
 //! - [`TOKYO`]: the colors of the Tokyo Night theme (deep navy, soft
 //!   blue, purple and cyan, a gentle glow); Tokyo Night Day on the light side.
-//! - [`LIQUID_GLASS`]: the look of macOS 26. It builds on Harbor: menus,
-//!   sheets, toasts and bars are renderfi's glass material.
 //!
-//! A skin is a list of sheets ([`Skin::sheets`]): most skins have one;
-//! Liquid Glass has Harbor's sheet and its own on top.
+//! A skin is a list of sheets ([`Skin::sheets`]): each built-in skin has
+//! one.
 //!
 //! ```no_run
 //! use renderfi::Ui;
@@ -59,10 +57,6 @@ pub const SLATE: &str = include_str!("../skins/slate.css");
 /// The skin with the colors of Tokyo Night.
 pub const TOKYO: &str = include_str!("../skins/tokyo.css");
 
-#[cfg(feature = "skins")]
-/// The rules Liquid Glass adds to Harbor (see [`Skin::LiquidGlass`]).
-pub const LIQUID_GLASS: &str = include_str!("../skins/liquid-glass.css");
-
 /// The name of the default look's stylesheet ([`crate::STYLE`]).
 pub const STYLE_SHEET: &str = "widgets";
 /// The file of the default look ([`crate::STYLE`], `src/widgets/widgets.css`),
@@ -75,7 +69,7 @@ pub const CODE_SHEET: &str = "widgets-code";
 /// The name of the skin's stylesheet. It comes after the two above.
 pub const SKIN_SHEET: &str = "widgets-skin";
 /// The name of the stylesheet with what a skin adds to the skin it builds
-/// on (Liquid Glass on Harbor: [`Skin::sheets`]). It comes right after
+/// on (the second of [`Skin::sheets`]). It comes right after
 /// [`SKIN_SHEET`] and is empty for a skin of one sheet.
 pub const SKIN_MORE_SHEET: &str = "widgets-skin-more";
 
@@ -94,19 +88,15 @@ pub enum Skin {
     Slate,
     /// The colors of Tokyo Night.
     Tokyo,
-    /// The look of macOS 26: Harbor with menus, sheets, toasts and bars of
-    /// glass (renderfi's glass material, `material: liquid-glass`).
-    LiquidGlass,
 }
 
 #[cfg(feature = "skins")]
 impl Skin {
-    pub const ALL: [Skin; 6] = [Skin::Default, Skin::Harbor, Skin::Mono, Skin::Slate, Skin::Tokyo, Skin::LiquidGlass];
+    pub const ALL: [Skin; 5] = [Skin::Default, Skin::Harbor, Skin::Mono, Skin::Slate, Skin::Tokyo];
 
     /// The sheets of the skin, in the order of the cascade: the file of
-    /// each (as [`Skin::file`]) and its CSS text. One sheet for most
-    /// skins. A skin that builds on another has that skin's sheet first:
-    /// Liquid Glass is `harbor.css`, then `liquid-glass.css`.
+    /// each (as [`Skin::file`]) and its CSS text. One sheet for each
+    /// built-in skin.
     pub fn sheets(self) -> &'static [(&'static str, &'static str)] {
         match self {
             Skin::Default => &[("default.css", include_str!("../skins/default.css"))],
@@ -114,7 +104,6 @@ impl Skin {
             Skin::Mono => &[("mono.css", MONO)],
             Skin::Slate => &[("slate.css", SLATE)],
             Skin::Tokyo => &[("tokyo.css", TOKYO)],
-            Skin::LiquidGlass => &[("harbor.css", HARBOR), ("liquid-glass.css", LIQUID_GLASS)],
         }
     }
 
@@ -123,7 +112,6 @@ impl Skin {
     /// sheet only gives the light scheme its colors.
     pub fn css(self) -> &'static str {
         match self {
-            Skin::LiquidGlass => concat!(include_str!("../skins/harbor.css"), "\n", include_str!("../skins/liquid-glass.css")),
             Skin::Default => include_str!("../skins/default.css"),
             Skin::Harbor => HARBOR,
             Skin::Mono => MONO,
@@ -137,7 +125,6 @@ impl Skin {
     /// `harbor.css:133` for its rules.
     pub fn file(self) -> &'static str {
         match self {
-            Skin::LiquidGlass => "liquid-glass.css",
             Skin::Default => "default.css",
             Skin::Harbor => "harbor.css",
             Skin::Mono => "mono.css",
@@ -146,11 +133,9 @@ impl Skin {
         }
     }
 
-    /// A short name: `default`, `harbor`, `mono`, `slate`, `tokyo`,
-    /// `liquid-glass`.
+    /// A short name: `default`, `harbor`, `mono`, `slate`, `tokyo`.
     pub fn name(self) -> &'static str {
         match self {
-            Skin::LiquidGlass => "liquid-glass",
             Skin::Default => "default",
             Skin::Harbor => "harbor",
             Skin::Mono => "mono",
@@ -188,71 +173,6 @@ impl Scheme {
             Scheme::Light => "light",
         }
     }
-}
-
-/// A setting of a skin: a number that the skin's CSS reads from a
-/// variable on the root. A skin that does not have the setting ignores it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Setting {
-    /// How clear the glass of [`Skin::LiquidGlass`] is, from 0 (tinted:
-    /// thick fills and frost, best for reading) to 1 (clear: thin fills,
-    /// less blur, more refraction). The default, 0.7, is the "Clear" look
-    /// of macOS 26. The variable `--rf-glass-clarity`.
-    GlassClarity,
-    /// The variant of the glass of [`Skin::LiquidGlass`], for the whole
-    /// UI: 0 is Regular (the default: it adapts to what is behind it, and
-    /// small parts turn light or dark with it), 1 is Clear (more
-    /// transparent, no adaptive look, a dimming layer under white
-    /// content; for glass over photos and video). Apple: the two should
-    /// never be mixed, so the skin reads it on the root only. The variable
-    /// `--rf-glass-variant` (`regular` or `clear`).
-    GlassVariant,
-}
-
-impl Setting {
-    /// The CSS variable that holds the setting.
-    pub fn variable(self) -> &'static str {
-        match self {
-            Setting::GlassClarity => "--rf-glass-clarity",
-            Setting::GlassVariant => "--rf-glass-variant",
-        }
-    }
-
-    /// The text of the variable for `value` (already in the range).
-    fn text(self, value: f32) -> String {
-        match self {
-            Setting::GlassClarity => value.to_string(),
-            Setting::GlassVariant => if value >= 0.5 { "clear" } else { "regular" }.to_string(),
-        }
-    }
-
-    /// The value the skin uses when the app sets nothing.
-    pub fn default_value(self) -> f32 {
-        match self {
-            Setting::GlassClarity => 0.7,
-            Setting::GlassVariant => 0.0,
-        }
-    }
-
-    /// The smallest and the largest value.
-    pub fn range(self) -> (f32, f32) {
-        match self {
-            Setting::GlassClarity | Setting::GlassVariant => (0.0, 1.0),
-        }
-    }
-}
-
-/// Change a setting of the skin for the whole app: sets its variable on
-/// the root node, so every rule that reads it follows (a change of
-/// `GlassClarity` moves in a short transition). The value is kept in the
-/// setting's range; a setting with names (`GlassVariant`) takes the
-/// nearest one. Call it again after `Ui::set_root`. False when there is
-/// no root yet.
-pub fn set_setting(ui: &mut Ui, setting: Setting, value: f32) -> bool {
-    let Some(root) = ui.context().root() else { return false };
-    let (lo, hi) = setting.range();
-    let value = if value.is_finite() { value.clamp(lo, hi) } else { setting.default_value() };
-    ui.set_css_var(root, setting.variable(), Some(&setting.text(value))).is_ok()
 }
 
 /// The widgets' sheets name node types, not HTML elements: their `input`

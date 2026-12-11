@@ -1985,33 +1985,6 @@ pub(crate) struct FrameState {
     /// The poses of nodes that motion values move (motion.rs): drawn on
     /// top of their transform and opacity. Empty in most UIs.
     pub(crate) poses: FastMap<NodeId, crate::motion::Pose>,
-    /// What is behind each glass that the renderer measured, and the tint
-    /// and the shadow made from it (glass.rs, `Ui::set_glass_stats`).
-    pub(crate) glass_looks: FastMap<NodeId, crate::glass::Look>,
-    /// The last display list drew a glass that is measured and has no
-    /// look yet: `Ui::prepare_frame` guesses its look from the list
-    /// (`glass::guess_stats`), so the first frame is not drawn with the
-    /// look of a glass over nothing.
-    pub(crate) glass_unseen: std::cell::Cell<bool>,
-    /// The nodes with transitions that appeared since the last frame
-    /// (`Ui::prepare_frame` empties it).
-    pub(crate) appeared: Vec<NodeId>,
-    /// While `Ui::prepare_frame` styles a frame again for the guessed look
-    /// of new glass: the nodes that appeared in that frame. They still
-    /// appear: no transition starts from a style no frame showed.
-    pub(crate) appearing: FastSet<NodeId>,
-    /// The time of the last update (UI clock): the tints and shadows of
-    /// the glass are painted at it.
-    pub(crate) glass_now: f64,
-    /// The last press of the primary button: the point in the window and
-    /// the time (UI clock). The glow of a glass starts there (glass.rs).
-    pub(crate) last_press: Option<([f32; 2], f64)>,
-    /// The glass that glows now (`glass-glow`): where its glow started and
-    /// when (glass.rs). Empty nearly always. Painting adds to it, the
-    /// update takes away what no longer glows.
-    pub(crate) glows: RefCell<FastMap<NodeId, crate::glass::Glow>>,
-    /// The user asked for less motion: a glow does not grow nor spread.
-    pub(crate) glass_reduced: bool,
     /// The picture of a node dragged inside the app (dnd.rs).
     pub(crate) ghost: Option<crate::dnd::Ghost>,
     /// A view transition: the named nodes it draws, and its pictures
@@ -5119,7 +5092,6 @@ fn selector_change(index: &StyleIndex, el: El, prop: Atom, old: &Value, now: Opt
         atoms::MODAL | atoms::TOP_LAYER => index.invalidation(el, Change::State(rf_markup::state::MODAL | rf_markup::state::POPOVER_OPEN), inv),
         atoms::EXPANDED => index.invalidation(el, Change::State(rf_markup::state::OPEN), inv),
         atoms::AUTOFILLED => index.invalidation(el, Change::State(rf_markup::state::AUTOFILL), inv),
-        atoms::GLASS_DARK => index.invalidation(el, Change::State(rf_markup::state::GLASS_DARK), inv),
         _ if name == "open" => index.invalidation(el, Change::State(rf_markup::state::OPEN), inv),
         atoms::MIN | atoms::MAX => index.invalidation(el, Change::State(rf_markup::state::IN_RANGE | rf_markup::state::OUT_OF_RANGE), inv),
         // (`value` is a property of the widgets, not an atom of the core)
@@ -5363,9 +5335,6 @@ pub(crate) static NO_CONTAINERS: std::sync::LazyLock<Containers> = std::sync::La
 /// How often one update styles and lays out again because a container's
 /// new size changed what a `@container` rule says.
 const CONTAINER_PASSES: usize = 8;
-/// The most nodes `FrameState::appeared` holds (a UI that is updated and
-/// never drawn does not grow it).
-const APPEARED_MAX: usize = 4096;
 
 /// How often one style pass styles nodes again that asked for it while
 /// they were styled (see `FrameState::update_once`). What is left after
@@ -5950,10 +5919,6 @@ impl Element for El<'_> {
         if let Some(Value::Atom(atoms::USER_VALID)) = n.get_set(atoms::VALIDITY) {
             s |= st::USER_VALID;
         }
-        // :glass-dark: renderfi measured a dark backdrop behind the glass
-        if n.get_set(atoms::GLASS_DARK) == Some(&Value::Bool(true)) {
-            s |= st::GLASS_DARK;
-        }
         // :autofill: filled in by autofill, not edited since
         if n.get_set(atoms::AUTOFILLED) == Some(&Value::Bool(true)) {
             s |= st::AUTOFILL;
@@ -6328,6 +6293,12 @@ impl<'a> Adapter<'a> {
     /// wide as it wants but at most `room` (the wrap width). `em` is the
     /// text node's font size. Laid out once per frame unless the room changes.
     fn inline_child(&self, child: NodeId, room: Option<f32>, em: f32) -> InlineChild {
+        // a box with no style yet takes no room: what is inside a skipped
+        // node (`content-visibility`) is styled when it shows
+        if self.computed(child).is_none() {
+            let bx = InlineBox { offset: 0, width: 0.0, height: 0.0, align: InlineAlign::Top, kind: InlineKind::Lead };
+            return InlineChild { bx, margin: (0.0, 0.0), across: 0.0, natural: 0.0, limit: None, fill: (None, None), base: None };
+        }
         let cached = self.inline.borrow().get(&child).copied();
         // (an absolute box gets its size from its insets when its text is
         // finished; else it keeps the one it had: it takes no room)
@@ -7954,8 +7925,6 @@ impl FrameState {
         self.count = 0;
         self.glides.clear();
         self.poses.clear();
-        self.glass_looks.clear();
-        self.glows.get_mut().clear();
         self.first = Default::default();
         self.kept.drop_all();
     }
@@ -8026,13 +7995,6 @@ impl FrameState {
                 }
                 if !self.tilt_nodes.is_empty() {
                     self.tilt_nodes.remove(&n);
-                }
-                // (what the glass of the node measured, and its glow)
-                if !self.glass_looks.is_empty() {
-                    self.glass_looks.remove(&n);
-                }
-                if !self.glows.get_mut().is_empty() {
-                    self.glows.get_mut().remove(&n);
                 }
                 if !self.viewport_nodes.is_empty() {
                     self.viewport_nodes.remove(&n);
@@ -10364,10 +10326,7 @@ impl FrameState {
                 // starting style is that (CSS Transitions 2). A node that a
                 // transition keeps shown (`allow-discrete`) does not appear.
                 let shown_before = self.layouts[i].as_ref().or_else(|| self.before.get(i)?.as_ref()).filter(|l| l.id == id).map(|l| !l.hidden);
-                let appears = (!parent.hidden && cs.layout.display != L::Display::None && shown_before != Some(true) && !self.animator.is_held(id)) || (!self.appearing.is_empty() && self.appearing.contains(&id));
-                if appears && self.appeared.len() < APPEARED_MAX {
-                    self.appeared.push(id);
-                }
+                let appears = !parent.hidden && cs.layout.display != L::Display::None && shown_before != Some(true) && !self.animator.is_held(id);
                 let start = match appears && starting {
                     true => self.starting_style(ctx, pass, id, parent, sheet.as_deref()),
                     false => None,
@@ -10613,7 +10572,7 @@ impl FrameState {
         // boxes when an in-flow sibling follows it (`lift_positioned`).
         // CSS paints a node in the flow that is a stacking context by an
         // opacity below 1, a transform or an effect (filter,
-        // backdrop-filter, the glass material, a mask, clip-path, a blend
+        // backdrop-filter, a mask, clip-path, a blend
         // mode, isolation) in the same layer, in tree order: so it is
         // drawn over a lifted absolute sibling before it (`contexts`).
         let shown = !stacked && id != pass.root && cs.layout.display != L::Display::None;
@@ -11666,7 +11625,6 @@ impl FrameState {
                 self.build_layers(ctx, root);
             }
             self.step_glides(inputs.now);
-        self.step_glass(ctx, inputs.now, inputs.reduced_motion);
             self.tree_seen(ctx);
             ctx.clear_dirty();
             self.stats = FrameStats { nodes, layout_micros: t_style, style_micros: t_style, relayout: false, styled, matched, memo_hits, passed, ..Default::default() };
@@ -11902,7 +11860,6 @@ impl FrameState {
             self.build_layers(ctx, root);
         }
         self.step_glides(inputs.now);
-        self.step_glass(ctx, inputs.now, inputs.reduced_motion);
         self.tree_seen(ctx);
         ctx.clear_dirty();
         let total = t0.elapsed().as_micros();
@@ -14941,35 +14898,13 @@ impl FrameState {
                     // the node's `clip-path` in px (nearly no node has one)
                     let shape = ps.effects.as_deref().and_then(|e| e.clip_path.as_ref()).and_then(|_| self.clip_shape(l));
                     if let Some(e) = ps.effects.as_deref() {
-                        if let Some(g) = e.glass_on().filter(|_| !l.style.text.hidden) {
-                            // the glass material (glass.rs): its filter is the
-                            // `backdrop-filter`. A child of a glass group is
-                            // drawn by the group. A glass that is not there
-                            // (`glass-presence: 0`) draws nothing.
-                            if !self.in_glass_group(ctx, id) && g.presence > 0.0 {
-                                let shape = crate::glass::shape(r, ps.radii_in(r.width, r.height), 1.0);
-                                let mut glass = crate::glass::glass_of(g, e, l.style.text.color, vec![shape], 0.0, id.0);
-                                self.looked(&mut glass, g, id, r.width.min(r.height));
-                                glass.glow = self.glow_of(ctx, scroll, id, l, r, g);
-                                dl.glass(glass);
-                                kept.unmovable();
-                            }
-                        } else if !e.backdrop.is_none() && !l.style.text.hidden {
+                        if !e.backdrop.is_none() && !l.style.text.hidden {
                             // the node names the backdrop: a GPU keeps its picture while nothing behind it changes
                             let filter = self.backdrop_filter(l, e, images);
                             if !filter.is_empty() {
                                 dl.backdrop(r, crate::deco::radii(ps, &r), filter, Some(id.0));
                             }
                             kept.unmovable();
-                        }
-                        // a glass group: the glass of its children, as one
-                        if let Some(merge) = e.glass_merge().filter(|_| !l.style.text.hidden) {
-                            // (the children scroll with the node's content)
-                            let s = if ps.clip { scroll.get(&id).map_or((0.0, 0.0), |s| if snapping { self.on_grid(*s) } else { *s }) } else { (0.0, 0.0) };
-                            if let Some(glass) = self.glass_group(ctx, scroll, id, (off.0 + s.0, off.1 + s.1), merge) {
-                                dl.glass(glass);
-                                kept.unmovable();
-                            }
                         }
                         // inset() and circle() are rounded clips
                         if let Some(rf_core::effects::ClipShape::Round { rect: [x0, y0, x1, y1], radius }) = shape {
@@ -15064,12 +14999,7 @@ impl FrameState {
                                 viewport = Some(Rect::new(-corner.0, -corner.1, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)));
                                 scrolled = Some((scroll.get(&id).copied().unwrap_or((0.0, 0.0)), l.content_size));
                             }
-                            // glass: a deeper shadow for a larger glass
-                            let glass = ps.effects.as_deref().and_then(|e| e.glass_on());
-                            let shadow = glass.map_or([1.0, 1.0], |g| [crate::glass::depth(g, r.width.min(r.height)), self.glass_shadow(g, id) * g.presence]);
-                            // (the colour next to a large glass spills onto its shadow)
-                            let shadow_tint = glass.map_or(0, |g| self.glass_spill(g, id, r.width.min(r.height)));
-                            let args = crate::deco::BoxArgs { rect: r, opacity: op, text_color: l.style.text.color, images, scale: if snapping { self.pixel_scale } else { 0.0 }, content, text_mask, viewport, scrolled, pixel_scale: self.pixel_scale, shadow, shadow_tint };
+                            let args = crate::deco::BoxArgs { rect: r, opacity: op, text_color: l.style.text.color, images, scale: if snapping { self.pixel_scale } else { 0.0 }, content, text_mask, viewport, scrolled, pixel_scale: self.pixel_scale };
                             if crate::deco::is_styled(d) {
                                 crate::deco::paint(&mut dl, ps, d, &args);
                             } else {

@@ -28,7 +28,6 @@ Read [skinning.md](../../../docs/guide/skinning.md) and [themes-and-languages.md
 | `Skin::Slate` | looks like Windows 11 (Fluent metrics, acrylic menus); the platform skin on Windows |
 | `Skin::Mono` | flat, square, monospace |
 | `Skin::Tokyo` | the Tokyo Night colors: navy, soft blue and purple, a gentle glow; Tokyo Night Day on the light side |
-| `Skin::LiquidGlass` | the look of macOS 26: Harbor's sheet with one more on top; menus, sheets, toasts and bars are the glass material (`material: liquid-glass`, the `--rf-glass-*` variables) |
 
 The skins use no images of an operating system; they name its fonts, which apply with system fonts on. `Harbor` and `Slate` take the system's accent color from `--rf-system-accent`: `ui.set_system_accent(accent)` sets it, and rf-app does it for you. `RF_SKIN=harbor` picks one in the showcase and the skins app.
 

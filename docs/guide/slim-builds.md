@@ -248,7 +248,6 @@ renderer (fatmap), the developer tools or the screen reader bridge.
 | `animations` | CSS `transition` and `animation`, and view transitions; without them style changes jump, and `start_view_transition` makes its change with no motion |
 | `motion-path` | CSS motion paths: `offset-path`, `offset-distance`, `offset-rotate`, `offset-anchor` and `offset-position` ([Motion path](css.md#motion-path)); without it they give a warning and nothing moves along a path. The C library always has it |
 | `svg-filters` | SVG filters on nodes: `filter: url(#id)` and `backdrop-filter: url(#id)` ([Effects](css.md#effects)): the filter graphs on the CPU and the GPU, their shader, and the reading of `<filter>` elements (about 0.13 MB). Without it a `url()` filter is left out of the list and the node is drawn without it. The filter functions (`blur()`, `drop-shadow()` ...) are always in |
-| `liquid-glass` | the glass material: `material: liquid-glass` and the `glass-*` properties ([Liquid glass](css.md#liquid-glass)), used by the Liquid Glass skin of rf-widgets. Without it `material: liquid-glass` gives a warning and the node is drawn without the glass. The glass code of the GPU shader stays in |
 | `images` | all image decoders below |
 | `intl` | locale formatting like JavaScript's `Intl` (rf-intl): `formatNumber`, `formatDate`, `relativeTime`, `plural`, `formatList` in expressions and the plural rules of language tables, in English. Without it the functions write plain numbers and dates ([locale-formatting.md](locale-formatting.md)) |
 | `intl-locales` | `intl` with the tables of 34 locales (about 360 KB of text) |
@@ -267,7 +266,7 @@ renderer (fatmap), the developer tools or the screen reader bridge.
 | `dock` | docking: splits, tab groups, panels |
 | `pickers` | the date, time and colour pickers (needs `basic`) |
 | `code-editor` | the `code-editor` (pulls in rf-syntax) |
-| `skins` | the built-in skins (harbor, mono, slate, tokyo, liquid-glass) and skin switching (needs `basic`) |
+| `skins` | the built-in skins (harbor, mono, slate, tokyo) and skin switching (needs `basic`) |
 | `autofill` | off by default: desktop autofill, the kept values of fields with `autocomplete` in a list under the field (pulls in rf-services' store; [autofill.md](autofill.md)) |
 
 The shared pieces (the CSS-variable helpers of `skin`, the row pooling of

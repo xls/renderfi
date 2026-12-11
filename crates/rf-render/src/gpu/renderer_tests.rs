@@ -239,7 +239,6 @@ unsafe impl Device for Mock {
         let id = match from {
             CopySource::Frame(a) => a.id,
             CopySource::Target(t) => t.id,
-            CopySource::Layer(t) => t.id,
         };
         self.note(format!("copy {id} {rect:?} pitch {pitch}"));
         for y in 0..rect[3] as usize {

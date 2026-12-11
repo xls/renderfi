@@ -20,7 +20,7 @@ rf-bundle = { path = "../../crates/rf-bundle" }
 # all. Native builds have everything: the second table adds it.
 [dependencies]
 rf-util = { path = "../../crates/rf-util" }
-renderfi = { path = "../../crates/renderfi", default-features = false, features = ["default-fonts", "bidi", "components", "html-preset", "animations", "motion-path", "observers", "virtual-lists", "contenteditable", "hyphenation", "liquid-glass", "jpeg", "gif", "webp"] }
+renderfi = { path = "../../crates/renderfi", default-features = false, features = ["default-fonts", "bidi", "components", "html-preset", "animations", "motion-path", "observers", "virtual-lists", "contenteditable", "hyphenation", "jpeg", "gif", "webp"] }
 rf-widgets = { path = "../../crates/rf-widgets", default-features = false, features = ["basic", "skins", "code-editor", "tree-view", "data-grid", "property-grid", "dock", "pickers", "languages"] }
 rf-nodegraph = { path = "../../crates/rf-nodegraph" }
 rf-app = { path = "../../crates/rf-app", default-features = false }

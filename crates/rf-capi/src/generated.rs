@@ -166,13 +166,6 @@ pub unsafe extern "C" fn rfSetSkinScheme(_: RfContext, _: RfSkinScheme) -> RfRes
 /// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
 #[cfg(not(feature = "widgets"))]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfSetSkinSetting(_: RfContext, _: RfSkinSetting, _: f32) -> RfResult {
-    RF_ERROR_FEATURE_NOT_PRESENT
-}
-
-/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
-#[cfg(not(feature = "widgets"))]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDataGridSetColumnTemplate(_: RfContext, _: RfNode, _: u32, _: *const c_char, _: usize, _: *const c_char, _: usize) -> RfResult {
     RF_ERROR_FEATURE_NOT_PRESENT
 }
@@ -1067,7 +1060,6 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfTerminalGetText = rfTerminalGetText;
         const _: $crate::generated::PFN_rfTerminalFind = rfTerminalFind;
         const _: $crate::generated::PFN_rfSetSkinScheme = rfSetSkinScheme;
-        const _: $crate::generated::PFN_rfSetSkinSetting = rfSetSkinSetting;
         const _: $crate::generated::PFN_rfDataGridSetColumnTemplate = rfDataGridSetColumnTemplate;
         const _: $crate::generated::PFN_rfTreeClear = rfTreeClear;
         const _: $crate::generated::PFN_rfTreeAddItem = rfTreeAddItem;
@@ -1562,7 +1554,6 @@ macro_rules! rf_proc_table {
             ("rfSetSkin", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSkin, unsafe extern "C" fn()>(rfSetSkin) })),
             ("rfSetSkinCss", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSkinCss, unsafe extern "C" fn()>(rfSetSkinCss) })),
             ("rfSetSkinScheme", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSkinScheme, unsafe extern "C" fn()>(rfSetSkinScheme) })),
-            ("rfSetSkinSetting", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSkinSetting, unsafe extern "C" fn()>(rfSetSkinSetting) })),
             ("rfSetStyle", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetStyle, unsafe extern "C" fn()>(rfSetStyle) })),
             ("rfSetStylesheet", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetStylesheet, unsafe extern "C" fn()>(rfSetStylesheet) })),
             ("rfSetStylesheetFile", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetStylesheetFile, unsafe extern "C" fn()>(rfSetStylesheetFile) })),
@@ -1885,7 +1876,6 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfTerminalGetText", "owner"),
     ("rfTerminalFind", "owner"),
     ("rfSetSkinScheme", "owner"),
-    ("rfSetSkinSetting", "owner"),
     ("rfDataGridSetColumnTemplate", "owner"),
     ("rfTreeClear", "owner"),
     ("rfTreeAddItem", "owner"),

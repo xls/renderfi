@@ -427,7 +427,6 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `z-index` | a whole number, or `auto` (see [Position and stacking](#position-and-stacking)) | `auto` |
 | `filter` | functions such as `blur(4px)`, `saturate(1.8)`, `drop-shadow(...)`, or `none` (see [Effects](#effects)) | none |
 | `backdrop-filter` | the same functions, for what is behind the node | none |
-| `material`, `glass-refraction`, `glass-edge`, `glass-profile`, `glass-thickness`, `glass-depth`, `glass-shadow`, `glass-dispersion`, `glass-highlight`, `glass-light-angle`, `glass-light-elevation`, `glass-tint`, `glass-adapt`, `glass-shade`, `glass-glow`, `glass-presence`, `glass-spill`, `glass-merge` | the glass material. Only in renderfi (see [Liquid glass](#liquid-glass)) | `none` |
 | `mix-blend-mode` | `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`, `plus-lighter` | `normal` |
 | `background-attachment` | `scroll`, `fixed`, `local`, one per layer (see [Backgrounds](#backgrounds)) | `scroll` |
 | `background-blend-mode` | a blend mode per layer | `normal` |
@@ -611,7 +610,7 @@ The host sets the values with `ui.set_css_env(CssEnv { safe_area, titlebar_area,
 
 ### The device's tilt
 
-`env(device-tilt-x)` and `env(device-tilt-y)` are the tilt of the device in degrees, from -90 to 90 (`deg` angles: they go in `rotate`, `transform`, `glass-light-angle`, `hue-rotate()` and every other angle; `calc(env(device-tilt-x) / 1deg * 1px)` makes a length of it).
+`env(device-tilt-x)` and `env(device-tilt-y)` are the tilt of the device in degrees, from -90 to 90 (`deg` angles: they go in `rotate`, `transform`, `hue-rotate()` and every other angle; `calc(env(device-tilt-x) / 1deg * 1px)` makes a length of it).
 
 - **The axes** are those of the screen as the UI is shown: x goes to the right, y goes up, and z comes out of the screen toward the user. They turn with the screen when the device turns to landscape.
 - **`device-tilt-x`** is the turn around the x axis. It grows when the top edge of the screen comes toward the user (and the bottom edge goes away).
@@ -629,8 +628,8 @@ The sensor runs only while a computed style reads `env(device-tilt-*)` and the w
 ```css
 /* a card that leans with the device */
 .card { transform: perspective(600px) rotateX(env(device-tilt-x)) rotateY(env(device-tilt-y)) }
-/* a light that moves with it */
-.panel { glass-light-angle: calc(-45deg + env(device-tilt-y) * 2) }
+/* a badge that turns a little with it */
+.badge { rotate: calc(env(device-tilt-y) * 0.5) }
 ```
 
 ### The keyboard on the screen
@@ -1443,7 +1442,7 @@ The move is made when the picture is drawn: scrolling lays out nothing. A sticky
 
 This is the paint order of CSS (CSS 2.1, appendix E): an absolute overlay inside a card is drawn above the card's content that comes after it in the tree, without a `z-index`. A positioned node without a `z-index` makes no stacking context: a node with a `z-index` inside it belongs to the stacking context above it. renderfi lifts such a node out of tree order only when an in-flow sibling follows it (else tree order is already the right order), so a list of absolute rows costs nothing.
 
-A node in the flow that is a stacking context by an `opacity` below 1, a `transform`, a `filter`, `backdrop-filter`, `material: liquid-glass`, a mask, `clip-path`, `mix-blend-mode` or `isolation` belongs to step 3 too: it is drawn, and hit, over an absolute sibling before it, as in a browser (a glass panel over an absolute picture behind it). One difference: renderfi lifts such a node only when a lifted positioned sibling comes before it, not to draw it over the in-flow boxes after it. Those only overlap it with a negative margin, and so a row with a faded icon in a long list is not lifted and can still be skipped (`content-visibility`).
+A node in the flow that is a stacking context by an `opacity` below 1, a `transform`, a `filter`, `backdrop-filter`, a mask, `clip-path`, `mix-blend-mode` or `isolation` belongs to step 3 too: it is drawn, and hit, over an absolute sibling before it, as in a browser (a glass panel over an absolute picture behind it). One difference: renderfi lifts such a node only when a lifted positioned sibling comes before it, not to draw it over the in-flow boxes after it. Those only overlap it with a negative margin, and so a row with a faded icon in a long list is not lifted and can still be skipped (`content-visibility`).
 
 A node is a stacking context when it has a `z-index`, is `fixed` or `sticky`, has an `opacity` below 1 or a `transform`; the root is one. A node with a `z-index` belongs to the nearest stacking context above it, so a menu deep in a header shows above the content after the header. The nodes between still clip it and scroll it.
 Hit tests use the same order, backwards.
@@ -2446,172 +2445,14 @@ The filtered picture is kept. It is made again only when the filter, the node's 
 
 - Every primitive of SVG 1.1 works, and `feDropShadow`: blur, offset, flood, color matrix, component transfer, composite, blend, merge, image, turbulence, displacement map, morphology, convolve matrix, diffuse and specular lighting, tile. They run on the GPU and on the CPU, with the same result.
 - The filter region (`x`, `y`, `width`, `height`, `filterUnits`), the subregions of primitives, `primitiveUnits`, `in`, `in2`, `result` and `color-interpolation-filters` work as in SVG. The default colour space is `linearRGB`, as the spec says. (Chromium runs a filter of an `<svg>` with `display: none` in sRGB; give the filter `color-interpolation-filters="sRGB"` to get the same picture in both.)
-- In a `backdrop-filter`, `SourceGraphic` and `BackgroundImage` are what is behind the box, and the result is cut to the box with its corners. This is how "liquid glass" pages work (renderfi also has a glass computed from the box's shape with no filter: [Liquid glass](#liquid-glass)): an `feTurbulence` or an `feImage` is the map of an `feDisplacementMap`, and `feSpecularLighting` adds a shine.
+- In a `backdrop-filter`, `SourceGraphic` and `BackgroundImage` are what is behind the box, and the result is cut to the box with its corners. This is how "liquid glass" pages work: an `feTurbulence` or an `feImage` is the map of an `feDisplacementMap`, and `feSpecularLighting` adds a shine.
 - `feImage` shows a picture by name (a file, a picture of the app, a `data:` URL such as an SVG with a gradient), or an element of the filter's own SVG with `href="#id"`, in the box's user space, as a `<use>` of it.
 - What does not change is kept: a filter is read once, a graph is made again only when the box changes its size, and the pictures of the steps that do not read the source (noise, an image) are kept from frame to frame. A glass over content that moves costs one pass per frame for its displacement map.
 - A `url()` that names no filter is left out of the list, so the node is drawn without it. When the filter comes later (an SVG file that loads), the node is drawn again with it.
 
-Limits: `FillPaint` and `StrokePaint` are transparent; `BackgroundImage` outside a `backdrop-filter` is transparent; the `edgeMode` of `feGaussianBlur` is not read (Chromium does not read it either); an `feImage` of an element draws no text and does not follow a change of the element; the noise of `feTurbulence` is close to Chromium's but not the same in every pixel; on a node with `material: liquid-glass` a `url()` in `backdrop-filter` is not used (the glass makes its own refraction).
+Limits: `FillPaint` and `StrokePaint` are transparent; `BackgroundImage` outside a `backdrop-filter` is transparent; the `edgeMode` of `feGaussianBlur` is not read (Chromium does not read it either); an `feImage` of an element draws no text and does not follow a change of the element; the noise of `feTurbulence` is close to Chromium's but not the same in every pixel.
 
 SVG filters are the Cargo feature `svg-filters`, on by default; a slim build without it leaves `url()` filters out ([Slim builds](slim-builds.md)).
-
-#### Liquid glass
-
-**`material: liquid-glass`** makes the node's rounded box a sheet of thick glass over what is drawn behind it. This is the look of Apple's Liquid Glass. `material` and the `glass-` properties are properties of renderfi: the web has no standard for them, and a browser ignores them (see "From a web demo" below). The glass is the Cargo feature `liquid-glass`, on by default; in a slim build without it `material: liquid-glass` gives a warning and the node is drawn without the glass ([Slim builds](slim-builds.md)).
-
-The glass is computed on the GPU from the shape itself, in the same draw as the node. There is no displacement picture and no SVG filter. For each pixel the renderer knows the distance to the edge of the box and the direction of the edge. From these two numbers it knows the surface of the glass there: the glass is a slab with a flat top and a curved rim (the bezel). `glass-edge` is the width of the rim, `glass-thickness` the height of the glass, and `glass-profile` the shape of the rim in a cut through the glass. From the surface it makes:
-
-- **Refraction.** The rim is a lens. A ray from the eye goes into the glass, bends by Snell's law (glass has an index of 1.5) and reads the backdrop further inside. So a pixel of the rim shows what is further inside the box: what is under the outer edge is pressed into a thin band, and the rest of the rim shows a little of the backdrop magnified. The flat middle is clear. On a capsule or a circle the rim is a wide band (see "The rim" below): it bends what is behind it toward the edge and the ends, like water, and the middle is clear. `glass-refraction` scales the bend: 1 is real glass, 0 is flat.
-- **Dispersion.** Blue bends a little more than red, as in real glass: a thin color fringe at the rim (`glass-dispersion`).
-- **Blur and saturation.** `backdrop-filter` is the filter of the glass: `blur()` and `saturate()` as for any backdrop. Without it the glass is clear, like a lens.
-- **A tint that adapts.** `glass-tint` moves the backdrop toward a color. `glass-adapt` makes the tint stronger where the backdrop is far from it. So a light glass stays light over a dark picture, and dark text on it stays readable. With `glass-tint: auto` the tint is light for a node with dark text and dark for a node with light text.
-- **Light.** A light shines on the curved rim. `glass-light-angle` says where it comes from and `glass-light-elevation` how high it is. Where the rim reflects the light to the eye there is a soft highlight: a low light puts it near the edge, a high light further inside, and it fades toward the end of the rim, so the middle of the glass has no light. The silhouette glows too (the Fresnel effect: glass reflects more at a flat angle): a thin bright line on the edge, most where the edge faces the light and less on the far side, with a soft bloom a few pixels into the glass and half as far out of it. The light takes some color from what is around the glass (the blurred backdrop, read along the surface). `glass-highlight` is the strength of all of it.
-- **A shade.** The rim is darker on the side away from the light, and darker where it is steep, which makes the glass look thick (`glass-shade`).
-- **A glow.** A touch lights the glass from inside, from under the finger (`glass-glow`, see "A touch glows" below).
-- **Presence.** How much of the glass there is (`glass-presence`, see "Glass that comes and goes" below).
-- **Spill.** The light of colorful content next to a large glass spills onto its rim and its shadow (`glass-spill`, see "Color spill" below).
-
-| property | value | default |
-|---|---|---|
-| `material` | `none`, `liquid-glass` | `none` |
-| `glass-refraction` | number 0 to 1: how much the rim bends, as a part of what real glass bends | `1` |
-| `glass-edge` | `auto` or a length: the width of the curved rim. Never wider than the smallest corner radius (see "The rim"). `auto`: a band of 12px, on a large capsule or circle 0.35 of the radius if that is wider | `auto` |
-| `glass-profile` | `squircle` (rises fast at the edge and is flat early, like Apple's glass), `circle` (a quarter circle), `concave` (a bowl: high on the edge), `lip` (a squircle that turns into a bowl: a raised lip) | `squircle` |
-| `glass-thickness` | `auto` or a length: how high the lens is. Thicker glass bends more. `auto` is twice the rim | `auto` |
-| `glass-depth` | `auto` or a number: the factor of the glass's `blur()` and of the offsets and blur of its `box-shadow`. `auto` grows with the size of the box (see "Size makes depth"), from 0.8 to 1.4. `1` keeps them as written | `auto` |
-| `glass-dispersion` | number 0 to 1 | `0.15` |
-| `glass-highlight` | number, 0 or more: the strength of the light | `0.6` |
-| `glass-light-angle` | angle, as for a gradient line: `0deg` is light from the top, `90deg` from the right | `-45deg` |
-| `glass-light-elevation` | angle from `0deg` (low, along the surface) to `90deg` (straight above) | `45deg` |
-| `glass-tint` | `auto`, `none`, or a color. The alpha is the strength. A small glass with `auto` turns light or dark with its backdrop (see "What is behind the glass") | `auto` |
-| `glass-shadow` | `auto` (the `box-shadow`'s alpha follows the backdrop) or `none` | `auto` |
-| `glass-adapt` | number, 0 or more: how much stronger the tint is over a backdrop far from it | `0.5` |
-| `glass-shade` | number 0 to 1 | `0.25` |
-| `glass-glow` | number, 0 or more: the strength of the glow of a touch. `1` adds 0.3 of white under the finger | `0` |
-| `glass-presence` | number 0 to 1: how much of the glass there is. `0` draws no glass | `1` |
-| `glass-spill` | `auto` or a number 0 to 1: how much the color next to the glass spills onto its rim and its shadow. `auto` is 0.25 for a glass whose shorter side is 120px or more, else 0 | `auto` |
-| `glass-merge` | on a container: `none` or a length (see "Glass that flows together") | `none` |
-
-```css
-.pill { material: liquid-glass; border-radius: 22px; backdrop-filter: blur(12px) saturate(1.8); background-color: #ffffff14 }
-.lens { material: liquid-glass; border-radius: 50%; glass-edge: 30px; glass-thickness: 30px; glass-profile: circle; glass-tint: none }
-```
-
-Give the node a background that is transparent or nearly: the background is drawn over the glass. The shape is the box with `border-radius`. Each corner has its own radius; a corner with two radii (an ellipse) counts with the smaller one. A `clip-path` does not shape the glass.
-
-**The rim.** With `glass-edge: auto` the rim comes from the shape:
-
-- on a capsule or a circle (a bar, a search field, a round button) it is the same band, or 0.35 of the radius on a large one: what is behind bends in one smooth arc toward the edge and the ends, as in iOS 26, and the middle is clear and straight. The bend fades out with no kink where the rim ends. With `glass-profile: circle` the glass is a rod: what is behind it is pulled and bent all over, the middle line is clear;
-- on a box whose corners are small next to its side (a dialog, a menu, a sidebar) it is a thin band of 12px (at most a quarter of the shorter side): only the edge bends;
-- a box between the two moves from the band to the radius as its corners grow.
-
-The rim, set or `auto`, is never wider than the smallest corner radius. Inside a rounded box the direction away from the edge jumps on the lines from the corners inward (where two sides are as near); a rim that reached them would show them as sharp diagonals, a diamond on a large dialog. Closer to the edge than the radius the direction turns smoothly, so a rim no wider than the corners has no crease. A box with square corners has no curved rim (it still blurs, tints and casts its shadow). A rim much thinner than the glass is thick would fold (it would show a mirrored band of the backdrop): the renderer bends such a rim less, so no size and no value folds.
-
-**Size makes depth.** As in Apple's glass, a larger glass is a more substantial material, but not a wider lens: the blur of the backdrop and the box's own shadow grow with it (`glass-depth: auto`). `blur()` and the shadow's offsets and blur are multiplied by the square root of a quarter of the box's shorter side (from 4px to 24px) over 12px, from 0.8 to 1.4. A sidebar scatters the light more softly and floats higher over the page than a button. The skin's numbers are the ones for a bar some 48px high. Each part can set its own `glass-thickness`, `glass-edge` and `glass-depth`: a value that is set wins.
-
-**What is behind the glass.** As in Apple's glass, the glass adapts to the content behind it. The renderer measures the blurred backdrop of each glass that needs it: its mean luminance and how much the luminance varies (the contrast: text and pictures vary, a plain page does not). On the GPU this is one small pass for all glass of a frame, and only when a backdrop was blurred anew; a few bytes come back to the CPU a frame or two later, with no wait. The CPU renderer measures the same numbers from its pixels. In the frame in which a glass comes, before any numbers, renderfi guesses them from the plain fills, gradients and pictures drawn behind it, so the first frame already shows the glass light or dark as it settles, with its shadow; the measured numbers follow. An idle UI does no work: a backdrop that does not change is not measured again.
-
-- **The shadow.** With `glass-shadow: auto` (the default) the alpha of the node's `box-shadow` follows the backdrop: 1.6 times over text and pictures, 0.6 times over a plain page, and half of that over a plain light page. It moves in steps of 0.05 and eases in 150ms.
-- **Light or dark.** A small glass (shorter side under 64px) with `glass-tint: auto` turns dark over a dark backdrop and light over a light one: dark when the luminance falls under 0.45, light again over 0.55. Between the two it stays as it is, so a glass over the edge of a light and a dark part does not flicker. The tint eases in 150ms. Large glass (menus, sidebars) does not flip: its tint adapts (`glass-adapt`).
-- **`:glass-dark`** matches a glass while it is dark (renderfi sets its property `glass-dark`). Use it to turn the text and the symbols on the glass light. It is not CSS of the web.
-
-```css
-.fab { material: liquid-glass; border-radius: 50%; color: #1d1d1f; transition: color 150ms }
-.fab:glass-dark { color: #f5f5f7 }
-```
-
-The numbers come one or two frames after the frame that measured them, so a glass that scrolls over a dark picture turns dark right after. rf-app gives them to the UI (`follow_glass`); a loop of its own calls `Ui::set_glass_stats` with `Renderer::take_glass_stats` before its update. A glass inside a layer or a 3D transform, and a glass group (`glass-merge`), is not measured.
-
-**Color spill.** As in Apple's glass, light from colorful content next to a large glass (a sidebar, a sheet) spills a little onto its surface and into its shadow. A small glass (a button) does not spill. With `glass-spill: auto` (the default) a glass whose shorter side is 120px or more spills 0.25, a smaller one nothing.
-
-- **The rim.** Each pixel near the edge reads the blurred backdrop outside the glass: two thicknesses further out along the direction away from the shape. It moves toward that color by `glass-spill`, most on the edge and less to two thicknesses inside, and more for a vivid color than for a pale one. A white, black or gray page spills nothing, so the glass looks as before on a plain page. A red block next to a sidebar tints the sidebar's rim on that side red.
-- **The shadow.** The renderer measures the color around the glass with its other numbers (see "What is behind the glass"; the colorful parts count the most). The node's `box-shadow` moves toward a darker form of that color, by up to twice `glass-spill` times how colorful the color around is. The color comes a frame or two late, like the other numbers.
-
-The spill is in the one draw of the glass: the glass filters a slightly larger part of the backdrop (two thicknesses around the box) and reads it there. No pass is added, and a kept backdrop stays kept. `glass-spill: 0` turns it off; a number turns it on for a glass of any size.
-
-```css
-.sidebar { material: liquid-glass; border-radius: 18px; backdrop-filter: blur(30px); glass-spill: 0.3; box-shadow: 0 8px 30px #00000040 }
-```
-
-**Motion.** All `glass-` properties but `glass-profile` take transitions and animations (`glass-thickness`, `glass-edge` and `glass-depth` only between two values that are not `auto`). The light is two angles, so a highlight that follows the pointer or the tilt of a device is one or two properties to set. Set it through a custom property on the root, and every glass that reads the variable follows:
-
-```css
-.pill { glass-light-angle: var(--light, -45deg); transition: glass-highlight 150ms ease-out, scale 150ms ease-out }
-.pill:active { scale: 0.96; glass-highlight: 1.2 }
-@keyframes turn { to { glass-light-angle: 315deg } }
-```
-
-The app sets `--light` from the pointer's place or from the sensor (`ui.set_css_var(root, "--light", Some("120deg"))`). A glass whose light turns or rises does not blur its backdrop again: only the one draw of the glass changes.
-
-**A touch glows.** On Apple's glass a touch lights the material from inside: the light starts under the finger, spreads over the element and onto the glass near it, then fades. Apple keeps it subtle: the Liquid Glass skin uses 0.3. `glass-glow` is the strength of that light; renderfi gives it a place and a size:
-
-- It starts where the primary button went down on the node (renderfi keeps the last press point; nothing is styled again when the pointer moves). With no recent press in the node it starts in its middle.
-- Its radius grows in 300ms, from a small spot to 1.5 times the distance to the node's farthest corner: past the node's edge.
-- It lights the other shapes of its `glass-merge` group (the group is one glass), weaker with the distance. Sibling glass closer than 16px gets half of it at no gap, less as the gap grows.
-- The light is white, strongest under the finger, and 0 at the radius.
-- With reduced motion (`Ui::set_reduced_motion`) it does not grow and does not spread: it covers the node at once and ends at its far corner.
-
-A transition of `glass-glow` makes the fade. A new press in a glass that still glows starts its glow again there.
-
-```css
-.button { material: liquid-glass; transition: glass-glow 300ms ease-out }
-.button:active { glass-glow: 0.3 }
-@media (prefers-reduced-motion: reduce) { .button { transition: glass-glow 100ms ease-out } }
-```
-
-The glow is a light in the one draw of the glass: its backdrop is not blurred again. Only while the glow grows or its strength changes are the glass and its neighbours drawn again; when the strength is back at 0, nothing more is drawn.
-
-**Glass that comes and goes.** Apple's glass does not fade in and out: it materializes, by bending the light more and more. `glass-presence` is how much of the glass there is, from 0 to 1. It scales all of the glass together: the bend of the rim (and its color fringe), the blur, the tint, the shade, the lights, the glow and the alpha of the node's `box-shadow`. At 0 no glass is drawn: the page shows as it is. Transition it with `@starting-style` for the way in and a class for the way out, and let the content fade:
-
-```css
-.menu { material: liquid-glass; backdrop-filter: blur(20px); transition: glass-presence 240ms ease-out, background-color 240ms ease-out }
-.menu > * { transition: opacity 240ms ease-out }
-@starting-style { .menu { glass-presence: 0; background-color: transparent } .menu > * { opacity: 0 } }
-.menu.closing { glass-presence: 0; background-color: transparent }
-.menu.closing > * { opacity: 0 }
-```
-
-The node's own background is not part of the glass: fade it as above. The blur is not made smaller in each frame (that would blur the backdrop again in every frame): the glass mixes the plain backdrop and the blurred one, which it has anyway, by `glass-presence`. So the kept backdrop holds while the glass comes and goes. A blur mixed by half is not the half blur, but in motion the two look alike.
-
-**Regular and Clear.** Apple's glass has two variants. Regular adapts to what is behind it and works at any size over any content: small parts turn light or dark with their backdrop (`glass-tint: auto` and `:glass-dark`), shadows follow the backdrop (`glass-shadow: auto`). Clear does not adapt: it is always more transparent, so it needs a dimming layer (a dark `background-color` over the glass) and bold, bright content on it, and it is for glass over photos and video. Apple says the two should never be mixed in one UI. In CSS a variant is a set of values; the Liquid Glass skin has both and picks one for the whole UI with `--rf-glass-variant` (see [Skinning](skinning.md)):
-
-```css
-.bar { material: liquid-glass; backdrop-filter: blur(12px); glass-tint: auto; color: #1d1d1f }
-.bar:glass-dark { color: #f5f5f7 }
-.clear .bar { backdrop-filter: blur(4px); glass-tint: #1c1c1e26; glass-adapt: 0; glass-shadow: none; background-color: #0000007a; color: #ffffff }
-```
-
-**Less transparency, and a window without the focus.** With the system's Reduce Transparency, Apple's glass is frostier; in a window that does not have the focus it recedes. Both are media features: `@media (prefers-reduced-transparency: reduce)` (blur and tint more, `glass-refraction: 0` and `glass-dispersion: 0`) and renderfi's `@media (window-focus: inactive)` (a weaker `glass-highlight`, a thicker tint or fill). See [@media](#media).
-
-**Clear or tinted.** The same way, one number can make all glass clearer or more frosted, like the three levels of glass of iOS 26 (More Clear, Default, More Tinted). The Liquid Glass skin does this with `--rf-glass-clarity` (1, 0.7 and 0; see [Skinning](skinning.md)): an `@property` of syntax `"<number>"`, and each fill, tint, `blur()`, `saturate()`, `glass-highlight` and `glass-refraction` is its value times a factor made from it with `calc()`. A fill reads `rgb(from #2a2a2c80 r g b / calc(alpha * var(--k)))`. Math works inside the filter functions too: `blur(calc(24px * var(--k)))`.
-
-**Glass that flows together.** `glass-merge` on a container makes its children with the material one glass. The renderer joins the shapes of the children with a smooth union. Two children that are closer than the length flow into each other like drops, and they part again when they move apart. Animate the children with `translate`, `scale` or the layout: the group takes each child's box where it is drawn in that frame. Merging is for motion (a button that splits off a bar, two drops that pass): glass at rest is not a melted lump. Buttons that belong together sit on one capsule of glass, as in iOS 26.
-
-```css
-.bar { glass-merge: 16px }
-.bar > button { material: liquid-glass; border-radius: 50%; backdrop-filter: blur(8px) }
-.bar > button.open { translate: 30px 0; transition: translate 300ms ease-out }
-```
-
-The glass of a group is drawn by the container, before its children. Its numbers (`glass-edge`, `glass-tint` and the others) and its `backdrop-filter` come from the first child with the material. A group has at most 16 shapes. `glass-merge: 0` makes one glass with no flow.
-
-**What it costs.** A glass is one instance in the frame, and so is a group with all its shapes: it adds no render pass of its own. A glass that spills reads its backdrop two thicknesses further out. The blur of the backdrop costs what a `backdrop-filter` costs, and it is kept in the same way: a glass over a backdrop that does not change is filtered once. Glasses that do not overlap share one cut of the frame's pass (two bars of glass at the two ends of a page: one cut). A glass outside the view is not drawn. A pixel on the rim or in its bloom is the mean of 4 samples across it (up to 16 where the lens presses much of the backdrop into it), so a curved rim is as smooth at 1x as the coverage of its edge; the flat middle takes one. The bloom of the rim is at least 2.5 device pixels wide and the light of the rim is read a device pixel inside the edge, so on a screen of scale 1 the bright rim is a soft band, not a line of one pixel that shows stairs on a curve; at 2x and 3x the look stays. `RenderStats::glass` (the counter "glass" of the profiler) counts the sheets of a frame. On a small device (the `low` [device profile](../device-profiles.md)) the glass has no dispersion and its blur works on a smaller picture; the shape, the refraction, the tint and the highlight are the same.
-
-The CPU renderer draws the same glass as the GPU. One limit: inside a 3D transform with perspective the CPU renderer draws only the filter of the glass (the plain backdrop), not the rim.
-
-**From a web demo.** Liquid glass demos on the web are built from parts. Each has a property here:
-
-| the web demo has | write |
-|---|---|
-| `backdrop-filter: url(#filter)` with an SVG `feDisplacementMap` and a displacement picture of the shape | `material: liquid-glass`. The displacement comes from `border-radius` and Snell's law; `glass-edge` is the width of the bevel in the picture, `glass-profile` its surface function (most demos use the squircle), `glass-thickness` and `glass-refraction` set the `scale` of the map |
-| `backdrop-filter: blur(12px) saturate(180%)` | the same: it is the filter of the glass |
-| three `feDisplacementMap` with a different `scale` per color channel (chromatic aberration) | `glass-dispersion` |
-| `box-shadow: inset 0 1px 0 #ffffff80` and other inset lines for the edge light, or `feSpecularLighting` | `glass-highlight`, `glass-light-angle`, `glass-light-elevation`, `glass-shade`. The inset shadows still work and add to it |
-| `background: rgba(255, 255, 255, 0.15)` for the tint | keep it, or `glass-tint` with `glass-adapt` for a tint that follows the backdrop |
-| script that moves a gradient or a filter with the pointer | set `glass-light-angle` (a custom property on the root) |
-| an SVG "goo" filter (`feGaussianBlur`, then `feColorMatrix` on the alpha) that melts buttons together | `glass-merge` on the container |
-
-Keep the web's own declarations next to the new ones when one stylesheet serves both: a browser skips `material` and the `glass-` properties, and renderfi reads both.
 
 **`mix-blend-mode`** mixes the node's picture with what is behind it. The values are `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference` and `exclusion`, which mix each color channel; `hue`, `saturation`, `color` and `luminosity`, which take that part of the node's color and the rest of the color behind it; and `plus-lighter`, which adds the two pictures (a cross-fade without a dark middle).
 
@@ -2712,7 +2553,7 @@ Things to know:
 
 The shorthand is split into `transition-property`, `transition-duration`, `transition-timing-function`, `transition-delay` and `transition-behavior`, so a rule can change one of them (`.slow { transition-duration: 1s }`) and the stronger rule wins per longhand. Each longhand is a comma list. There are as many transitions as `transition-property` has items; a shorter list repeats from its start (CSS does the same). `transition-behavior: allow-discrete` lets `display` and `overlay` take part (see [Exit with allow-discrete](#exit-with-allow-discrete)); other values that cannot move switch at the end anyway.
 
-Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`, `translate`, `rotate`, `scale`, `offset-path`, `offset-distance`, `offset-rotate`, `offset-anchor`, `offset-position`, `transform-origin`, `perspective`, `perspective-origin`, `filter`, `backdrop-filter`, the `glass-` properties (`glass-refraction`, `glass-edge`, `glass-dispersion`, `glass-highlight`, `glass-light-angle`, `glass-tint`, `glass-adapt`, `glass-shade`, `glass-merge`), `clip-path`, `mask-image`, `mask-position`, `mask-size`, `mix-blend-mode`, `object-position`, `background-image`, `box-shadow`, `text-shadow`, `font-weight`, `font-variation-settings` (axis by axis, when both sides name the same axes), the four corner radii (`border-top-left-radius` and so on), the width and the color of each border side (`border-top-width`, `border-top-color` and so on), `outline-width`, `outline-color` and `outline-offset`.
+Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`, `translate`, `rotate`, `scale`, `offset-path`, `offset-distance`, `offset-rotate`, `offset-anchor`, `offset-position`, `transform-origin`, `perspective`, `perspective-origin`, `filter`, `backdrop-filter`, `clip-path`, `mask-image`, `mask-position`, `mask-size`, `mix-blend-mode`, `object-position`, `background-image`, `box-shadow`, `text-shadow`, `font-weight`, `font-variation-settings` (axis by axis, when both sides name the same axes), the four corner radii (`border-top-left-radius` and so on), the width and the color of each border side (`border-top-width`, `border-top-color` and so on), `outline-width`, `outline-color` and `outline-offset`.
 
 A shorthand moves the longhands of it that move: `transition: background 120ms` moves `background-color` and the background layers, and `border`, `padding`, `margin`, `inset`, `outline` and `font` work the same way.
 

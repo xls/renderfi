@@ -4,7 +4,7 @@
 //!   cargo run --release -p skins
 //!
 //! Pick a skin with the control at the top right, and its dark or light
-//! side with the switch next to it. `RF_SKIN=harbor|liquid-glass|mono|slate|tokyo|default|platform`
+//! side with the switch next to it. `RF_SKIN=harbor|mono|slate|tokyo|default|platform`
 //! and `RF_COLOR_SCHEME=dark|light` choose the start. `RF_SKIN_FILE=my.css` shows
 //! a skin of your own from the asset folder (`RF_ASSETS_DIR`); it reloads
 //! when the file changes. `RF_SYSTEM_FONTS=1` turns the installed fonts on,

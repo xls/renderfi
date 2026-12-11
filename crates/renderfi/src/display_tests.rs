@@ -294,17 +294,16 @@ fn positioned_nodes_are_drawn_after_later_in_flow_siblings() {
 }
 
 /// The paint order of CSS for a node in the flow that is a stacking
-/// context (an opacity below 1, a transform, a filter, backdrop-filter,
-/// the glass material): it is drawn like a positioned node with
-/// `z-index: 0`, so over an absolute sibling before it, and it is hit
-/// first. A plain node in the flow stays under that sibling. (The panel
-/// of the showcase's Liquid Glass demo lay under its feed of photos, and
-/// its Open button could not be clicked.)
+/// context (an opacity below 1, a transform, a filter, backdrop-filter):
+/// it is drawn like a positioned node with `z-index: 0`, so over an
+/// absolute sibling before it, and it is hit first. A plain node in the
+/// flow stays under that sibling. (A glass panel of the showcase lay under
+/// its feed of photos, and its Open button could not be clicked.)
 #[test]
 fn a_stacking_context_in_the_flow_is_drawn_over_an_absolute_sibling_before_it() {
     let css = ".scene { position: relative; width: 300; height: 200 } .feed { position: absolute; left: 0; top: 0; width: 300; height: 200; background-color: #ff0000 }
                .panel { width: 100; height: 100; background-color: #00ff00 }";
-    for (extra, lifts) in [("", false), ("opacity: 0.9", true), ("transform: rotate(1deg)", true), ("filter: blur(1px)", true), ("backdrop-filter: blur(4px)", true), ("material: liquid-glass", true)] {
+    for (extra, lifts) in [("", false), ("opacity: 0.9", true), ("transform: rotate(1deg)", true), ("filter: blur(1px)", true), ("backdrop-filter: blur(4px)", true)] {
         let mut ui = page(css, &format!(r#"<box><box class="scene"><box id="feed" class="feed"/><box id="panel" class="panel" style="{extra}"><box id="button" style="width: 40; height: 20"/></box></box></box>"#));
         let flat = ui.display_list().flatten();
         let order: Vec<u32> = flat.cmds.iter().filter_map(|c| if let Cmd::Rect { fill: rf_render::Fill::Solid(c), .. } = c { Some(*c & 0xFF_FFFF) } else { None }).filter(|c| [0xFF_0000, 0x00_FF00].contains(c)).collect();

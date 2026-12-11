@@ -38,9 +38,6 @@ pub enum CopySource<'a, D: Device> {
     Frame(&'a D::Attachment),
     /// The first mip level of a render target.
     Target(&'a D::TargetTexture),
-    /// A pool texture of effect layers, after the frame's passes (the
-    /// numbers of the frame's glass, `glass.rs`).
-    Layer(&'a D::Texture),
 }
 
 /// What [`GpuRenderer::present_frame`](super::GpuRenderer::present_frame)

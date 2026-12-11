@@ -4471,3 +4471,20 @@ fn rows_with_a_border_on_one_side_are_left_out_when_out_of_view() {
     assert!((10..=40).contains(&painted), "after a scroll: {painted} nodes");
 }
 
+/// A `repeat` in an inline box whose content is skipped
+/// (`content-visibility: auto`, before the first frame shows it) has no
+/// style yet: the line gives it no room, and nothing panics. (Found by
+/// `random_trees_never_panic`.)
+#[test]
+fn a_repeat_in_skipped_inline_content_takes_no_room() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "").unwrap();
+    ui.set_root(root).unwrap();
+    let b1 = ui.add(Some(root), "b", "").unwrap();
+    let b2 = ui.add(Some(b1), "b", "").unwrap();
+    let b3 = ui.add(Some(b2), "b", "").unwrap();
+    let cv = ui.context().intern("content-visibility");
+    ui.set(b3, cv, Value::Atom(ui.context().intern("auto"))).unwrap();
+    let _r = ui.add(Some(b3), "repeat", "").unwrap();
+    let _ = ui.render(497, 360, 1.0);
+}

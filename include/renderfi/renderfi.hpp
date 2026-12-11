@@ -5144,8 +5144,6 @@ public:
     RfResult setSkinCss(std::string_view css) const { return check(ctx_, rfSetSkinCss(ctx_, css.data(), css.size()), "rfSetSkinCss"); }
     /// Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.
     RfResult setSkinScheme(RfSkinScheme scheme) const { return check(ctx_, rfSetSkinScheme(ctx_, scheme), "rfSetSkinScheme"); }
-    /// Change a setting of the skin for the whole app: sets its CSS variable on the root node, so every rule that reads it follows (a change of the glass clarity moves in a short transition). The value is kept in the setting's range. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.
-    RfResult setSkinSetting(RfSkinSetting setting, float value) const { return check(ctx_, rfSetSkinSetting(ctx_, setting, value), "rfSetSkinSetting"); }
 };
 
 /// The undo stack of the context.

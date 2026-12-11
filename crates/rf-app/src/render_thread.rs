@@ -110,17 +110,12 @@ pub struct FrameDone {
     /// Windows: the swapchain's frame latency waitable object (a `HANDLE`
     /// as a number), for the window's frame clock.
     pub waitable: Option<usize>,
-    /// What the frames the GPU finished found behind their glass
-    /// (`Ui::set_glass_stats`).
-    pub glass: Vec<rf_render::GlassStats>,
-    /// A frame that measures glass is still on the GPU.
-    pub glass_pending: bool,
 }
 
 impl FrameDone {
     /// The answer for a frame that was not drawn. `error` says why.
     fn failed(error: String) -> FrameDone {
-        FrameDone { error: Some(error), skipped: false, waiting: false, surface: None, damage: Vec::new(), at: rf_util::time::Instant::now(), waitable: None, glass: Vec::new(), glass_pending: false }
+        FrameDone { error: Some(error), skipped: false, waiting: false, surface: None, damage: Vec::new(), at: rf_util::time::Instant::now(), waitable: None }
     }
 }
 
@@ -173,31 +168,19 @@ impl Backend {
                     error = Some(e.to_string());
                 }
                 let waiting = crate::images_waiting(gpu);
-                let (glass, glass_pending) = (gpu.take_glass_stats(), gpu.glass_stats_pending());
-                FrameDone { error, skipped: target.skipped(), waiting, surface: None, damage: Vec::new(), at: rf_util::time::Instant::now(), waitable: frame_waitable(target), glass, glass_pending }
+                FrameDone { error, skipped: target.skipped(), waiting, surface: None, damage: Vec::new(), at: rf_util::time::Instant::now(), waitable: frame_waitable(target) }
             }
             #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
             Backend::Cpu(renderer) => {
                 let mut surface = p.surface.take().unwrap_or_else(|| Surface::new(p.width.max(1), p.height.max(1)));
                 let damage = renderer.render_changes(&p.list, &p.fonts, &mut surface, p.scale, p.clear).to_vec();
-                let glass = renderer.take_glass_stats();
-                FrameDone { error: None, skipped: false, waiting: false, surface: Some(surface), damage, at: rf_util::time::Instant::now(), waitable: None, glass, glass_pending: false }
+                FrameDone { error: None, skipped: false, waiting: false, surface: Some(surface), damage, at: rf_util::time::Instant::now(), waitable: None }
             }
         }
     }
 }
 
 impl Backend {
-    /// What the frames the GPU finished found behind their glass, and
-    /// whether a frame that measures glass is still on the GPU. Never waits.
-    pub fn take_glass_stats(&mut self) -> (Vec<rf_render::GlassStats>, bool) {
-        match self {
-            Backend::Gpu { gpu, .. } => (gpu.take_glass_stats(), gpu.glass_stats_pending()),
-            #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
-            Backend::Cpu(renderer) => (renderer.take_glass_stats(), false),
-        }
-    }
-
     /// A frame failed half way: the next frame must not build on it. The
     /// CPU renderer draws only what changed since the last frame, so it
     /// forgets that frame and draws the next one in full.

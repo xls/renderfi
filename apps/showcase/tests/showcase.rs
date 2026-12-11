@@ -1755,9 +1755,8 @@ fn the_copy_button_follows_a_skin_switch_and_the_bar_stays_one_line() {
 /// The dialog demo in every skin and side. The dialog that is not modal
 /// is a window in every skin: it has a title bar with a close button, and
 /// a drag of the title bar moves it by the drag. The modal one is an alert
-/// with the app icon: in the skins with a title bar the icon lies below it
-/// and beside the message; in Liquid Glass the alert has no title bar and
-/// the icon is on top. A drag does not move the modal dialog. Pictures of
+/// with the app icon: the icon lies below the title bar and beside the
+/// message. A drag does not move the modal dialog. Pictures of
 /// both go to out/showcase/dialog (for people to look at; never compared,
 /// never committed).
 #[test]
@@ -1816,17 +1815,11 @@ fn the_dialog_demo_drags_by_its_title_bar_in_every_skin() {
             if i.x < d.x || i.y < d.y || i.x + i.width > d.x + d.width || i.y + i.height > d.y + d.height {
                 failures.push(format!("{what}: the icon {i:?} is outside the dialog {d:?}"));
             }
-            if skin == "liquid-glass" {
-                if i.y + i.height > h.y + 0.5 {
-                    failures.push(format!("{what}: the icon {i:?} of the alert is not above its title {h:?}"));
-                }
-            } else {
-                if i.y < h.y + h.height - 0.5 {
-                    failures.push(format!("{what}: the icon {i:?} is not below the title bar {h:?}"));
-                }
-                if m.x < i.x + i.width || m.y > i.y + i.height {
-                    failures.push(format!("{what}: the message {m:?} is not beside the icon {i:?}"));
-                }
+            if i.y < h.y + h.height - 0.5 {
+                failures.push(format!("{what}: the icon {i:?} is not below the title bar {h:?}"));
+            }
+            if m.x < i.x + i.width || m.y > i.y + i.height {
+                failures.push(format!("{what}: the message {m:?} is not beside the icon {i:?}"));
             }
             let from = (h.x + h.width * 0.3, h.y + h.height * 0.5);
             t.drag(from, (from.0 - 60.0, from.1 + 40.0));

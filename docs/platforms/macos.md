@@ -431,8 +431,8 @@ order tells a platform bug from a renderer bug.
 - [ ] Change the accent colour: the log shows a new `accent`.
 - [ ] Accessibility, Display: "Reduce motion", "Increase contrast" and
       "Reduce transparency" show up as `reduced_motion`, `high_contrast`
-      and `reduced_transparency`; with the Liquid Glass skin the glass
-      gets frostier (no bend at the rim) when "Reduce transparency" is on.
+      and `reduced_transparency`; with Harbor the menus get opaque when
+      "Reduce transparency" is on.
 
 **Several windows and popups**
 

@@ -1349,7 +1349,6 @@ enum RfSkin
   RF_SKIN_SLATE 3
   RF_SKIN_PLATFORM 4
   RF_SKIN_TOKYO 5
-  RF_SKIN_LIQUID_GLASS 6
 enum RfSkinScheme
   RF_SKIN_SCHEME_DARK 0
   RF_SKIN_SCHEME_LIGHT 1
@@ -1418,10 +1417,6 @@ fn rfTerminalGetInfo(RfContext, RfNode, RfTerminalInfo*) -> RfResult
 fn rfTerminalGetText(RfContext, RfNode, const char**, size_t*) -> RfResult
 fn rfTerminalFind(RfContext, RfNode, const RfTerminalFindInfo*) -> RfResult
 fn rfSetSkinScheme(RfContext, RfSkinScheme) -> RfResult
-enum RfSkinSetting
-  RF_SKIN_SETTING_GLASS_CLARITY 0
-  RF_SKIN_SETTING_GLASS_VARIANT 1
-fn rfSetSkinSetting(RfContext, RfSkinSetting, float) -> RfResult
 fn rfDataGridSetColumnTemplate(RfContext, RfNode, uint32_t, const char*, size_t, const char*, size_t) -> RfResult
 enum RfTreeEventType
   RF_TREE_EVENT_NONE 0

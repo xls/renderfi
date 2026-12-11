@@ -264,7 +264,7 @@ fn hash_cmd(cmd: &Cmd) -> Option<Hash128> {
         Cmd::StyledBox(b) => h = hash_styled_box(b),
         Cmd::BoxShadow(s) => h = hash_box_shadow(s),
         Cmd::PushClip { .. } | Cmd::PopClip | Cmd::PushTransform { .. } | Cmd::PopTransform | Cmd::List { .. } => return None,
-        Cmd::PushLayer(_) | Cmd::PopLayer | Cmd::Backdrop { .. } | Cmd::Glass(_) | Cmd::PushTransform3d { .. } => return None,
+        Cmd::PushLayer(_) | Cmd::PopLayer | Cmd::Backdrop { .. } | Cmd::PushTransform3d { .. } => return None,
     }
     Some(h)
 }
@@ -423,13 +423,6 @@ fn hash_scope(h: &mut Hash128, cmds: &[Cmd]) -> u8 {
                     has |= HAS_BACKDROP;
                 }
             }
-            Cmd::Glass(glass) => {
-                h.u64(40);
-                hash_glass(h, glass);
-                if layers == 0 {
-                    has |= HAS_BACKDROP;
-                }
-            }
             Cmd::Image { image, .. } if image.target_name().is_some() => {
                 has |= HAS_TARGET;
                 h.hash(hash_cmd(cmd).expect("draws"));
@@ -461,28 +454,6 @@ fn hash_backdrop(h: &mut Hash128, rect: &Rect, radii: &Radii, filter: &[FilterOp
     h.rect(rect);
     hash_radii(h, radii);
     hash_filter(h, filter);
-}
-
-/// What decides the pixels of a `Cmd::Glass` but what is behind it.
-fn hash_glass(h: &mut Hash128, glass: &crate::Glass) {
-    for s in &glass.shapes {
-        h.rect(&s.rect);
-        h.f32s(s.radii[0], s.radii[1]);
-        h.f32s(s.radii[2], s.radii[3]);
-    }
-    hash_filter(h, &glass.filter);
-    h.f32s(glass.merge, glass.refraction);
-    h.f32s(glass.edge.unwrap_or(-1.0), glass.dispersion);
-    h.f32s(glass.highlight, glass.light);
-    h.f32s(glass.adapt, glass.shade);
-    h.f32s(glass.elevation, glass.thickness.unwrap_or(-1.0));
-    h.u32s(glass.tint, glass.shapes.len() as u32);
-    h.u32s(glass.profile.code() as u32, 0);
-    h.f32s(glass.presence, glass.spill.unwrap_or(-1.0));
-    if let Some(g) = &glass.glow {
-        h.f32s(g.at[0], g.at[1]);
-        h.f32s(g.radius, g.strength);
-    }
 }
 
 /// A record that reads the pixels drawn before it: a `Cmd::Backdrop`, or
@@ -735,17 +706,6 @@ impl Walk<'_> {
                     hash_backdrop(&mut h, rect, radii, filter);
                     let b = device_box(&at(rect), self.device(), scale);
                     self.readers.push(Reader { cache: *cache, item: self.items.len() as u32, changed: true, reads_only: false });
-                    self.push(h, (dx, dy), b);
-                }
-                // (a glass reads and writes like a backdrop; one that
-                // spills reads the colour around it too)
-                Cmd::Glass(glass) => {
-                    let mut h = Hash128::seed(24);
-                    hash_glass(&mut h, glass);
-                    let (r, reach) = (glass.bounds(), glass.reach());
-                    let r = Rect::new(r.x - reach, r.y - reach, r.width + 2.0 * reach, r.height + 2.0 * reach);
-                    let b = device_box(&at(&r), self.device(), scale);
-                    self.readers.push(Reader { cache: glass.cache, item: self.items.len() as u32, changed: true, reads_only: true });
                     self.push(h, (dx, dy), b);
                 }
                 // What is inside a 3D transform is one record that can

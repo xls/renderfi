@@ -144,7 +144,6 @@ mod counter;
 mod line;
 mod profile;
 mod device;
-mod glass;
 mod keep;
 mod layers;
 mod renderer;
@@ -177,7 +176,6 @@ pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetPixel
 pub use device::{CopySource, Device, PassTarget, PresentHook};
 pub use keep::Changed;
 pub use line::KIND_LINE;
-pub use glass::{KIND_GLASS, KIND_GLASS_STATS};
 pub use renderer::GpuRenderer;
 
 use crate::cpu::clamp_radius;
@@ -428,10 +426,6 @@ pub struct Frame<'a> {
     /// the target is cleared to its color and the rectangle is not drawn
     /// (see [`Background`]). `None`: clear to the frame's clear color.
     pub background: Option<Background>,
-    /// The glass this frame measures (`Glass::stats`): the pool slot whose
-    /// first row has one texel for each, and the glass's names, in order.
-    /// The renderer copies the row back (see `glass.rs`).
-    pub glass_stats: Option<(u32, &'a [u64])>,
 }
 
 /// View plain `repr(C)` data as bytes for an upload.
@@ -497,13 +491,11 @@ pub struct BuilderOptions {
     pub picture_density: Option<f32>,
     /// See [`ProfileSettings::blur_sigma`]. `None`: the profile's.
     pub blur_sigma: Option<f32>,
-    /// See [`ProfileSettings::glass_reduced`]. `None`: the profile's.
-    pub glass_reduced: Option<bool>,
 }
 
 impl Default for BuilderOptions {
     fn default() -> Self {
-        BuilderOptions { page_size: 2048, atlas_budget: None, picture_budget: None, upload_budget: None, layer_budget: None, profile: None, scene_samples: None, picture_density: None, blur_sigma: None, glass_reduced: None }
+        BuilderOptions { page_size: 2048, atlas_budget: None, picture_budget: None, upload_budget: None, layer_budget: None, profile: None, scene_samples: None, picture_density: None, blur_sigma: None }
     }
 }
 
@@ -591,9 +583,6 @@ pub struct BuildStats {
     /// Of `effect_passes`: the steps of SVG filter graphs
     /// (`FilterOp::Graph`). A graph whose pictures are kept adds none.
     pub filter_passes: usize,
-    /// Sheets of glass drawn in this frame (`Cmd::Glass`: one instance
-    /// each, however many shapes it has).
-    pub glass: usize,
     /// Instances that were not made again: they came from parts of the
     /// display list that the frame before had too (see `keep.rs`).
     pub kept_instances: usize,
@@ -918,7 +907,6 @@ impl Builder {
             effect_passes: self.fx.effect_passes,
             filter_passes: self.fx.filter_passes,
             effect_texels: self.fx.effect_texels,
-            glass: self.fx.glass,
             kept_instances: self.keep.kept_instances(),
             stored_instances: self.keep.stored_instances(),
             micros: t0.elapsed().as_micros(),
@@ -931,7 +919,6 @@ impl Builder {
         if self.stats.filter_passes > 0 {
             rf_trace::counter!("filter passes", self.stats.filter_passes);
         }
-        rf_trace::counter!("glass", self.stats.glass);
         self.frame()
     }
 
@@ -1021,12 +1008,6 @@ impl Builder {
                 }
                 Cmd::PopLayer => {}
                 Cmd::Backdrop { rect, radii, filter, cache } => self.backdrop(rect, radii, filter, *cache, off, fonts, scale),
-                // (without the feature there is no glass: `DisplayList::glass`)
-                Cmd::Glass(glass) => {
-                    if cfg!(feature = "liquid-glass") {
-                        self.glass(glass, off, fonts, scale);
-                    }
-                }
                 Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating, cut } => self.open_3d(matrix, *flatten, *backface_hidden, *animating, cut.as_deref(), off, scale),
                 Cmd::PopClip => {
                     if self.clip_stack.len() > 1 {
@@ -1307,8 +1288,7 @@ impl Builder {
 
     /// The frame made by the last `build`.
     pub fn frame(&self) -> Frame<'_> {
-        let glass_stats = self.fx.stats_slot.map(|slot| (slot, &self.fx.stats_keys[..]));
-        Frame { instances: &self.instances, clips: &self.clips, batches: &self.fx.done, overlay: self.overlay, steps: &self.fx.steps, layers: self.fx.pool.textures(), background: self.background, glass_stats }
+        Frame { instances: &self.instances, clips: &self.clips, batches: &self.fx.done, overlay: self.overlay, steps: &self.fx.steps, layers: self.fx.pool.textures(), background: self.background }
     }
 
     /// Index of the active clip, and how its instances are placed.
