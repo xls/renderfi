@@ -3613,6 +3613,47 @@ mod tests {
         assert!(deaths >= 1, "nobody died in five minutes: too easy");
     }
 
+    /// Which sounds a fight with shielded enemies asks for, while the
+    /// crush shield stays off (its meter is kept empty): the cues a second.
+    /// `cargo test --release -p game-hud -- --ignored --nocapture cue_trace`
+    #[test]
+    #[ignore]
+    fn cue_trace() {
+        let mut game = Game::new(5);
+        game.skip_to_level(6);
+        game.skip_to_wave(7);
+        // a crowd of the shielded kinds, and chargers, around the player
+        let p = game.pos;
+        for i in 0..12 {
+            let kind = [Kind::Zealot, Kind::Wisp, Kind::Charger, Kind::Sniper][i % 4];
+            game.spawn(kind, p + V::angle(i as f32 * 0.52) * (350.0 + (i % 3) as f32 * 120.0));
+        }
+        game.spawn_group(3, p + v(0.0, -450.0));
+        let mut counts = [0u32; Sfx::COUNT];
+        let mut crushing = 0;
+        let seconds = 20;
+        for _ in 0..60 * seconds {
+            game.meter = 0.0;
+            game.autopilot();
+            game.tick(DT);
+            crushing += game.crushing as u32;
+            for (c, n) in counts.iter_mut().zip(game.sfx.iter_mut()) {
+                *c += *n as u32;
+                *n = 0;
+            }
+            if game.mode != Mode::Play {
+                break;
+            }
+        }
+        let shielded = game.enemies.iter().filter(|e| e.life.shield_max > 0.0).count();
+        eprintln!("wave {}, {} enemies ({shielded} shielded), ticks with the crush shield on: {crushing}", game.wave, game.enemies.len());
+        let mut rows: Vec<_> = Sfx::ALL.iter().zip(counts).filter(|r| r.1 > 0).collect();
+        rows.sort_by_key(|r| std::cmp::Reverse(r.1));
+        for (s, n) in rows {
+            eprintln!("{s:?}: {n} cues, {:.1} a second", n as f32 / seconds as f32);
+        }
+    }
+
     #[test]
     fn the_same_seed_plays_the_same_game() {
         let play = || {

@@ -133,8 +133,8 @@ pub fn patch(s: Sfx) -> &'static Patch {
     const LOADED: Patch = Patch { wave: TRI, hz: 880.0, arp: &[0, 12], arp_ticks: 2, noise: 1, gate: 4, len: 10, level: 0.4, ..BASE };
     const DRY: Patch = Patch { pw: 0x100, hz: 3000.0, sr: 0x02, gate: 1, len: 3, level: 0.25, ..BASE };
     const HURT: Patch = Patch { wave: SAW, hz: 330.0, slide: 0.93, arp: &[0, 1], gate: 10, len: 22, level: 0.55, ..BASE };
-    const SHIELD_ON: Patch = Patch { pw: 0x200, pw_step: 100, hz: 200.0, slide: 1.06, ad: 0x20, sr: 0x88, gate: 25, len: 45, cut: 400, cut_step: 40, res: 10, level: 0.6, ..BASE };
-    const SHIELD_OFF: Patch = Patch { hz: 800.0, slide: 0.94, sr: 0x88, gate: 18, len: 32, level: 0.45, ..BASE };
+    const SHIELD_ON: Patch = Patch { pw: 0x200, pw_step: 100, hz: 200.0, slide: 1.06, ad: 0x20, sr: 0x88, gate: 25, len: 45, cut: 400, cut_step: 40, res: 10, level: 0.35, ..BASE };
+    const SHIELD_OFF: Patch = Patch { hz: 800.0, slide: 0.94, sr: 0x88, gate: 18, len: 32, level: 0.3, ..BASE };
     const CRUSH: Patch = Patch { wave: NOISE, hz: 420.0, sr: 0x05, gate: 2, len: 9, cut: 600, res: 6, level: 0.5, ..BASE };
     const PULSE_FX: Patch = Patch { wave: TRI, hz: 130.0, slide: 0.97, noise: 2, sr: 0x0A, gate: 12, len: 45, level: 0.8, ..BASE };
     const DASH: Patch = Patch { wave: NOISE, hz: 1500.0, slide: 1.08, sr: 0x06, gate: 6, len: 16, cut: 500, cut_step: 80, res: 4, mode: HIGH, level: 0.5, ..BASE };
@@ -143,7 +143,8 @@ pub fn patch(s: Sfx) -> &'static Patch {
     const PICKUP: Patch = Patch { wave: TRI, hz: 1046.5, arp: &[0, 7, 12], arp_ticks: 2, gate: 6, len: 14, level: 0.45, ..BASE };
     const WAVE: Patch = Patch { wave: SAW, hz: 220.0, arp: &[0, 0, 0, 5, 5, 5, 7, 7, 7, 12], arp_ticks: 3, sr: 0x99, gate: 30, len: 55, cut: 500, cut_step: 30, res: 8, level: 0.55, ..BASE };
     const ENEMY_SHOT: Patch = Patch { hz: 700.0, slide: 0.93, gate: 3, len: 9, level: 0.2, ..BASE };
-    const CHARGE: Patch = Patch { wave: SAW, hz: 110.0, slide: 1.05, sr: 0x86, gate: 20, len: 32, level: 0.5, ..BASE };
+    // a charger winds up: short and under the weapons
+    const CHARGE: Patch = Patch { wave: SAW, hz: 110.0, slide: 1.07, sr: 0x84, gate: 10, len: 16, cut: 700, cut_step: 30, res: 4, level: 0.22, ..BASE };
     const SWITCH: Patch = Patch { hz: 1200.0, arp: &[0, 5], gate: 2, len: 5, level: 0.28, ..BASE };
     const ROCKET: Patch = Patch { wave: NOISE, hz: 900.0, ad: 0x20, sr: 0x08, gate: 10, len: 50, cut: 300, cut_step: 25, res: 4, mode: BAND, level: 1.1, ..BASE };
     const ROCKET_BLAST: Patch = Patch { wave: NOISE, hz: 520.0, slide: 0.97, sr: 0x0B, gate: 10, len: 90, cut: 2047, cut_step: -22, res: 11, level: 1.0, ..BASE };
@@ -152,7 +153,9 @@ pub fn patch(s: Sfx) -> &'static Patch {
     const MINE_BLAST: Patch = Patch { wave: NOISE, hz: 450.0, sr: 0x0B, gate: 8, len: 80, cut: 2000, cut_step: -25, res: 10, level: 1.0, ..BASE };
     const CORE_BLAST: Patch = Patch { wave: NOISE, hz: 320.0, slide: 0.98, sr: 0x0B, gate: 10, len: 90, cut: 1600, cut_step: -18, res: 13, level: 1.0, ..BASE };
     const CHAIN: Patch = Patch { wave: TRI, hz: 660.0, arp: &[0, 12], gate: 6, len: 15, level: 0.5, ..BASE };
-    const FUSE: Patch = Patch { pw: 0x200, pw_step: 200, hz: 400.0, slide: 1.07, gate: 25, len: 30, level: 0.42, ..BASE };
+    // a zealot lights its fuse: a short rising blip, quiet (it sounded
+    // like the crush shield starting, and a crowd stacked it)
+    const FUSE: Patch = Patch { pw: 0x600, hz: 600.0, slide: 1.06, sr: 0x83, gate: 8, len: 12, level: 0.16, ..BASE };
     const ZAP: Patch = Patch { wave: NOISE, hz: 8000.0, slide: 0.9, gate: 4, len: 14, cut: 1500, res: 14, mode: BAND, level: 0.55, ..BASE };
     // a tether forms: a short, quiet crackle (no loop)
     const LINK: Patch = Patch { wave: NOISE, hz: 5000.0, arp: &[0, 7, -5, 12], sr: 0x03, gate: 4, len: 10, cut: 1200, cut_step: 60, res: 8, mode: BAND, level: 0.22, ..BASE };
@@ -197,6 +200,17 @@ pub fn patch(s: Sfx) -> &'static Patch {
         Sfx::Fuse => &FUSE,
         Sfx::Zap => &ZAP,
         Sfx::Link => &LINK,
+    }
+}
+
+/// The fewest ticks between two starts of a sound that many enemies can
+/// ask for at once (0: no limit).
+fn gap(s: Sfx) -> u32 {
+    match s {
+        Sfx::Fuse => 30,
+        Sfx::Charge | Sfx::Link => 20,
+        Sfx::MineBeep | Sfx::EnemyShot | Sfx::Zap => 15,
+        _ => 0,
     }
 }
 
@@ -255,6 +269,9 @@ pub struct Board {
     music_gain: f32,
     /// Ticks since start, to find the oldest voice to take.
     now: u32,
+    /// The tick each sound last started, to keep a gap between the
+    /// sounds a crowd of enemies asks for (see `gap`).
+    last_start: [u32; Sfx::COUNT],
 }
 
 impl Board {
@@ -278,6 +295,7 @@ impl Board {
             fx_gain: 0.8,
             music_gain: 0.6,
             now: 0,
+            last_start: [u32::MAX; Sfx::COUNT],
         };
         // the loops' chip: voice 0 the crush shield's hum, soft and
         // through a low pass; it fades in (attack 10, a quarter second)
@@ -285,7 +303,7 @@ impl Board {
         let l = &mut b.chips[LOOPS];
         l.set_hz(0, 55.0);
         l.set_adsr(0, 0xA0, 0xF9);
-        l.voices[0].level = 0.28;
+        l.voices[0].level = 0.16;
         l.route = 1;
         l.set_filter(300, 4);
         Player::setup(&mut b.chips[MUSIC]);
@@ -295,6 +313,13 @@ impl Board {
     pub fn command(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::Play(s, shift) => {
+                // a sound that many enemies make starts at most once in
+                // its gap: a crowd does not stack it
+                let last = self.last_start[s as usize];
+                if last != u32::MAX && self.now.wrapping_sub(last) < gap(s) {
+                    return;
+                }
+                self.last_start[s as usize] = self.now;
                 self.play(patch(s), shift);
                 for &p in layers(s) {
                     self.play(p, shift);
@@ -785,6 +810,22 @@ mod tests {
             assert!(l > music, "{s:?} at {l:.4} is under the music ({music:.4})");
             assert!(l < music * 4.0, "{s:?} at {l:.4} is far over the music ({music:.4})");
         }
+    }
+
+    /// A crowd of enemies that light their fuses or wind up at once
+    /// starts each sound once in its gap.
+    #[test]
+    fn a_crowd_does_not_stack_enemy_cues() {
+        let mut b = Board::new(RATE);
+        for _ in 0..6 {
+            b.command(Cmd::Play(Sfx::Fuse, 0.0));
+            b.command(Cmd::Play(Sfx::Charge, 0.0));
+        }
+        let playing = |b: &Board| b.playing.iter().flatten().flatten().count();
+        assert_eq!(playing(&b), 2, "one fuse, one wind-up");
+        run(&mut b, 0.35);
+        b.command(Cmd::Play(Sfx::Fuse, 0.0));
+        assert!(b.playing.iter().flatten().flatten().any(|q| std::ptr::eq(q.patch, patch(Sfx::Fuse))), "after the gap it plays again");
     }
 
     /// What a second of sound costs on this machine, with every chip busy:
