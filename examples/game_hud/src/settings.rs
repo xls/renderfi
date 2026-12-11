@@ -103,8 +103,11 @@ fn place(k: &Knob) -> (&'static str, Option<&'static str>, &'static str) {
                 Field::Rate => "fire_rate",
                 Field::Ammo => "ammo",
                 Field::Reload => "reload_seconds",
-                Field::Speed if arc => "reach",
                 Field::Speed => "speed",
+                Field::Range => "range",
+                Field::FalloffStart => "falloff_start",
+                Field::FalloffMin => "falloff_min",
+                Field::BlastMin => "blast_falloff_min",
                 Field::Blast => "blast_radius",
                 Field::Bounces => "bounces",
                 Field::Pierce if arc => "jumps",
@@ -122,6 +125,7 @@ fn place(k: &Knob) -> (&'static str, Option<&'static str>, &'static str) {
         Target::ShieldRegen => ("enemy_shields", None, "regen_per_second"),
         Target::SpawnScale => ("game", None, "spawn_rate"),
         Target::MaxHealth => ("game", None, "player_health"),
+        Target::RangeRing => ("game", None, "range_ring"),
     }
 }
 
@@ -256,6 +260,19 @@ mod tests {
         }
         assert_eq!((back.sfx_volume, back.music_volume, back.muted, back.music), (30, 90, true, false));
         assert_eq!(to_json(&back), text, "the same file again");
+        // the range and falloff keys go round too
+        let mut game = Game::new(4);
+        let knobs = game.knobs.clone();
+        for k in knobs.iter().filter(|k| matches!(k.target, Target::Weapon(0, Field::Range | Field::FalloffStart | Field::FalloffMin) | Target::Weapon(3, Field::BlastMin))) {
+            game.tune.nudge(k, -2);
+        }
+        let text = to_json(&game);
+        for key in ["\"range\": 880", "\"falloff_start\": 430", "\"falloff_min\": 0.5", "\"blast_falloff_min\": 0.25"] {
+            assert!(text.contains(key), "{key} in {text}");
+        }
+        let mut back = Game::new(5);
+        assert!(apply(&mut back, &text).is_empty());
+        assert_eq!((back.tune.arms[0].range, back.tune.arms[0].falloff_start, back.tune.arms[3].blast_min), (880.0, 430.0, 0.25));
         // the defaults write only the sound
         let plain = to_json(&Game::new(3));
         assert!(!plain.contains("weapons") && plain.contains("\"effects\": 80"), "{plain}");
