@@ -284,8 +284,9 @@ pub struct Weapon {
     pub(crate) rate: f32,
     pub(crate) damage: f32,
     pub(crate) pellets: u32,
-    /// Random spread of each bullet in radians, its speed and its life.
-    /// The arc caster's speed is its reach.
+    /// Random spread of each bullet in radians (the arc: its cone), its
+    /// speed, and a mine's fuse in seconds (`life`; a bullet lives by its
+    /// `range`).
     pub(crate) spread: f32,
     pub(crate) speed: f32,
     pub(crate) life: f32,
@@ -307,6 +308,28 @@ pub struct Weapon {
     pub sound: Sfx,
     /// What kind of damage it does (against shields, armor and health).
     pub dmg: Dmg,
+    /// How far it reaches: a bullet goes no farther, a beam stops there,
+    /// an arc strikes no farther (mines: not used).
+    pub(crate) range: f32,
+    /// Damage over distance: full up to `falloff_start`, then down in a
+    /// straight line to `falloff_min` times at `range`. Weapons that
+    /// burst (rockets, missiles, mines) lose nothing over their flight:
+    /// their start is their range.
+    pub(crate) falloff_start: f32,
+    pub(crate) falloff_min: f32,
+    /// A burst's damage at the edge of its radius, times its damage at
+    /// the middle (1: the same everywhere).
+    pub(crate) blast_min: f32,
+}
+
+/// The part of a weapon's damage left at `dist`: 1 up to `start`, then a
+/// straight line down to `min` at `range`.
+pub fn falloff(dist: f32, start: f32, range: f32, min: f32) -> f32 {
+    if dist <= start || range <= start {
+        return 1.0;
+    }
+    let k = ((dist - start) / (range - start)).clamp(0.0, 1.0);
+    1.0 + (min - 1.0) * k
 }
 
 /// Kinds of damage. Each layer of an enemy takes each kind differently:
@@ -429,16 +452,16 @@ impl Layers {
 }
 
 pub const WEAPONS: [Weapon; 10] = [
-    Weapon { name: "VX-9 Carbine", code: "VX9", rarity: "rare", text: "Automatic. 9 rounds a second, 30 in a magazine.", level: 1, rate: 9.0, damage: 14.0, pellets: 1, spread: 0.045, speed: 1150.0, life: 0.9, pierce: 1, bounces: 0, homing: 0.0, splash: 0.0, mag: 30, reload: 1.3, cost: 1, fire: Fire::Shot, look: Look::Slug, sound: Sfx::Carbine, dmg: Dmg::Kinetic },
-    Weapon { name: "Breach scattergun", code: "SG", rarity: "epic", text: "Seven pellets a shot. Deadly up close, 8 shells.", level: 2, rate: 1.7, damage: 12.0, pellets: 7, spread: 0.30, speed: 950.0, life: 0.38, pierce: 1, bounces: 0, homing: 0.0, splash: 0.0, mag: 8, reload: 1.6, cost: 2, fire: Fire::Shot, look: Look::Pellet, sound: Sfx::Scatter, dmg: Dmg::Kinetic },
-    Weapon { name: "Ricochet launcher", code: "RC", rarity: "rare", text: "Heavy discs that bounce off the walls three times and go through two enemies.", level: 3, rate: 3.2, damage: 26.0, pellets: 1, spread: 0.03, speed: 820.0, life: 2.4, pierce: 2, bounces: 3, homing: 0.0, splash: 0.0, mag: 12, reload: 1.5, cost: 2, fire: Fire::Shot, look: Look::Disc, sound: Sfx::Ricochet, dmg: Dmg::Kinetic },
-    Weapon { name: "Talon rockets", code: "RK", rarity: "rare", text: "Slow rockets that fly straight and burst wide and hard. Quick enemies can dodge them.", level: 4, rate: 1.6, damage: 80.0, pellets: 1, spread: 0.0, speed: 390.0, life: 3.0, pierce: 1, bounces: 0, homing: 0.0, splash: 130.0, mag: 6, reload: 1.8, cost: 3, fire: Fire::Shot, look: Look::Rocket, sound: Sfx::Rocket, dmg: Dmg::Blast },
-    Weapon { name: "Hammer LMG", code: "LMG", rarity: "epic", text: "100 rounds at 13 a second. The reload is long: almost 4 seconds.", level: 5, rate: 13.0, damage: 11.0, pellets: 1, spread: 0.10, speed: 1250.0, life: 0.8, pierce: 1, bounces: 0, homing: 0.0, splash: 0.0, mag: 100, reload: 3.8, cost: 1, fire: Fire::Shot, look: Look::Tracer, sound: Sfx::Lmg, dmg: Dmg::Pierce },
-    Weapon { name: "Lure mines", code: "MN", rarity: "epic", text: "Drops a mine that pulls the enemies near it in, then bursts. 5 a load.", level: 6, rate: 1.5, damage: 110.0, pellets: 1, spread: 0.0, speed: 0.0, life: 7.0, pierce: 0, bounces: 0, homing: 0.0, splash: 140.0, mag: 5, reload: 3.0, cost: 6, fire: Fire::Mine, look: Look::Rail, sound: Sfx::MineDrop, dmg: Dmg::Blast },
-    Weapon { name: "Lance rail rifle", code: "RL", rarity: "legendary", text: "Slow and heavy: one slug kills almost anything and goes through 5 enemies and their armor.", level: 7, rate: 1.0, damage: 750.0, pellets: 1, spread: 0.0, speed: 2300.0, life: 0.8, pierce: 5, bounces: 0, homing: 0.0, splash: 0.0, mag: 5, reload: 2.0, cost: 6, fire: Fire::Shot, look: Look::Rail, sound: Sfx::Rail, dmg: Dmg::Pierce },
-    Weapon { name: "Sunder beam", code: "SB", rarity: "legendary", text: "A wide beam to the wall. It burns every enemy in its way. 4 seconds a charge.", level: 8, rate: 10.0, damage: 16.0, pellets: 1, spread: 0.0, speed: 0.0, life: 0.0, pierce: 0, bounces: 0, homing: 0.0, splash: 0.0, mag: 40, reload: 2.6, cost: 1, fire: Fire::Beam, look: Look::Rail, sound: Sfx::Beam, dmg: Dmg::Energy },
-    Weapon { name: "Swarm pod", code: "SW", rarity: "epic", text: "Three missiles a shot that find their target and burst.", level: 9, rate: 1.8, damage: 22.0, pellets: 3, spread: 0.9, speed: 560.0, life: 2.5, pierce: 1, bounces: 0, homing: 5.0, splash: 75.0, mag: 8, reload: 2.0, cost: 3, fire: Fire::Shot, look: Look::Missile, sound: Sfx::Swarm, dmg: Dmg::Blast },
-    Weapon { name: "Arc caster", code: "AC", rarity: "legendary", text: "Lightning that jumps from the enemy in front to four more.", level: 10, rate: 3.5, damage: 26.0, pellets: 1, spread: 0.5, speed: 520.0, life: 0.0, pierce: 5, bounces: 0, homing: 0.0, splash: 0.0, mag: 20, reload: 1.8, cost: 2, fire: Fire::Arc, look: Look::Rail, sound: Sfx::Arc, dmg: Dmg::Energy },
+    Weapon { name: "VX-9 Carbine", code: "VX9", rarity: "rare", text: "Automatic. 9 rounds a second, 30 in a magazine.", level: 1, rate: 9.0, damage: 14.0, pellets: 1, spread: 0.045, speed: 1150.0, life: 0.9, pierce: 1, bounces: 0, homing: 0.0, splash: 0.0, mag: 30, reload: 1.3, cost: 1, fire: Fire::Shot, look: Look::Slug, sound: Sfx::Carbine, dmg: Dmg::Kinetic , range: 900.0, falloff_start: 450.0, falloff_min: 0.6, blast_min: 1.0 },
+    Weapon { name: "Breach scattergun", code: "SG", rarity: "epic", text: "Seven pellets a shot. Deadly up close, 8 shells.", level: 2, rate: 1.7, damage: 12.0, pellets: 7, spread: 0.30, speed: 950.0, life: 0.38, pierce: 1, bounces: 0, homing: 0.0, splash: 0.0, mag: 8, reload: 1.6, cost: 2, fire: Fire::Shot, look: Look::Pellet, sound: Sfx::Scatter, dmg: Dmg::Kinetic , range: 360.0, falloff_start: 120.0, falloff_min: 0.25, blast_min: 1.0 },
+    Weapon { name: "Ricochet launcher", code: "RC", rarity: "rare", text: "Heavy discs that bounce off the walls five times and fly far; they go through two enemies.", level: 3, rate: 3.2, damage: 26.0, pellets: 1, spread: 0.03, speed: 820.0, life: 2.4, pierce: 2, bounces: 5, homing: 0.0, splash: 0.0, mag: 12, reload: 1.5, cost: 2, fire: Fire::Shot, look: Look::Disc, sound: Sfx::Ricochet, dmg: Dmg::Kinetic , range: 6000.0, falloff_start: 6000.0, falloff_min: 1.0, blast_min: 1.0 },
+    Weapon { name: "Talon rockets", code: "RK", rarity: "rare", text: "Slow rockets that fly straight and burst wide and hard. Quick enemies can dodge them.", level: 4, rate: 1.6, damage: 80.0, pellets: 1, spread: 0.0, speed: 390.0, life: 3.0, pierce: 1, bounces: 0, homing: 0.0, splash: 130.0, mag: 6, reload: 1.8, cost: 3, fire: Fire::Shot, look: Look::Rocket, sound: Sfx::Rocket, dmg: Dmg::Blast , range: 1100.0, falloff_start: 1100.0, falloff_min: 1.0, blast_min: 0.35 },
+    Weapon { name: "Hammer LMG", code: "LMG", rarity: "epic", text: "100 rounds at 13 a second. The reload is long: almost 4 seconds.", level: 5, rate: 13.0, damage: 11.0, pellets: 1, spread: 0.10, speed: 1250.0, life: 0.8, pierce: 1, bounces: 0, homing: 0.0, splash: 0.0, mag: 100, reload: 3.8, cost: 1, fire: Fire::Shot, look: Look::Tracer, sound: Sfx::Lmg, dmg: Dmg::Pierce , range: 1000.0, falloff_start: 650.0, falloff_min: 0.75, blast_min: 1.0 },
+    Weapon { name: "Lure mines", code: "MN", rarity: "epic", text: "Drops a mine that pulls the enemies near it in, then bursts. 5 a load.", level: 6, rate: 1.5, damage: 110.0, pellets: 1, spread: 0.0, speed: 0.0, life: 7.0, pierce: 0, bounces: 0, homing: 0.0, splash: 140.0, mag: 5, reload: 3.0, cost: 6, fire: Fire::Mine, look: Look::Rail, sound: Sfx::MineDrop, dmg: Dmg::Blast , range: 0.0, falloff_start: 0.0, falloff_min: 1.0, blast_min: 0.4 },
+    Weapon { name: "Lance rail rifle", code: "RL", rarity: "legendary", text: "Slow and heavy: one slug kills almost anything and goes through 5 enemies and their armor.", level: 7, rate: 1.0, damage: 750.0, pellets: 1, spread: 0.0, speed: 2300.0, life: 0.8, pierce: 5, bounces: 0, homing: 0.0, splash: 0.0, mag: 5, reload: 2.0, cost: 6, fire: Fire::Shot, look: Look::Rail, sound: Sfx::Rail, dmg: Dmg::Pierce , range: 1800.0, falloff_start: 1800.0, falloff_min: 1.0, blast_min: 1.0 },
+    Weapon { name: "Sunder beam", code: "SB", rarity: "legendary", text: "A wide beam to the wall. It burns every enemy in its way. 4 seconds a charge.", level: 8, rate: 10.0, damage: 16.0, pellets: 1, spread: 0.0, speed: 0.0, life: 0.0, pierce: 0, bounces: 0, homing: 0.0, splash: 0.0, mag: 40, reload: 2.6, cost: 1, fire: Fire::Beam, look: Look::Rail, sound: Sfx::Beam, dmg: Dmg::Energy , range: 1400.0, falloff_start: 700.0, falloff_min: 0.6, blast_min: 1.0 },
+    Weapon { name: "Swarm pod", code: "SW", rarity: "epic", text: "Three missiles a shot that find their target and burst.", level: 9, rate: 1.8, damage: 22.0, pellets: 3, spread: 0.9, speed: 560.0, life: 2.5, pierce: 1, bounces: 0, homing: 5.0, splash: 75.0, mag: 8, reload: 2.0, cost: 3, fire: Fire::Shot, look: Look::Missile, sound: Sfx::Swarm, dmg: Dmg::Blast , range: 1300.0, falloff_start: 1300.0, falloff_min: 1.0, blast_min: 0.5 },
+    Weapon { name: "Arc caster", code: "AC", rarity: "legendary", text: "Lightning that jumps from the enemy in front to four more.", level: 10, rate: 3.5, damage: 26.0, pellets: 1, spread: 0.5, speed: 520.0, life: 0.0, pierce: 5, bounces: 0, homing: 0.0, splash: 0.0, mag: 20, reload: 1.8, cost: 2, fire: Fire::Arc, look: Look::Rail, sound: Sfx::Arc, dmg: Dmg::Energy , range: 380.0, falloff_start: 200.0, falloff_min: 0.7, blast_min: 1.0 },
 ];
 
 /// The experience to reach each level from 2 to 10 (one new weapon each);
@@ -661,6 +684,12 @@ pub struct Bullet {
     splash: f32,
     dmg: Dmg,
     pub look: Look,
+    /// How far it flew, how far it may fly, and its falloff (start, the
+    /// part left at the end) and its burst's edge.
+    dist: f32,
+    range: f32,
+    fall: (f32, f32),
+    blast_min: f32,
     /// True for enemy shots.
     pub foe: bool,
     /// The last enemy it hit, so it hits each enemy once.
@@ -764,6 +793,8 @@ pub struct Mine {
     beep: f32,
     damage: f32,
     radius: f32,
+    /// The burst's damage at its edge, times the middle's.
+    edge: f32,
 }
 /// A mine's lure reach, the time it takes to arm, and the most on the
 /// floor at once.
@@ -947,6 +978,8 @@ pub struct Game {
     next_id: u32,
     /// A tiny random number generator (no crates).
     seed: u64,
+    /// Tests of exact damage turn critical hits off.
+    no_crits: bool,
 }
 
 impl Game {
@@ -1038,7 +1071,14 @@ impl Game {
             last_crit: false,
             next_id: 1,
             seed: seed | 1,
+            no_crits: false,
         }
+    }
+
+    /// No critical hits from here on (for tests of exact damage).
+    #[cfg(test)]
+    fn random_off(&mut self) {
+        self.no_crits = true;
     }
 
     fn random(&mut self) -> f32 {
@@ -1590,7 +1630,7 @@ impl Game {
         }
         for &(pos, dir, bolt) in &shots {
             let (speed, damage, look) = if bolt { (950.0, 18.0 * hits_harder, Look::Bolt) } else { (380.0, 12.0 * hits_harder, Look::Orb) };
-            self.bullets.push(Bullet { pos: pos + dir * 20.0, vel: dir * speed, life: 2.5, damage, pierce: 1, bounces: 0, homing: 0.0, splash: 0.0, dmg: Dmg::Kinetic, look, foe: true, last: 0 });
+            self.bullets.push(Bullet { pos: pos + dir * 20.0, vel: dir * speed, life: 2.5, damage, pierce: 1, bounces: 0, homing: 0.0, splash: 0.0, dmg: Dmg::Kinetic, look, dist: 0.0, range: f32::MAX, fall: (f32::MAX, 1.0), blast_min: 1.0, foe: true, last: 0 });
         }
         if !shots.is_empty() {
             self.cue(Sfx::EnemyShot);
@@ -1698,7 +1738,9 @@ impl Game {
             let b = &mut self.bullets[i];
             b.pos += b.vel * f;
             b.life -= f;
-            let mut gone = b.life <= 0.0;
+            // a bullet goes no farther than its range
+            b.dist += b.vel.length() * f;
+            let mut gone = b.life <= 0.0 || b.dist >= b.range;
             let to = b.pos;
             if to.x < 0.0 || to.y < 0.0 || to.x > ARENA.x || to.y > ARENA.y {
                 if b.bounces > 0 {
@@ -1738,8 +1780,10 @@ impl Game {
                 let last = self.bullets[i].last;
                 let hit = self.enemies.iter().position(|e| e.id != last && to_segment(e.pos, from, to) < e.kind.radius() + 4.0);
                 if let Some(k) = hit {
-                    let (damage, splash, ty, id) = (self.bullets[i].damage, self.bullets[i].splash, self.bullets[i].dmg, self.enemies[k].id);
-                    let crit = self.random() < 0.15;
+                    let b = &self.bullets[i];
+                    let near = falloff(b.dist, b.fall.0, b.range, b.fall.1);
+                    let (damage, splash, ty, id, edge) = (b.damage * near, b.splash, b.dmg, self.enemies[k].id, b.blast_min);
+                    let crit = self.random() < 0.15 && !self.no_crits;
                     let b = &mut self.bullets[i];
                     b.last = id;
                     b.pierce -= 1;
@@ -1754,7 +1798,7 @@ impl Game {
                     self.hurt_enemy(k, damage * if crit { 2.0 } else { 1.0 }, crit, ty);
                     if splash > 0.0 {
                         let rocket = self.bullets[i].look == Look::Rocket;
-                        self.burst_damage(to, splash, damage * if rocket { 0.7 } else { 0.5 }, id, if rocket { Sfx::RocketBlast } else { Sfx::Explode });
+                        self.burst_damage(to, splash, damage * if rocket { 0.7 } else { 0.5 }, edge, id, if rocket { Sfx::RocketBlast } else { Sfx::Explode });
                     }
                 }
             }
@@ -1763,8 +1807,8 @@ impl Game {
                     // a rocket that hits nothing bursts at the wall or at
                     // the end of its flight
                     let b = &self.bullets[i];
-                    let (p, splash, damage) = (b.pos, b.splash, b.damage);
-                    self.burst_damage(p, splash, damage * 0.7, 0, Sfx::RocketBlast);
+                    let (p, splash, damage, edge) = (b.pos, b.splash, b.damage, b.blast_min);
+                    self.burst_damage(p, splash, damage * 0.7, edge, 0, Sfx::RocketBlast);
                 }
                 if !foe && self.bullets[i].life > 0.0 {
                     let p = self.bullets[i].pos;
@@ -1798,8 +1842,8 @@ impl Game {
     }
 
     /// A burst (a missile, a rocket, a mine): `damage` to every other
-    /// enemy near.
-    fn burst_damage(&mut self, at: V, radius: f32, damage: f32, except: u32, sound: Sfx) {
+    /// enemy near, less toward the edge (`edge` times at the radius).
+    fn burst_damage(&mut self, at: V, radius: f32, damage: f32, edge: f32, except: u32, sound: Sfx) {
         self.rings.push(Ring { pos: at, age: 0.0, life: 0.3, radius, color: 0xFFFFB070 });
         self.burst(at, 10 + radius as usize / 10, 320.0 + radius, 0xFFFFB070);
         if sound == Sfx::RocketBlast {
@@ -1816,8 +1860,10 @@ impl Game {
         while k > 0 {
             k -= 1;
             let e = &self.enemies[k];
-            if e.id != except && (e.pos - at).length() < radius + e.kind.radius() {
-                self.hurt_enemy(k, damage, false, Dmg::Blast);
+            let d = (e.pos - at).length();
+            if e.id != except && d < radius + e.kind.radius() {
+                let part = falloff((d - e.kind.radius()).max(0.0), 0.0, radius, edge);
+                self.hurt_enemy(k, damage * part, false, Dmg::Blast);
             }
         }
     }
@@ -1847,7 +1893,9 @@ impl Game {
                 for _ in 0..w.pellets {
                     let a = self.aim + (self.random() - 0.5) * w.spread;
                     let speed = w.speed * (0.9 + self.random() * 0.2);
-                    self.bullets.push(Bullet { pos: muzzle, vel: V::angle(a) * speed, life: w.life, damage: w.damage, pierce: w.pierce, bounces: w.bounces, homing: w.homing, splash: w.splash, dmg: w.dmg, look: w.look, foe: false, last: 0 });
+                    // a bullet lives by its range (with its bounces); the time is
+                    // only a guard, well past range / speed
+                    self.bullets.push(Bullet { pos: muzzle, vel: V::angle(a) * speed, life: w.range / w.speed.max(1.0) * 1.5 + 0.5, damage: w.damage, pierce: w.pierce, bounces: w.bounces, homing: w.homing, splash: w.splash, dmg: w.dmg, look: w.look, dist: 0.0, range: w.range, fall: (w.falloff_start, w.falloff_min), blast_min: w.blast_min, foe: false, last: 0 });
                 }
                 self.particle(muzzle, V::angle(self.aim) * 120.0, 0.08, 10.0, 0xFFFFE08A);
                 if w.look == Look::Rail {
@@ -1859,13 +1907,13 @@ impl Game {
                     self.shake = (self.shake + 6.0).min(18.0);
                 }
             }
-            Fire::Beam => self.beam(muzzle, w.damage),
-            Fire::Arc => self.arc(muzzle, w.damage, w.speed, w.spread, w.pierce),
+            Fire::Beam => self.beam(muzzle, &w),
+            Fire::Arc => self.arc(muzzle, &w),
             Fire::Mine => {
                 if self.mines.len() >= MINES_MAX {
                     self.mines.remove(0);
                 }
-                self.mines.push(Mine { pos: self.pos, fuse: w.life, age: 0.0, beep: 0.5, damage: w.damage, radius: w.splash });
+                self.mines.push(Mine { pos: self.pos, fuse: w.life, age: 0.0, beep: 0.5, damage: w.damage, radius: w.splash, edge: w.blast_min });
                 self.rings.push(Ring { pos: self.pos, age: 0.0, life: 0.35, radius: 40.0, color: 0xFFFF5A52 });
             }
         }
@@ -1876,25 +1924,32 @@ impl Game {
         }
     }
 
-    /// One pulse of the beam: every enemy it touches, to the wall.
-    fn beam(&mut self, from: V, damage: f32) {
-        let end = to_wall(from, V::angle(self.aim));
+    /// One pulse of the beam: every enemy it touches, to the wall or to
+    /// its range, weaker farther out.
+    fn beam(&mut self, from: V, w: &Weapon) {
+        let aim = V::angle(self.aim);
+        let wall = to_wall(from, aim);
+        let end = if (wall - from).length() > w.range { from + aim * w.range } else { wall };
         (self.beam_at, self.beam_end) = (self.time, end);
         let mut k = self.enemies.len();
         while k > 0 {
             k -= 1;
             let e = &self.enemies[k];
             if to_segment(e.pos, from, end) < e.kind.radius() + BEAM_WIDTH / 2.0 {
+                let near = falloff((e.pos - from).length(), w.falloff_start, w.range, w.falloff_min);
                 let crit = self.random() < 0.1;
-                self.hurt_enemy(k, damage * if crit { 2.0 } else { 1.0 }, crit, Dmg::Energy);
+                self.hurt_enemy(k, w.damage * near * if crit { 2.0 } else { 1.0 }, crit, Dmg::Energy);
             }
         }
     }
 
-    /// The arc caster: the nearest enemy in front (within `cone` radians
-    /// of the aim and `reach`), then jumps to the nearest enemy not hit
-    /// yet, `jumps` enemies in all, each hit a little weaker.
-    fn arc(&mut self, from: V, damage: f32, reach: f32, cone: f32, jumps: u32) {
+    /// The arc caster: the nearest enemy in front (within its cone of the
+    /// aim and its range; weaker past its falloff start), then jumps to
+    /// the nearest enemy not hit yet, `pierce` enemies in all, each hit a
+    /// little weaker.
+    fn arc(&mut self, from: V, w: &Weapon) {
+        let (reach, cone, jumps) = (w.range, w.spread, w.pierce);
+        let mut damage = w.damage;
         let aim = V::angle(self.aim);
         let mut hit = [0u32; 8];
         let mut at = from;
@@ -1919,6 +1974,9 @@ impl Game {
                 break;
             };
             seed = seed.wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
+            if jump == 0 {
+                damage *= falloff((pos - from).length(), w.falloff_start, w.range, w.falloff_min);
+            }
             self.arcs.push(Arc { from: at, to: pos, age: 0.0, seed });
             hit[jump] = id;
             at = pos;
@@ -2002,7 +2060,7 @@ impl Game {
             let touched = armed && self.enemies.iter().any(|e| (e.pos - pos).length() < e.kind.radius() + 14.0);
             if touched || m.fuse <= 0.0 {
                 let m = self.mines.swap_remove(i);
-                self.burst_damage(m.pos, m.radius, m.damage, 0, Sfx::MineBlast);
+                self.burst_damage(m.pos, m.radius, m.damage, m.edge, 0, Sfx::MineBlast);
                 self.shake = (self.shake + 6.0).min(18.0);
             } else {
                 if beep {
@@ -2824,6 +2882,54 @@ mod tests {
     }
 
     #[test]
+    fn damage_falls_off_over_distance() {
+        // the carbine: full to 450, 0.6 times at 900, nothing past it
+        let w = &WEAPONS[0];
+        assert_eq!(falloff(w.falloff_start, w.falloff_start, w.range, w.falloff_min), 1.0);
+        assert!((falloff(w.range, w.falloff_start, w.range, w.falloff_min) - w.falloff_min).abs() < 1e-6);
+        assert!((falloff(675.0, 450.0, 900.0, 0.6) - 0.8).abs() < 1e-6, "half way, a straight line");
+        let shot = |at: f32| {
+            let mut game = quiet();
+            let p = game.pos + v(-at, 0.0);
+            game.pos = v(ARENA.x - 40.0, ARENA.y / 2.0);
+            let target = game.pos + v(-at, 0.0);
+            let _ = p;
+            game.spawn(Kind::Brute, target);
+            aim_at(&mut game, target);
+            game.random_off();
+            game.button(true);
+            game.tick(DT);
+            game.button(false);
+            run(&mut game, 1.2);
+            game.hits.first().map(|h| h.amount)
+        };
+        // the muzzle is 26 in front of the ship, the brute 34 wide: the
+        // slug meets it about 60 before its middle
+        assert_eq!(shot(300.0), Some(14), "full damage near");
+        let far = shot(w.range + 20.0).expect("a hit at the end of the range");
+        assert!((8..=10).contains(&far), "about 0.6 times at the range: {far}");
+        assert_eq!(shot(w.range + 200.0), None, "past the range the slug is gone");
+        // the rail rifle loses nothing over its range
+        assert_eq!(falloff(1700.0, WEAPONS[6].falloff_start, WEAPONS[6].range, WEAPONS[6].falloff_min), 1.0);
+    }
+
+    #[test]
+    fn a_burst_is_weaker_at_its_edge() {
+        let mut game = quiet();
+        let at = game.pos + v(0.0, -400.0);
+        game.spawn(Kind::Brute, at);
+        game.spawn(Kind::Brute, at + v(150.0, 0.0));
+        game.burst_damage(at, 140.0, 100.0, 0.4, 0, Sfx::Explode);
+        let near = game.enemies.iter().find(|e| (e.pos - at).length() < 1.0).map(|e| e.life.max_hp - e.life.hp).unwrap();
+        let edge = game.enemies.iter().find(|e| (e.pos - at).length() > 100.0).map(|e| e.life.max_hp - e.life.hp).unwrap();
+        assert!((near - 100.0).abs() < 1e-3, "full at the middle: {near}");
+        assert!(edge < 60.0 && edge > 40.0, "toward the edge, less: {edge}");
+        // a rocket's burst does not lose over the rocket's flight
+        let r = &WEAPONS[3];
+        assert_eq!(falloff(r.range * 0.9, r.falloff_start, r.range, r.falloff_min), 1.0);
+    }
+
+    #[test]
     fn a_held_key_toggles_once() {
         let mut game = quiet();
         assert!(game.key(&Key::Escape, false));
@@ -3109,7 +3215,7 @@ mod tests {
         game.meter = METER_MAX;
         game.key(&Key::Char('q'), false);
         let p = game.pos;
-        game.bullets.push(Bullet { pos: p + v(200.0, 0.0), vel: v(-380.0, 0.0), life: 2.0, damage: 12.0, pierce: 1, bounces: 0, homing: 0.0, splash: 0.0, dmg: Dmg::Kinetic, look: Look::Orb, foe: true, last: 0 });
+        game.bullets.push(Bullet { pos: p + v(200.0, 0.0), vel: v(-380.0, 0.0), life: 2.0, damage: 12.0, pierce: 1, bounces: 0, homing: 0.0, splash: 0.0, dmg: Dmg::Kinetic, look: Look::Orb, dist: 0.0, range: f32::MAX, fall: (f32::MAX, 1.0), blast_min: 1.0, foe: true, last: 0 });
         run(&mut game, 1.0);
         assert!(game.bullets.is_empty());
         assert_eq!(game.shield, 100.0);

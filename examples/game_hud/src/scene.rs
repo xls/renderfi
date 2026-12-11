@@ -223,6 +223,19 @@ pub fn scene(game: &Game) -> DisplayList {
         }
     }
 
+    // the range of the weapon in hand, faint, when the tuning panel turns
+    // it on: a ring at the range, a fainter one where the falloff starts
+    if game.tune.range_ring {
+        let w = &game.tune.arms[game.weapon];
+        if w.fire != crate::game::Fire::Mine {
+            let c = at(game.pos);
+            ring(&mut list, c, w.range * z, 1.5, 0x405CE1E6);
+            if w.falloff_start < w.range {
+                ring(&mut list, c, w.falloff_start * z, 1.0, 0x245CE1E6);
+            }
+        }
+    }
+
     player(&mut list, game, at(game.pos), z);
 
     // a red flash when the player is hit
