@@ -26,9 +26,19 @@ cd "$(dirname "$0")/.."
 # down by 417 KB (the Vulkan shaders are packed, and the sorts that are
 # small or seldom share one sort, rf_util::sort), to hello 5,610,168,
 # slim 6,050,688 and game HUD 5,633,496 bytes.
-HELLO_LIMIT=5800000
-SLIM_LIMIT=6235000
-GAME_HUD_LIMIT=5820000
+# 2026-12-11: the limits are the sizes then plus about 1%: hello 5,758,744,
+# slim 6,229,184 and game HUD 5,957,192 bytes. The growth of the core since
+# 2026-12-03 is accepted: content far from the view costs nothing (the
+# culling of lifted and transformed boxes), the layout and text parity
+# fixes, new CSS (scroll-state queries), and paste, autofill and screen
+# reader requests on the app's input path. Code a small build does not
+# need was taken out first: the HTML preset, the part report and screen
+# reader requests stay out of builds without their features, the Liquid
+# Glass material is gone, and the widgets' default look has no comments.
+# The game HUD also has its sound now (rf-audio, feature `sound`).
+HELLO_LIMIT=5817000
+SLIM_LIMIT=6292000
+GAME_HUD_LIMIT=6017000
 
 failed=0
 check() {

@@ -60,14 +60,14 @@ when hello, slim or the game HUD grows over its limit.
 
 | build | what is in | binary (MiB) | resident (MiB) |
 |---|---|---|---|
-| hello | core only: `font-sans`, PNG and JPEG (it shares its package with slim); rf-app without tools, GPU renderer only | 5.35 | 8 |
-| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget; rf-audio for its sound (feature `sound`); built without its tuning panel (feature `tuning`, rf-widgets) | 5.37 | 9 |
-| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 5.77 | 15 |
-| full | the modeler: every default feature (no CPU renderer), every widget, the tools (`dist`) | 17.37 | 30 |
+| hello | core only: `font-sans`, PNG and JPEG (it shares its package with slim); rf-app without tools, GPU renderer only | 5.49 | 8 |
+| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget; rf-audio for its sound (feature `sound`); built without its tuning panel (feature `tuning`, rf-widgets) | 5.68 | 9 |
+| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 5.94 | 16 |
+| full | the modeler: every default feature (no CPU renderer), every widget, the tools (`dist`) | 18.06 | 31 |
 
-The C library: `librenderfi_c.so` is 22.8 MB with the default features
+The C library: `librenderfi_c.so` is 23.7 MB with the default features
 (`dist`; every feature but the CPU renderer, which adds about 1 MB) and
-8.4 MB with `--no-default-features --features font-sans,animations`
+8.6 MB with `--no-default-features --features font-sans,animations`
 (`slim`; 2026-11-30. Before that, rf-app-kit turned on all of renderfi's
 default features in every build of the C library.)
 
