@@ -554,10 +554,22 @@ cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: 
 .volume-button:hover { border-color: var(--rf-accent) }
 .volume-button text { pointer-events: none; transform: none }
 .item.volume.focused .volume-button text { transform: none }
-.volume-bar { width: 6.5rem; height: 0.4rem; background-color: #ffffff14 }
+.volume-bar { width: 5rem; height: 0.4rem; background-color: #ffffff14 }
+/* the name keeps its room, and the focus does not move it into the
+   minus button */
+.item .volume-name { margin-right: 0.3rem }
+.item.volume.focused .volume-name { transform: none }
 .volume-fill { position: absolute; left: 0; top: 0; height: 100%; width: 80%; background-color: var(--rf-accent); transition: width 120ms ease-out }
 .item .volume-value { width: 2.8rem; text-align: right; font-variant-numeric: tabular-nums; color: var(--rf-fg) }
 .item.volume.focused .volume-value { transform: none }
+
+/* the title screen */
+.title { cursor: pointer; background-color: #02050ae0 }
+.title-menu { width: 38rem; align-items: center }
+.title-name { font-size: 4.4rem; letter-spacing: 0.4em; margin-bottom: 0.4rem; color: var(--rf-fg) }
+.title-tag { font-size: 0.9rem; color: #c4d0da }
+.title-start { margin-top: 1.6rem; font-size: 0.8rem; font-weight: bold; letter-spacing: 0.24em; text-transform: uppercase; color: var(--rf-accent); animation: blink 1.2s ease-in-out infinite }
+.title-menu .hints { margin-top: 1.4rem; justify-content: center }
 
 /* the tuning panel: a scrolling list of rows, one for each number */
 .tune { width: 30rem; flex-direction: column; gap: 0.6rem; padding: 1rem 1.1rem; animation: rise-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) }

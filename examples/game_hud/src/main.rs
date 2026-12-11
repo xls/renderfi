@@ -23,8 +23,8 @@
 //! - Enemies come in waves and drop pickups: ammo, medkits, shield cells
 //!   and charge cells. Tab or I opens the inventory: the arrows and
 //!   Enter, or the mouse, use an item or take a weapon in hand.
-//! - M or the sound button mutes; N plays a short chip-music loop (off at
-//!   first). P opens a hidden tuning panel (tune.rs): every number of the
+//! - The program starts on a title screen (Enter, Space or a click
+//!   starts). M or the sound button mutes; N turns the music off and on. P opens a hidden tuning panel (tune.rs): every number of the
 //!   weapons, the crush shield and the enemies, changed live while the
 //!   game waits, with "Reset to defaults" and "Print to log". Escape pauses (Resume, Restart, Quit).
 //!   At no health the game is over; the best score stays while the
@@ -81,6 +81,7 @@ mod dial;
 mod game;
 mod hud;
 mod scene;
+mod music;
 mod sid;
 mod tune;
 
@@ -318,7 +319,12 @@ fn main() -> Result<(), Error> {
     }
     let demo = cfg!(feature = "shots") && std::env::args().any(|a| a == "--demo");
     let failed = Rc::new(RefCell::new(None));
-    rf_app::run(App { game: Game::new(SEED), demo, running: None, failed: failed.clone() })?;
+    // the program starts on the title screen (the demo plays at once)
+    let mut game = Game::new(SEED);
+    if !demo {
+        game.mode = game::Mode::Title;
+    }
+    rf_app::run(App { game, demo, running: None, failed: failed.clone() })?;
     failed.take().map_or(Ok(()), Err)
 }
 
@@ -373,6 +379,8 @@ enum Step {
     Drop(game::Loot, f32, f32),
     /// A full overdrive meter.
     Meter,
+    /// The title screen.
+    Title,
     /// A tethered group of this many linkers at this offset.
     Group(usize, f32, f32),
 }
@@ -470,7 +478,7 @@ fn shots(dir: &std::path::Path) -> Result<(), Error> {
         (3.8, Key(Down)),
         (3.85, Key(Right)),
     ];
-    let scenes: [(&str, Script, f64); 13] = [
+    let scenes: [(&str, Script, f64); 14] = [
         ("fight", fight, 8.0),
         ("overdrive", overdrive, 6.2),
         ("inventory", inventory, 6.0),
@@ -484,6 +492,7 @@ fn shots(dir: &std::path::Path) -> Result<(), Error> {
         ("chain", chain, 1.3),
         ("tethers", tethers, 3.4),
         ("tuning", tuning, 4.3),
+        ("title", &[(0.0, Title)], 1.0),
     ];
     std::fs::create_dir_all(dir)?;
     for (w, h) in [(1280u32, 720u32), (1920, 1080)] {
@@ -513,6 +522,7 @@ fn shots(dir: &std::path::Path) -> Result<(), Error> {
                         Spawn(kind, x, y) => game.spawn(*kind, game.pos + game::v(*x, *y)),
                         Drop(loot, x, y) => game.pickups.push(game::Pickup { pos: game.pos + game::v(*x, *y), loot: *loot, life: 16.0 }),
                         Meter => game.meter = game::METER_MAX,
+                        Title => game.mode = game::Mode::Title,
                         Group(n, x, y) => game.spawn_group(*n, game.pos + game::v(*x, *y)),
                     }
                     next += 1;

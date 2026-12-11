@@ -379,7 +379,7 @@ How to play:
 | Space | dash: a quick dodge, nothing hits you while you dash; cooldown 2.5 s |
 | 1 to 9, 0, the wheel | take a weapon in hand (when you have it) |
 | M | sound on and off (the sound button in the HUD too) |
-| N | a short chip-music loop on and off (off at first) |
+| N | the music off and on (on at first) |
 | P | a hidden tuning panel: every weapon's numbers, the crush shield, each enemy's layers, shield regeneration, the spawn rate and the player's health, changed live while the game waits; "Print to log" writes them to stderr as text |
 | Tab or I | inventory: the arrows select, Enter or a click uses an item or takes a weapon in hand |
 | Escape | pause: Resume, Restart, the volumes of the effects and the music (Left and Right, or the minus and plus buttons; 0 to 100 %, kept over a restart; mute is apart), Quit (the arrows and Enter, or the mouse) |
@@ -467,12 +467,18 @@ output stream of the `Ambient` category ([audio.md](../audio.md)). Each
 sound effect is a small program that sets a voice's registers a hundred
 times a second (pitch sweeps, arpeggios, pulse width and filter sweeps);
 the crush shield hums with a slow pulse width drone, the tethers buzz
-with ring modulation, and N plays a short music loop of our own. No sound
+with ring modulation. The music (`music.rs`) is two tracks of our own as
+note data (one-bar patterns per voice and an order list, under 1 KB): a
+heroic title track of about 39 seconds on the title screen, and a driving
+battle track of 64 seconds in five kinds of section during play, a little
+brighter and busier in later waves. A change of track waits for the end of
+a bar, game over fades the music out, and N turns it off and on. The music
+has a chip of its own, so it never takes the effects' voices. No sound
 files; where there is no sound device the game is silent. `--shots DIR` (with `--features shots`: it needs the CPU
-renderer) plays thirteen scripted scenes with a fixed seed and clock (a
+renderer) plays fourteen scripted scenes with a fixed seed and clock (a
 fight, the crush shield, the inventory, the pause menu, game over,
 rockets, the beam, mines, enemy layers, a new weapon, a chain of bursts,
-tethered groups, the tuning panel)
+tethered groups, the tuning panel, the title screen)
 and saves pictures, with no window. The tests play the game headless with
 a fixed seed: they move, shoot and kill, take damage, use the abilities
 and every weapon, check the damage of each layer, the enemies' ways, the
@@ -488,7 +494,7 @@ is still the HUD over a scripted demo, not the game. The top of
 
 ```sh
 cargo run --release -p game-hud
-cargo run --release -p game-hud --features shots -- --shots out/game_hud   # PNGs of thirteen scenes, no window
+cargo run --release -p game-hud --features shots -- --shots out/game_hud   # PNGs of fourteen scenes, no window
 cargo run --release -p game-hud -- --demo                 # the game plays itself
 scripts/build_c_example.sh game_hud                       # Windows: scripts\build_c_example.cmd game_hud
 ```

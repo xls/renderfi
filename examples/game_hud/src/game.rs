@@ -805,6 +805,9 @@ pub enum Mode {
     Paused,
     Inventory,
     Over,
+    /// The title screen, before the first game (Enter, Space or a click
+    /// starts); the world stands still.
+    Title,
     /// The tuning panel (P) is open; the world stands still.
     Tuning,
 }
@@ -829,7 +832,7 @@ pub struct Game {
     wheel: f32,
     /// The sound is off (M, or the HUD's sound button).
     pub muted: bool,
-    /// The music loop plays (N; off at first).
+    /// The music plays (N turns it off and on).
     pub music: bool,
     /// The volumes of the effects and of the music, 0 to 100 percent
     /// (the pause menu). Mute (M) is apart from them.
@@ -955,7 +958,7 @@ impl Game {
             firing: false,
             wheel: 0.0,
             muted: false,
-            music: false,
+            music: true,
             sfx_volume: 80,
             music_volume: 60,
             tune: Tune::default(),
@@ -2458,6 +2461,11 @@ impl Game {
             return true;
         }
         match self.mode {
+            Mode::Title => {
+                if matches!(key, Key::Enter | Key::Space) {
+                    self.mode = Mode::Play;
+                }
+            }
             Mode::Paused | Mode::Over => {
                 let n = self.menu_entries().len();
                 match key {
@@ -2549,6 +2557,7 @@ impl Game {
                 self.notes.push(Note::Picked("tuning (printed to the log)"));
             }
             "tune-close" => self.mode = Mode::Play,
+            "start" if self.mode == Mode::Title => self.mode = Mode::Play,
             "quit" => return false,
             _ => {}
         }
@@ -3487,6 +3496,24 @@ mod tests {
         game.key(&Key::Char('m'), false);
         game.restart();
         assert_eq!((game.sfx_volume, game.music_volume, game.muted), (0, 100, true));
+    }
+
+    #[test]
+    fn the_title_screen_starts_the_game() {
+        let mut game = Game::new(7);
+        game.mode = Mode::Title;
+        run(&mut game, 1.0);
+        assert_eq!(game.time, 0.0, "the world waits");
+        game.button(true);
+        assert!(!game.firing, "a click on the title does not fire");
+        game.key(&Key::Char('n'), false);
+        assert!(!game.music);
+        game.key(&Key::Enter, false);
+        assert_eq!(game.mode, Mode::Play);
+        let mut game = Game::new(7);
+        game.mode = Mode::Title;
+        assert!(game.menu_action("start"));
+        assert_eq!(game.mode, Mode::Play);
     }
 
     #[test]

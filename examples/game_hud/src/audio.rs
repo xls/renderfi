@@ -8,8 +8,9 @@
 //!
 //! The chips: the first plays the loops (the crush shield's slow pulse
 //! width drone and the tethers' ring-modulated buzz), three play the
-//! effects (nine voices, a filter each), and the fifth plays the music, a
-//! short loop of our own that is off by default (N turns it on).
+//! effects (nine voices, a filter each), and the fifth plays the music
+//! (music.rs: a title track and a battle track of our own; N turns it off
+//! and on). The effects never take the music's voices, nor it theirs.
 //!
 //! The stream has the `Ambient` category (docs/audio.md): on a phone the
 //! music of other apps goes on and the silent switch mutes the game, as a
@@ -19,6 +20,7 @@
 #![cfg_attr(not(feature = "sound"), allow(dead_code))]
 
 use crate::game::Sfx;
+use crate::music::Player;
 use crate::sid::{BAND, GATE, HIGH, LOW, NOISE, PULSE, RING, SAW, Sid, TRI};
 
 /// What the game asks of the audio thread.
@@ -33,6 +35,12 @@ pub enum Cmd {
     /// The volume of the effects (with the loops) and of the music, 0 to
     /// 100 percent.
     Volume(u8, u8),
+    /// The track the screen wants: 0 the title, 1 the battle, `None`
+    /// silence (game over). A change waits for the end of a bar; silence
+    /// fades out.
+    Track(Option<u8>),
+    /// The waves' heat for the music, 0 to 3.
+    Heat(u8),
 }
 
 // ---- instruments --------------------------------------------------------
@@ -171,23 +179,6 @@ struct Playing {
     cut: i32,
 }
 
-// ---- the music ----------------------------------------------------------
-
-/// The music: four bars of sixteen steps in A minor, our own. A pulse
-/// bass, a fast chord arpeggio, and drums made of noise and a falling
-/// triangle. Notes are semitones above A1 (55 Hz); 0 is a rest.
-const STEP_TICKS: u32 = 12;
-const BASS: [[u8; 16]; 4] = [
-    [1, 0, 13, 0, 1, 0, 1, 13, 0, 1, 0, 13, 1, 0, 11, 0],
-    [9, 0, 21, 0, 9, 0, 9, 21, 0, 9, 0, 21, 9, 0, 8, 0],
-    [4, 0, 16, 0, 4, 0, 4, 16, 0, 4, 0, 16, 4, 0, 6, 0],
-    [11, 0, 23, 0, 11, 0, 11, 23, 0, 11, 13, 15, 16, 0, 15, 13],
-];
-/// The chord of each bar, as semitones above A3: A minor, F, C, G.
-const CHORDS: [[i8; 3]; 4] = [[0, 3, 7], [-4, 0, 3], [3, 7, 10], [-2, 2, 5]];
-/// Drums: 1 a kick, 2 a snare, 3 a hat.
-const DRUMS: [u8; 16] = [1, 0, 3, 0, 2, 0, 3, 1, 0, 1, 3, 0, 2, 0, 3, 3];
-
 fn semis(base: f32, n: f32) -> f32 {
     base * (n / 12.0).exp2()
 }
@@ -212,8 +203,17 @@ pub struct Board {
     hum_pw: i32,
     hum_up: bool,
     buzz: bool,
+    /// The music is on (N), the track the screen wants, the player and
+    /// the music's fade (0 to 1).
     music: bool,
-    music_tick: u32,
+    want: Option<u8>,
+    player: Option<Player>,
+    fade: f32,
+    heat: u8,
+    /// Samples the music chip made (for the test that volume 0 costs
+    /// nothing).
+    #[cfg(test)]
+    music_samples: u32,
     muted: bool,
     /// The gains of the effects (and loops) and of the music.
     fx_gain: f32,
@@ -234,7 +234,12 @@ impl Board {
             hum_up: true,
             buzz: false,
             music: false,
-            music_tick: 0,
+            want: None,
+            player: None,
+            fade: 1.0,
+            heat: 0,
+            #[cfg(test)]
+            music_samples: 0,
             muted: false,
             fx_gain: 0.8,
             music_gain: 0.6,
@@ -253,18 +258,7 @@ impl Board {
         l.set_hz(2, 340.0);
         l.set_adsr(2, 0x40, 0xA6);
         l.voices[2].level = 0.4;
-        // the music's chip: bass through a low pass, the arpeggio, drums
-        let m = &mut b.chips[MUSIC];
-        m.set_adsr(0, 0x05, 0x48);
-        m.voices[0].pw = 0x500;
-        m.voices[0].level = 0.6;
-        m.set_adsr(1, 0x00, 0x8A);
-        m.voices[1].pw = 0x300;
-        m.voices[1].level = 0.3;
-        m.set_adsr(2, 0x00, 0x05);
-        m.voices[2].level = 0.45;
-        m.route = 1;
-        m.set_filter(700, 9);
+        Player::setup(&mut b.chips[MUSIC]);
         b
     }
 
@@ -279,16 +273,9 @@ impl Board {
                 self.buzz = on;
                 self.chips[LOOPS].set_control(2, if on { TRI | RING | GATE } else { TRI | RING });
             }
-            Cmd::Music(on) => {
-                self.music = on;
-                self.music_tick = 0;
-                if !on {
-                    for v in 0..3 {
-                        let c = self.chips[MUSIC].voices[v].control & !GATE;
-                        self.chips[MUSIC].set_control(v, c);
-                    }
-                }
-            }
+            Cmd::Music(on) => self.music = on,
+            Cmd::Track(t) => self.want = t,
+            Cmd::Heat(h) => self.heat = h.min(3),
             Cmd::Mute(on) => self.muted = on,
             Cmd::Volume(fx, music) => (self.fx_gain, self.music_gain) = (fx.min(100) as f32 / 100.0, music.min(100) as f32 / 100.0),
         }
@@ -400,51 +387,37 @@ impl Board {
             }
             self.chips[LOOPS].voices[0].pw = self.hum_pw.clamp(0, 0xFFF) as u16;
         }
-        if self.music {
-            self.music_step();
-        }
+        self.music_tick();
     }
 
-    /// The music, one tick.
-    fn music_step(&mut self) {
-        let t = self.music_tick;
-        self.music_tick = (t + 1) % (STEP_TICKS * 64);
-        let (step, sub) = ((t / STEP_TICKS) as usize, t % STEP_TICKS);
-        let (bar, beat) = (step / 16, step % 16);
-        let m = &mut self.chips[MUSIC];
-        // the bass: a note at its step, the gate off before the next
-        if sub == 0 {
-            let n = BASS[bar][beat];
-            if n > 0 {
-                m.set_hz(0, semis(55.0, n as f32 - 1.0));
-                m.set_control(0, PULSE | GATE);
+    /// The music, one tick: start the track wanted; change track at the
+    /// end of a bar; fade out to silence (game over, or N), then let the
+    /// voices go so the chip rests.
+    fn music_tick(&mut self) {
+        let want = if self.music { self.want } else { None };
+        match (&mut self.player, want) {
+            (None, Some(t)) => {
+                (self.player, self.fade) = (Some(Player::new(t as usize)), 1.0);
             }
-        } else if sub == STEP_TICKS - 3 {
-            m.set_control(0, PULSE);
-        }
-        // the bass's pulse width moves through the bar
-        m.voices[0].pw = 0x300 + ((t % (STEP_TICKS * 16)) * 8) as u16;
-        // the arpeggio: the bar's chord, a note each tick
-        let chord = CHORDS[bar];
-        m.set_hz(1, semis(220.0, chord[(t % 3) as usize] as f32 + if (t / 3).is_multiple_of(2) { 12.0 } else { 0.0 }));
-        m.set_control(1, PULSE | GATE);
-        // the drums
-        match (DRUMS[beat], sub) {
-            (1, 0) => {
-                m.set_hz(2, 180.0);
-                m.set_control(2, TRI | GATE);
+            (Some(p), Some(t)) if p.track != t as usize && p.on_bar() => {
+                *p = Player::new(t as usize);
+                self.fade = 1.0;
             }
-            (1, 1..=4) => m.set_hz(2, 180.0 * 0.7f32.powi(sub as i32)),
-            (2, 0) => {
-                m.set_hz(2, 2600.0);
-                m.set_control(2, NOISE | GATE);
+            (Some(_), None) => {
+                self.fade -= 1.0 / 150.0;
+                if self.fade <= 0.0 {
+                    (self.player, self.fade) = (None, 1.0);
+                    for v in 0..3 {
+                        let c = self.chips[MUSIC].voices[v].control & !GATE;
+                        self.chips[MUSIC].set_control(v, c);
+                    }
+                }
             }
-            (3, 0) => {
-                m.set_hz(2, 9000.0);
-                m.set_control(2, NOISE | GATE);
-            }
-            (_, 2) => m.set_control(2, m.voices[2].control & !GATE),
             _ => {}
+        }
+        if let Some(p) = &mut self.player {
+            p.heat = self.heat;
+            p.tick(&mut self.chips[MUSIC]);
         }
     }
 
@@ -461,8 +434,12 @@ impl Board {
         // a chip with every voice silent, or at volume 0, costs nothing
         let mut s = 0.0;
         for (i, c) in self.chips.iter_mut().enumerate() {
-            let gain = if i == MUSIC { self.music_gain } else { self.fx_gain };
+            let gain = if i == MUSIC { self.music_gain * self.fade } else { self.fx_gain };
             if gain > 0.0 && !c.idle() {
+                #[cfg(test)]
+                if i == MUSIC {
+                    self.music_samples += 1;
+                }
                 s += c.sample() * gain;
             }
         }
@@ -495,6 +472,8 @@ mod stream {
         music: bool,
         muted: bool,
         volume: (u8, u8),
+        track: Option<Option<u8>>,
+        heat: u8,
     }
 
     impl Audio {
@@ -519,7 +498,7 @@ mod stream {
                 })
                 .map_err(|e| eprintln!("game-hud: no sound: {e}"))
                 .ok()?;
-            Some(Audio { _stream: stream, _host: host, queue, hum: false, buzz: false, music: false, muted: false, volume: (80, 60) })
+            Some(Audio { _stream: stream, _host: host, queue, hum: false, buzz: false, music: false, muted: false, volume: (80, 60), track: None, heat: 0 })
         }
 
         /// Send what the game asked for since the last frame: the sounds,
@@ -536,6 +515,20 @@ mod stream {
                 if on != *state && self.queue.push(cmd).is_ok() {
                     *state = on;
                 }
+            }
+            // the title track on the title screen, the battle in play (and
+            // under the menus), silence at game over
+            let track = match game.mode {
+                crate::game::Mode::Title => Some(0),
+                crate::game::Mode::Over => None,
+                _ => Some(1),
+            };
+            if self.track != Some(track) && self.queue.push(Cmd::Track(track)).is_ok() {
+                self.track = Some(track);
+            }
+            let heat = (game.wave.saturating_sub(1) / 3).min(3) as u8;
+            if heat != self.heat && self.queue.push(Cmd::Heat(heat)).is_ok() {
+                self.heat = heat;
             }
             let volume = (game.sfx_volume, game.music_volume);
             if volume != self.volume && self.queue.push(Cmd::Volume(volume.0, volume.1)).is_ok() {
@@ -606,6 +599,7 @@ mod tests {
         let play = || {
             let mut b = Board::new(RATE);
             b.command(Cmd::Music(true));
+            b.command(Cmd::Track(Some(1)));
             b.command(Cmd::Hum(true));
             for s in [Sfx::Rail, Sfx::MineBlast, Sfx::Unlock] {
                 b.command(Cmd::Play(s, 0.0));
@@ -639,13 +633,66 @@ mod tests {
             let mut b = Board::new(RATE);
             b.command(Cmd::Volume(fx, music));
             b.command(Cmd::Music(true));
+            b.command(Cmd::Track(Some(1)));
             b.command(Cmd::Play(Sfx::MineBlast, 0.0));
-            run(&mut b, 0.4).iter().fold(0.0f32, |m, s| m.max(s.abs()))
+            run(&mut b, 0.4).iter().map(|s| s * s).sum::<f32>()
         };
         let (full, fx_off, none) = (loud(100, 100), loud(0, 100), loud(0, 0));
         assert!(full > fx_off && fx_off > 0.01, "{full} {fx_off}");
         assert_eq!(none, 0.0);
         assert!(loud(50, 0) < loud(100, 0));
+    }
+
+    /// Each track plays through its seam with no click: the largest step
+    /// between two samples around the loop point is no larger than the
+    /// largest step in the rest of the track.
+    #[test]
+    fn the_tracks_loop_without_a_click() {
+        for t in 0..2u8 {
+            let mut b = Board::new(RATE);
+            (b.fx_gain, b.music_gain) = (0.0, 1.0);
+            b.command(Cmd::Music(true));
+            b.command(Cmd::Track(Some(t)));
+            let ticks = crate::music::TRACKS[t as usize].ticks();
+            let seam = (ticks * b.tick_len) as usize;
+            let out = run(&mut b, seam as f32 / RATE as f32 + 0.5);
+            let step = |w: &[f32]| w.windows(2).fold(0.0f32, |m, p| m.max((p[1] - p[0]).abs()));
+            let around = step(&out[seam - 480..seam + 480]);
+            let elsewhere = step(&out[RATE as usize..seam - RATE as usize]);
+            assert!(around <= elsewhere + 1e-4, "track {t}: {around} at the seam, {elsewhere} elsewhere");
+            assert!(out[seam..seam + 4800].iter().any(|s| s.abs() > 0.01), "track {t} goes on after the seam");
+        }
+    }
+
+    /// The music: the same commands give the same samples; a change of
+    /// track waits for the bar; at volume 0 the music chip does no work;
+    /// game over fades it out and the chip rests.
+    #[test]
+    fn the_music_plays_changes_and_rests() {
+        let play = || {
+            let mut b = Board::new(RATE);
+            b.command(Cmd::Music(true));
+            b.command(Cmd::Track(Some(0)));
+            run(&mut b, 1.0)
+        };
+        assert_eq!(play(), play());
+        let mut b = Board::new(RATE);
+        b.command(Cmd::Music(true));
+        b.command(Cmd::Track(Some(0)));
+        run(&mut b, 0.5);
+        b.command(Cmd::Track(Some(1)));
+        run(&mut b, 0.01);
+        assert_eq!(b.player.as_ref().map(|p| p.track), Some(0), "not in the middle of a bar");
+        run(&mut b, 2.0);
+        assert_eq!(b.player.as_ref().map(|p| p.track), Some(1), "at the next bar");
+        b.command(Cmd::Volume(80, 0));
+        let before = b.music_samples;
+        run(&mut b, 0.5);
+        assert_eq!(b.music_samples, before, "volume 0: no work");
+        b.command(Cmd::Volume(80, 60));
+        b.command(Cmd::Track(None));
+        run(&mut b, 3.0);
+        assert!(b.player.is_none() && b.chips[MUSIC].idle(), "game over: faded out, the chip rests");
     }
 
     /// Mute is silence; the loops and the music start and stop.
@@ -655,6 +702,7 @@ mod tests {
         b.command(Cmd::Hum(true));
         b.command(Cmd::Buzz(true));
         b.command(Cmd::Music(true));
+        b.command(Cmd::Track(Some(1)));
         assert!(run(&mut b, 0.5).iter().any(|s| s.abs() > 0.02));
         b.command(Cmd::Mute(true));
         assert!(run(&mut b, 0.1).iter().all(|s| *s == 0.0));
@@ -662,7 +710,7 @@ mod tests {
         for c in [Cmd::Hum(false), Cmd::Buzz(false), Cmd::Music(false)] {
             b.command(c);
         }
-        let tail = run(&mut b, 2.0);
+        let tail = run(&mut b, 3.0);
         assert!(tail[tail.len() - 4800..].iter().all(|s| s.abs() < 0.01), "all quiet again");
     }
 
@@ -673,7 +721,7 @@ mod tests {
     #[ignore]
     fn synth_cost() {
         let mut b = Board::new(RATE);
-        for c in [Cmd::Hum(true), Cmd::Buzz(true), Cmd::Music(true)] {
+        for c in [Cmd::Hum(true), Cmd::Buzz(true), Cmd::Music(true), Cmd::Track(Some(1))] {
             b.command(c);
         }
         let begin = renderfi::time::Instant::now();

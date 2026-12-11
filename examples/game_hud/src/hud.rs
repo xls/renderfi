@@ -197,6 +197,7 @@ pub struct Hud {
     feed: NodeId,
     damage_layer: NodeId,
     pause: NodeId,
+    title: NodeId,
     menu: Vec<NodeId>,
     over: NodeId,
     over_menu: Vec<NodeId>,
@@ -294,6 +295,7 @@ impl Hud {
             pause: find(&ui, "pause")?,
             menu: ids(&ui, "menu", &PAUSE_MENU)?,
             over: find(&ui, "over")?,
+            title: find(&ui, "title")?,
             over_menu: ids(&ui, "over", &OVER_MENU)?,
             over_values: [find(&ui, "over-score")?, find(&ui, "over-wave")?, find(&ui, "over-best")?],
             inventory: find(&ui, "inventory")?,
@@ -605,6 +607,7 @@ impl Hud {
         }
         if changed(&old, &s, |s| (s.mode, s.menu)) {
             let (paused, over) = (s.mode == Some(Mode::Paused), s.mode == Some(Mode::Over));
+            ui.set_class(self.title, "hidden", s.mode != Some(Mode::Title))?;
             ui.set_class(self.pause, "hidden", !paused)?;
             ui.set_class(self.over, "hidden", !over)?;
             for (i, &item) in self.menu.iter().enumerate() {

@@ -191,6 +191,17 @@
     </box>
   </box>
 
+  <!-- the title screen: the program starts here; a click starts the game -->
+  <box id="title" class="overlay title hidden" on-click="start">
+    <box class="menu title-menu">
+      <text class="menu-eyebrow">A renderfi game</text>
+      <text class="menu-title title-name">Arena</text>
+      <text class="title-tag">Hold the arena. Level up. Find all ten weapons.</text>
+      <text class="title-start">Press Enter or click to start</text>
+      <box class="hints"><text class="kbd">WASD</text><text>Move</text><text class="kbd next">Mouse</text><text>Aim and fire</text><text class="kbd next">Q</text><text>Crush shield</text><text class="kbd next">N</text><text>Music</text><text class="kbd next">M</text><text>Mute</text></box>
+    </box>
+  </box>
+
   <!-- the game over screen -->
   <box id="over" class="overlay over hidden">
     <box class="menu">
