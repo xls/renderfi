@@ -1,6 +1,6 @@
 <!-- The game HUD: plain elements styled by hud.css. The game fills in the
-     numbers (hud.rs) and adds the rows that repeat (ticks, ammo pips,
-     compass marks, map dots, inventory slots) into the boxes marked
+     numbers (hud.rs) and adds the rows that repeat (ticks, weapon cards,
+     compass marks, map marks, inventory slots) into the boxes marked
      "filled by the game". Nothing here knows about the game. -->
 <box id="hud">
   <!-- the game's own picture: a render target the game draws first -->
@@ -11,9 +11,14 @@
     <box class="edge top"/><box class="edge bottom"/><box class="edge left"/><box class="edge right"/>
   </box>
 
-  <!-- top left: the wave, the score and the combo -->
+  <!-- top left: the wave, the level, the score and the combo -->
   <box class="panel objectives">
     <text id="wave-title" class="eyebrow">Get ready</text>
+    <box class="goal level">
+      <text class="goal-name">Level</text>
+      <text id="level" class="goal-meta">1</text>
+    </box>
+    <box class="xp-bar"><box id="xp-fill" class="xp-fill"/></box>
     <box class="goal main">
       <text class="goal-name">Score</text>
       <text id="score" class="goal-meta score">0</text>
@@ -42,10 +47,13 @@
   </box>
   <text id="compass-heading" class="compass-heading">000</text>
   <box id="banner-layer" class="banner-layer"/> <!-- filled by the game -->
+  <!-- the chain of core bursts, while it lasts -->
+  <box id="chain" class="chain"><text class="chain-label">Chain</text><text id="chain-count" class="chain-count">x2</text></box>
   <box id="help" class="help hints">
     <text class="kbd">WASD</text><text>Move</text>
     <text class="kbd next">Mouse</text><text>Aim and fire</text>
     <text class="kbd next">R</text><text>Reload</text>
+    <text class="kbd next">1-0</text><text>Weapons</text>
     <text class="kbd next">Tab</text><text>Inventory</text>
     <text class="kbd next">Esc</text><text>Pause</text>
   </box>
@@ -56,7 +64,10 @@
       <box id="map" class="map">
         <box class="map-line h1"/><box class="map-line h2"/><box class="map-line h3"/>
         <box class="map-line v1"/><box class="map-line v2"/><box class="map-line v3"/>
-        <box id="map-dots" class="map-dots"/> <!-- filled by the game -->
+        <!-- filled by the game: pickups, mines, then enemies -->
+        <box id="map-pickups" class="map-dots"/>
+        <box id="map-mines" class="map-dots"/>
+        <box id="map-dots" class="map-dots"/>
         <box id="map-player" class="map-player"><box class="map-arrow"/></box>
       </box>
       <box class="map-footer">
@@ -64,6 +75,8 @@
         <text id="map-coords" class="map-coords">X 000  Y 000</text>
       </box>
     </box>
+    <!-- the sound on and off (M too) -->
+    <box id="sound" class="sound" on-click="mute"><text class="kbd">M</text><text id="sound-text" class="sound-text">Sound on</text></box>
     <box id="feed" class="feed"/> <!-- filled by the game -->
   </box>
 
@@ -108,20 +121,13 @@
     </box>
   </box>
 
-  <!-- bottom right: the weapon and its ammo -->
-  <box id="ammo" class="panel ammo">
-    <text id="weapon-name" class="weapon">VX-9 Carbine</text>
-    <box class="ammo-count">
-      <text id="ammo-clip" class="big">30</text>
-      <text id="ammo-reserve" class="reserve">120</text>
-    </box>
-    <box id="ammo-pips" class="pips"/> <!-- filled by the game -->
-    <box class="reload">
-      <text class="reload-text">Reloading</text>
-      <box class="reload-bar"><box id="reload-fill" class="reload-fill"/></box>
-    </box>
-    <text class="empty-text">No ammo</text>
-  </box>
+  <!-- above the abilities: the notice of a new level and weapon -->
+  <box id="notice-layer" class="notice-layer"/> <!-- filled by the game -->
+
+  <!-- bottom right: one slanted card for each weapon slot, in a fixed
+       order. Empty: not found yet. Small: a weapon you have. Wide: the
+       weapon in hand, with its name, ammo and reload. -->
+  <box id="cards" class="cards"/> <!-- filled by the game -->
 
   <!-- the inventory: Tab or I opens it -->
   <box id="inventory" class="overlay inventory-overlay hidden">
@@ -141,6 +147,25 @@
     </box>
   </box>
 
+  <!-- the hidden tuning panel: P opens it -->
+  <box id="tuning" class="overlay tuning hidden">
+    <box class="panel tune">
+      <box class="sheet-head">
+        <text class="sheet-title">Tuning</text>
+        <text class="sheet-meta">The game waits while this is open</text>
+      </box>
+      <box id="tune-list" class="tune-list"/> <!-- filled by the game -->
+      <box class="tune-foot">
+        <box class="item tune-action" on-click="tune-save"><text>Save</text></box>
+        <box class="item tune-action" on-click="tune-reset"><text>Reset to defaults</text></box>
+        <box class="item tune-action" on-click="tune-print"><text>Print to log</text></box>
+        <box class="item tune-action" on-click="tune-close"><text>Close</text></box>
+      </box>
+      <text id="tune-file" class="tune-file">Not saved</text>
+      <box class="hints"><text class="kbd">Up</text><text class="kbd">Down</text><text>Select</text><text class="kbd next">Left</text><text class="kbd">Right</text><text>Change</text><text class="kbd next">Drag</text><text>Scrub</text><text class="kbd next">Click</text><text>Type</text><text class="kbd next">P</text><text>Close</text></box>
+    </box>
+  </box>
+
   <!-- the pause menu: Escape opens it -->
   <box id="pause" class="overlay pause hidden">
     <box class="menu">
@@ -148,8 +173,34 @@
       <text class="menu-title">Paused</text>
       <box id="menu-resume" class="item" on-click="resume" on-hover="menu"><text>Resume</text></box>
       <box id="menu-restart" class="item" on-click="restart" on-hover="menu"><text>Restart</text></box>
+      <!-- the volumes: a bar of ten steps between a minus and a plus -->
+      <box id="menu-effects" class="item volume" on-hover="menu">
+        <text class="volume-name">Effects</text>
+        <box class="volume-button" on-click="effects-down"><text>-</text></box>
+        <box class="volume-bar"><box id="effects-fill" class="volume-fill"/></box>
+        <box class="volume-button" on-click="effects-up"><text>+</text></box>
+        <text id="effects-value" class="volume-value">80%</text>
+      </box>
+      <box id="menu-music" class="item volume" on-hover="menu">
+        <text class="volume-name">Music</text>
+        <box class="volume-button" on-click="music-down"><text>-</text></box>
+        <box class="volume-bar"><box id="music-fill" class="volume-fill"/></box>
+        <box class="volume-button" on-click="music-up"><text>+</text></box>
+        <text id="music-value" class="volume-value">60%</text>
+      </box>
       <box id="menu-quit" class="item" on-click="quit" on-hover="menu"><text>Quit</text></box>
-      <box class="hints"><text class="kbd">Up</text><text class="kbd">Down</text><text>Select</text><text class="kbd next">Enter</text><text>Confirm</text><text class="kbd next">Esc</text><text>Resume</text></box>
+      <box class="hints"><text class="kbd">Up</text><text class="kbd">Down</text><text>Select</text><text class="kbd next">Left</text><text class="kbd">Right</text><text>Volume</text><text class="kbd next">Enter</text><text>Confirm</text><text class="kbd next">Esc</text><text>Resume</text></box>
+    </box>
+  </box>
+
+  <!-- the title screen: the program starts here; a click starts the game -->
+  <box id="title" class="overlay title hidden" on-click="start">
+    <box class="menu title-menu">
+      <text class="menu-eyebrow">A renderfi game</text>
+      <text class="menu-title title-name">Arena</text>
+      <text class="title-tag">Hold the arena. Level up. Find all ten weapons.</text>
+      <text class="title-start">Press Enter or click to start</text>
+      <box class="hints"><text class="kbd">WASD</text><text>Move</text><text class="kbd next">Mouse</text><text>Aim and fire</text><text class="kbd next">Q</text><text>Crush shield</text><text class="kbd next">N</text><text>Music</text><text class="kbd next">M</text><text>Mute</text></box>
     </box>
   </box>
 

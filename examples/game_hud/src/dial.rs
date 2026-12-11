@@ -8,7 +8,8 @@
 //! lasts some seconds) a second, inner band shows how much of it is left.
 //! The game sets `progress` (0 = just used, 1 = ready), `seconds` and
 //! `active` (1 = just started, 0 = over); the engine paints the dial again only
-//! when a value changed. The colours come from CSS variables, so the
+//! when a value changed. A dial for a meter (the crush shield's) sets
+//! `number` (0 or more) instead of `seconds`: it shows as a whole number. The colours come from CSS variables, so the
 //! stylesheet themes it like any element.
 
 use renderfi::native::{NativeWidget, Painter, WidgetCx, prop};
@@ -22,7 +23,7 @@ pub struct CooldownDial;
 
 /// Register the `cooldown-dial` element.
 pub fn register(ui: &mut Ui) -> Result<(), Error> {
-    let props = vec![prop("progress", Kind::Float, 1.0), prop("seconds", Kind::Float, 0.0), prop("active", Kind::Float, 0.0)];
+    let props = vec![prop("progress", Kind::Float, 1.0), prop("seconds", Kind::Float, 0.0), prop("active", Kind::Float, 0.0), prop("number", Kind::Float, -1.0)];
     ui.register_native("cooldown-dial", "box", props, &[], |_| Box::new(CooldownDial))?;
     Ok(())
 }
@@ -85,8 +86,10 @@ impl NativeWidget for CooldownDial {
             let d = r * 0.26;
             p.fill(vec![PathVerb::MoveTo(x, y - d), PathVerb::LineTo(x + d, y), PathVerb::LineTo(x, y + d), PathVerb::LineTo(x - d, y), PathVerb::Close], fill);
         } else {
-            let seconds = cx.prop_f32("seconds");
-            let text = if seconds < 1.0 { format!("{seconds:.1}") } else { format!("{}", seconds.ceil() as u32) };
+            let (seconds, number) = (cx.prop_f32("seconds"), cx.prop_f32("number"));
+            let text = if number >= 0.0 {
+                format!("{}", number.round() as u32)
+            } else if seconds < 1.0 { format!("{seconds:.1}") } else { format!("{}", seconds.ceil() as u32) };
             let style = cx.text_style();
             let layout = p.text_layout(&text, &style, None);
             let (w, h) = (layout.width(), layout.height());

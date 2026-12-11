@@ -3,19 +3,33 @@ name = "game-hud"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "A game HUD on core renderfi: CSS and markup, one native widget of its own, in a game loop with a fixed tick. No rf-widgets, no tools."
+description = "A game HUD on core renderfi: CSS and markup, one native widget of its own, in a game loop with a fixed tick. No tools; rf-widgets only for the tuning panel (feature tuning)."
 publish = false
 
 [features]
 # `--shots DIR`: pictures of scripted scenes, drawn by the CPU renderer
 # (`--features shots`). Off by default, like the CPU renderer.
-default = []
+default = ["sound", "tuning"]
+# The sound effects, with rf-audio (about 300 KB of the binary). Without
+# it the game is silent.
+sound = ["dep:rf-audio"]
+# The hidden tuning panel (P) with rf-widgets' number fields (only its
+# `basic` group). The size build of scripts/check_features.sh leaves it
+# out: the game preset stays core renderfi.
+tuning = ["dep:rf-widgets"]
 shots = ["rf-app/cpu-renderer"]
 
 # The "game" preset of docs/guide/slim-builds.md: the core engine with the
 # bundled sans font and CSS animations, PNG images only, a window and the
-# GPU renderer through rf-app, and nothing else (no CPU renderer).
+# GPU renderer through rf-app, and nothing else (no CPU renderer). The
+# game adds rf-audio for its sound.
 [dependencies]
 renderfi = { path = "../../crates/renderfi", default-features = false, features = ["font-sans", "animations"] }
 rf-app = { path = "../../crates/rf-app", default-features = false }
 rf-platform = { path = "../../crates/rf-platform" }
+# JSON and the settings folder, for the saved tuning and sound settings
+rf-util = { path = "../../crates/rf-util" }
+rf-widgets = { path = "../../crates/rf-widgets", default-features = false, features = ["basic"], optional = true }
+# The sound effects (made in code at start). No rtkit: PipeWire gets its
+# own real-time priority.
+rf-audio = { path = "../../crates/rf-audio", default-features = false, optional = true }
