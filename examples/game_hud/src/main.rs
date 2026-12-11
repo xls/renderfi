@@ -25,7 +25,9 @@
 //!   and charge cells. Tab or I opens the inventory: the arrows and
 //!   Enter, or the mouse, use an item or take a weapon in hand.
 //! - The program starts on a title screen (Enter, Space or a click
-//!   starts). M or the sound button mutes; N turns the music off and on. P opens a hidden tuning panel (tune.rs): every number of the
+//!   starts). M or the sound button mutes; N turns the music off and on.
+//!   The tuning, the volumes, mute and music are kept in a JSON file
+//!   across runs (settings.rs; `--tuning FILE` picks the file). P opens a hidden tuning panel (tune.rs): every number of the
 //!   weapons, the crush shield and the enemies, changed live while the
 //!   game waits, with "Reset to defaults" and "Print to log". Escape pauses (Resume, Restart, Quit).
 //!   At no health the game is over; the best score stays while the
@@ -82,6 +84,7 @@ mod dial;
 mod game;
 mod hud;
 mod scene;
+mod settings;
 mod music;
 mod sid;
 mod tune;
@@ -134,6 +137,51 @@ struct App {
     running: Option<Running>,
     /// Why the loop ended, when it ended with an error.
     failed: Rc<RefCell<Option<Error>>>,
+    /// Where the settings are kept, what was last kept (a stamp of the
+    /// tuning, volumes, mute and music) and the mode of the last frame.
+    store: settings::Store,
+    saved: Stamp,
+    last_mode: game::Mode,
+}
+
+/// What the settings file holds, to write it only when it changed.
+type Stamp = (u32, u8, u8, bool, bool);
+
+fn stamp(game: &Game) -> Stamp {
+    (game.tune_version, game.sfx_volume, game.music_volume, game.muted, game.music)
+}
+
+impl App {
+    fn new(game: Game, demo: bool, failed: Rc<RefCell<Option<Error>>>, store: settings::Store) -> App {
+        let mode = game.mode;
+        App { saved: stamp(&game), game, demo, running: None, failed, store, last_mode: mode }
+    }
+
+    /// Read the settings (at start).
+    fn load_settings(&mut self) {
+        if let Some(text) = self.store.load() {
+            for w in settings::apply(&mut self.game, &text) {
+                eprintln!("game-hud: settings in {}: {w}", self.store.describe());
+            }
+        }
+        self.saved = stamp(&self.game);
+    }
+
+    /// Write the settings when they changed: on Save or a reset, when the
+    /// tuning panel or the pause menu closes, and at exit (`force`).
+    fn save_settings(&mut self, force: bool) {
+        let leaving = matches!(self.last_mode, game::Mode::Tuning | game::Mode::Paused) && self.game.mode != self.last_mode;
+        self.last_mode = self.game.mode;
+        let now = stamp(&self.game);
+        if !(self.game.save_now || ((leaving || force) && now != self.saved)) {
+            return;
+        }
+        self.game.save_now = false;
+        match self.store.save(&settings::to_json(&self.game)) {
+            Ok(()) => self.saved = now,
+            Err(e) => eprintln!("game-hud: the settings were not saved: {e}"),
+        }
+    }
 }
 
 impl App {
@@ -193,6 +241,8 @@ impl rf_app::App for App {
         eprintln!("game-hud: {}", renderer.name());
         let failed = |e: Error| pf::Error(e.to_string());
         let mut hud = Hud::new().map_err(failed)?;
+        self.load_settings();
+        hud.set_save_note(&format!("Saved to {}", self.store.describe())).map_err(failed)?;
         hud.set_reduced_motion(platform.appearance().reduced_motion).map_err(failed)?;
         let now = Instant::now();
         let close_at = rf_app::auto_close().map(|d| now + d);
@@ -261,7 +311,9 @@ impl rf_app::App for App {
             return Flow::Continue;
         }
         r.next_frame = Instant::now() + FRAME;
-        match self.draw() {
+        let drawn = self.draw();
+        self.save_settings(false);
+        match drawn {
             Ok(()) => Flow::Continue,
             Err(e) => {
                 *self.failed.borrow_mut() = Some(e);
@@ -276,6 +328,7 @@ impl rf_app::App for App {
     }
 
     fn exit(&mut self, _platform: &mut pf::Platform) {
+        self.save_settings(true);
         if let Some(r) = &self.running {
             print_times(&r.times, r.window.physical_size());
         }
@@ -328,7 +381,11 @@ fn main() -> Result<(), Error> {
     if !demo {
         game.mode = game::Mode::Title;
     }
-    rf_app::run(App { game, demo, running: None, failed: failed.clone() })?;
+    // `--tuning FILE`: the settings in a file of the user's choice
+    let args: Vec<String> = std::env::args().collect();
+    let file = args.iter().position(|a| a == "--tuning").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
+    let store = settings::Store::find(file);
+    rf_app::run(App::new(game, demo, failed.clone(), store))?;
     failed.take().map_or(Ok(()), Err)
 }
 
@@ -510,6 +567,7 @@ fn shots(dir: &std::path::Path) -> Result<(), Error> {
     for (w, h) in [(1280u32, 720u32), (1920, 1080)] {
         for (name, script, end) in &scenes {
             let mut hud = Hud::new()?;
+            hud.set_save_note(&format!("Saved to {}", settings::Store::find(None).describe()))?;
             let mut game = Game::new(SEED);
             game.view = (w as f32, h as f32);
             let mut bot = false;
@@ -569,7 +627,7 @@ mod tests {
 
     fn app() -> (pf::Platform, App, pf::WindowId) {
         let mut platform = pf::Platform::headless();
-        let mut app = App { game: Game::new(SEED), demo: false, running: None, failed: Rc::new(RefCell::new(None)) };
+        let mut app = App::new(Game::new(SEED), false, Rc::new(RefCell::new(None)), settings::Store::None);
         app.init(&mut platform).unwrap();
         let window = app.running.as_ref().unwrap().window.id();
         (platform, app, window)

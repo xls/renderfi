@@ -156,10 +156,12 @@
       </box>
       <box id="tune-list" class="tune-list"/> <!-- filled by the game -->
       <box class="tune-foot">
+        <box class="item tune-action" on-click="tune-save"><text>Save</text></box>
         <box class="item tune-action" on-click="tune-reset"><text>Reset to defaults</text></box>
         <box class="item tune-action" on-click="tune-print"><text>Print to log</text></box>
         <box class="item tune-action" on-click="tune-close"><text>Close</text></box>
       </box>
+      <text id="tune-file" class="tune-file">Not saved</text>
       <box class="hints"><text class="kbd">Up</text><text class="kbd">Down</text><text>Select</text><text class="kbd next">Left</text><text class="kbd">Right</text><text>Change</text><text class="kbd next">Drag</text><text>Scrub</text><text class="kbd next">Click</text><text>Type</text><text class="kbd next">P</text><text>Close</text></box>
     </box>
   </box>

@@ -613,6 +613,7 @@ cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: 
 .tune-foot { flex-direction: row; gap: 0.4rem }
 .tune-action { flex-grow: 1; padding: 0.45rem 0.7rem; justify-content: center }
 .tune-action text { font-size: 0.7rem }
+.tune-file { font-size: 0.64rem; color: var(--rf-dim); white-space: nowrap }
 .tune .hints { justify-content: flex-start }
 
 /* less motion when the user asked for it: no animations or transitions */

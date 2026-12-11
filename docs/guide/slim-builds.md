@@ -383,7 +383,7 @@ How to play:
 | 1 to 9, 0, the wheel | take a weapon in hand (when you have it) |
 | M | sound on and off (the sound button in the HUD too) |
 | N | the music off and on (on at first) |
-| P | a hidden tuning panel (feature `tuning`): every weapon's numbers, the crush shield, each enemy's layers, shield regeneration, the spawn rate and the player's health, changed live while the game waits. Each is a number field: drag it to scrub (Shift: finer), click it to type a value, or Up and Down to pick a row and Left and Right to step it; "Print to log" writes them to stderr as text |
+| P | a hidden tuning panel (feature `tuning`): every weapon's numbers, the crush shield, each enemy's layers, shield regeneration, the spawn rate and the player's health, changed live while the game waits. Each is a number field: drag it to scrub (Shift: finer), click it to type a value, or Up and Down to pick a row and Left and Right to step it. The changed numbers, the volumes, mute and music are kept across runs in `tuning.json` in the system's settings folder (on Linux `$XDG_CONFIG_HOME/renderfi/game-hud/tuning.json`, else `~/.config/renderfi/game-hud/tuning.json`; on the web the page's local storage; `--tuning FILE` picks another file), written on Save, when the panel or the pause menu closes, and at exit; Reset to defaults writes the file at once; "Print to log" writes the numbers to stderr as text |
 | Tab or I | inventory: the arrows select, Enter or a click uses an item or takes a weapon in hand |
 | Escape | pause: Resume, Restart, the volumes of the effects and the music (Left and Right, or the minus and plus buttons; 0 to 100 %, kept over a restart; mute is apart), Quit (the arrows and Enter, or the mouse) |
 

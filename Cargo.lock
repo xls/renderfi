@@ -40,6 +40,7 @@ dependencies = [
  "rf-app",
  "rf-audio",
  "rf-platform",
+ "rf-util",
  "rf-widgets",
 ]
 

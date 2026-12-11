@@ -357,6 +357,14 @@ impl Hud {
         rf_widgets::number::value(&self.ui, node)
     }
 
+    /// The line under the tuning panel's buttons: where the settings are.
+    pub fn set_save_note(&mut self, note: &str) -> Result<(), Error> {
+        if let Some(n) = self.ui.find("tune-file") {
+            self.ui.set(n, "text", note.to_string())?;
+        }
+        Ok(())
+    }
+
     /// A number of the tuning panel is being typed (its keys go to it).
     pub fn typing(&self) -> bool {
         self.rows.iter().any(|r| self.ui.has_class(r.input, "editing"))

@@ -27,6 +27,8 @@ shots = ["rf-app/cpu-renderer"]
 renderfi = { path = "../../crates/renderfi", default-features = false, features = ["font-sans", "animations"] }
 rf-app = { path = "../../crates/rf-app", default-features = false }
 rf-platform = { path = "../../crates/rf-platform" }
+# JSON and the settings folder, for the saved tuning and sound settings
+rf-util = { path = "../../crates/rf-util" }
 rf-widgets = { path = "../../crates/rf-widgets", default-features = false, features = ["basic"], optional = true }
 # The sound effects (made in code at start). No rtkit: PipeWire gets its
 # own real-time priority.

@@ -846,6 +846,8 @@ pub struct Game {
     pub knobs: Vec<Knob>,
     pub knob: usize,
     pub tune_version: u32,
+    /// The settings should be written now (Save, Reset to defaults).
+    pub save_now: bool,
 
     pub pos: V,
     vel: V,
@@ -967,6 +969,7 @@ impl Game {
             knobs: Tune::knobs(),
             knob: 0,
             tune_version: 0,
+            save_now: false,
             pos: ARENA * 0.5,
             vel: V::default(),
             aim: -std::f32::consts::FRAC_PI_2,
@@ -2566,10 +2569,14 @@ impl Game {
             "mute" => self.muted = !self.muted,
             "effects-down" | "effects-up" => self.volume(false, name.ends_with("up")),
             "music-down" | "music-up" => self.volume(true, name.ends_with("up")),
+            // the defaults again; the file is written at once, so it
+            // holds no changes any more
             "tune-reset" => {
                 self.tune = Tune::default();
                 self.tune_version += 1;
+                self.save_now = true;
             }
+            "tune-save" => self.save_now = true,
             "tune-print" => {
                 eprint!("{}", self.tune.text(&self.knobs));
                 self.notes.push(Note::Picked("tuning (printed to the log)"));
