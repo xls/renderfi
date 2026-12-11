@@ -32,6 +32,8 @@ pub struct Tune {
     /// More than 1: enemies come faster.
     pub spawn_scale: f32,
     pub max_health: f32,
+    /// Show the range ring of the weapon in hand.
+    pub range_ring: bool,
 }
 
 impl Default for Tune {
@@ -50,6 +52,7 @@ impl Default for Tune {
             shield_regen: SHIELD_REGEN,
             spawn_scale: 1.0,
             max_health: MAX_HEALTH,
+            range_ring: false,
         }
     }
 }
@@ -67,6 +70,10 @@ pub enum Field {
     Bounces,
     Pierce,
     Spread,
+    Range,
+    FalloffStart,
+    FalloffMin,
+    BlastMin,
 }
 
 /// What a knob changes.
@@ -82,6 +89,8 @@ pub enum Target {
     ShieldRegen,
     SpawnScale,
     MaxHealth,
+    /// A faint ring at the weapon's range around the ship (0 or 1).
+    RangeRing,
 }
 
 /// One row of the panel: its group, its name, what it changes, its step
@@ -106,11 +115,14 @@ impl Tune {
         let mut out = Vec::new();
         let mut add = |group: &str, label, target, step, min, max| out.push(Knob { group: group.to_string(), label, target, step, min, max });
         for (w, weapon) in WEAPONS.iter().enumerate() {
+            // a weapon that bursts loses nothing over its flight: its
+            // burst has its own falloff instead
             let fields: &[Field] = match weapon.fire {
-                Fire::Shot => &[Damage, Type, Rate, Ammo, Reload, Speed, Blast, Bounces, Pierce, Spread],
-                Fire::Beam => &[Damage, Type, Rate, Ammo, Reload],
-                Fire::Arc => &[Damage, Type, Rate, Ammo, Reload, Speed, Pierce, Spread],
-                Fire::Mine => &[Damage, Type, Rate, Ammo, Reload, Blast],
+                Fire::Shot if weapon.splash > 0.0 => &[Damage, Type, Rate, Ammo, Reload, Speed, Range, Blast, BlastMin, Bounces, Pierce, Spread],
+                Fire::Shot => &[Damage, Type, Rate, Ammo, Reload, Speed, Range, FalloffStart, FalloffMin, Bounces, Pierce, Spread],
+                Fire::Beam => &[Damage, Type, Rate, Ammo, Reload, Range, FalloffStart, FalloffMin],
+                Fire::Arc => &[Damage, Type, Rate, Ammo, Reload, Range, FalloffStart, FalloffMin, Pierce, Spread],
+                Fire::Mine => &[Damage, Type, Rate, Ammo, Reload, Blast, BlastMin],
             };
             for &f in fields {
                 let (label, step, min, max) = match (f, weapon.fire) {
@@ -119,8 +131,11 @@ impl Tune {
                     (Rate, _) => ("Fire rate /s", 0.1, 0.1, 60.0),
                     (Ammo, _) => ("Ammo", 1.0, 1.0, 999.0),
                     (Reload, _) => ("Reload s", 0.1, 0.0, 20.0),
-                    (Speed, Fire::Arc) => ("Reach", 10.0, 50.0, 2000.0),
                     (Speed, _) => ("Speed", 10.0, 50.0, 5000.0),
+                    (Range, _) => ("Range", 10.0, 20.0, 20000.0),
+                    (FalloffStart, _) => ("Falloff start", 10.0, 0.0, 20000.0),
+                    (FalloffMin, _) => ("Damage at range x", 0.05, 0.0, 1.0),
+                    (BlastMin, _) => ("Blast edge damage x", 0.05, 0.0, 1.0),
                     (Blast, _) => ("Blast radius", 5.0, 0.0, 600.0),
                     (Bounces, _) => ("Bounces", 1.0, 0.0, 20.0),
                     (Pierce, Fire::Arc) => ("Jumps", 1.0, 1.0, 8.0),
@@ -144,6 +159,7 @@ impl Tune {
         add("Enemy shields", "Regen /s (part)", Target::ShieldRegen, 0.05, 0.0, 5.0);
         add("Game", "Spawn rate x", Target::SpawnScale, 0.1, 0.1, 10.0);
         add("Game", "Player health", Target::MaxHealth, 10.0, 10.0, 10000.0);
+        add("Game", "Range ring (0 off, 1 on)", Target::RangeRing, 1.0, 0.0, 1.0);
         out
     }
 
@@ -163,6 +179,10 @@ impl Tune {
                     Field::Bounces => a.bounces as f32,
                     Field::Pierce => a.pierce as f32,
                     Field::Spread => a.spread,
+                    Field::Range => a.range,
+                    Field::FalloffStart => a.falloff_start,
+                    Field::FalloffMin => a.falloff_min,
+                    Field::BlastMin => a.blast_min,
                 }
             }
             Target::CrushDrain => self.crush_drain,
@@ -175,6 +195,7 @@ impl Tune {
             Target::ShieldRegen => self.shield_regen,
             Target::SpawnScale => self.spawn_scale,
             Target::MaxHealth => self.max_health,
+            Target::RangeRing => self.range_ring as u8 as f32,
         }
     }
 
@@ -195,6 +216,10 @@ impl Tune {
                     Field::Bounces => a.bounces = v.round() as u32,
                     Field::Pierce => a.pierce = v.round() as u32,
                     Field::Spread => a.spread = v,
+                    Field::Range => a.range = v,
+                    Field::FalloffStart => a.falloff_start = v,
+                    Field::FalloffMin => a.falloff_min = v,
+                    Field::BlastMin => a.blast_min = v,
                 }
             }
             Target::CrushDrain => self.crush_drain = v,
@@ -207,6 +232,7 @@ impl Tune {
             Target::ShieldRegen => self.shield_regen = v,
             Target::SpawnScale => self.spawn_scale = v,
             Target::MaxHealth => self.max_health = v,
+            Target::RangeRing => self.range_ring = v >= 0.5,
         }
     }
 
@@ -255,7 +281,8 @@ mod tests {
             let up = t.get(k.target);
             assert!(up != v || v >= k.max || matches!(k.target, Target::Weapon(_, Field::Type)), "{} / {}", k.group, k.label);
             t.nudge(k, -1);
-            assert!((t.get(k.target) - v).abs() < 1e-3 || v < k.min, "{} / {} back", k.group, k.label);
+            assert!((t.get(k.target) - v).abs() < 1e-3 || v < k.min || v >= k.max, "{} / {} back", k.group, k.label);
+            t.set(k, v);
         }
         assert!(t == Tune::default() || knobs.iter().all(|k| (t.get(k.target) - Tune::default().get(k.target)).abs() < 1e-3));
         let mut t = Tune::default();
