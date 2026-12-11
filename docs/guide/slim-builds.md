@@ -61,7 +61,7 @@ when hello, slim or the game HUD grows over its limit.
 | build | what is in | binary (MiB) | resident (MiB) |
 |---|---|---|---|
 | hello | core only: `font-sans`, PNG and JPEG (it shares its package with slim); rf-app without tools, GPU renderer only | 5.35 | 8 |
-| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget; rf-audio for its sound (feature `sound`) | 5.37 | 9 |
+| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget; rf-audio for its sound (feature `sound`); built without its tuning panel (feature `tuning`, rf-widgets) | 5.37 | 9 |
 | slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 5.77 | 15 |
 | full | the modeler: every default feature (no CPU renderer), every widget, the tools (`dist`) | 17.37 | 30 |
 
@@ -360,11 +360,14 @@ its real size.
 
 ## The game HUD example
 
-`examples/game_hud` is a small game on core renderfi alone: a top-down
-arena shooter with a HUD over it. It uses no rf-widgets and no developer
-tools, only renderfi, rf-app and rf-platform, and rf-audio for its sound
-(the Cargo feature `sound`, on by default; without it the game is
-silent).
+`examples/game_hud` is a small game on core renderfi: a top-down arena
+shooter with a HUD over it. It uses no developer tools, only renderfi,
+rf-app and rf-platform, rf-audio for its sound (the Cargo feature
+`sound`), and rf-widgets' `basic` group for the number fields of its
+hidden tuning panel (the feature `tuning`, about 470 KB). Both features
+are on by default, so the game and its web demo have them; the size table
+above builds the game preset with `--no-default-features --features
+sound`, so it stays core renderfi.
 
 How to play:
 
@@ -380,7 +383,7 @@ How to play:
 | 1 to 9, 0, the wheel | take a weapon in hand (when you have it) |
 | M | sound on and off (the sound button in the HUD too) |
 | N | the music off and on (on at first) |
-| P | a hidden tuning panel: every weapon's numbers, the crush shield, each enemy's layers, shield regeneration, the spawn rate and the player's health, changed live while the game waits; "Print to log" writes them to stderr as text |
+| P | a hidden tuning panel (feature `tuning`): every weapon's numbers, the crush shield, each enemy's layers, shield regeneration, the spawn rate and the player's health, changed live while the game waits. Each is a number field: drag it to scrub (Shift: finer), click it to type a value, or Up and Down to pick a row and Left and Right to step it; "Print to log" writes them to stderr as text |
 | Tab or I | inventory: the arrows select, Enter or a click uses an item or takes a weapon in hand |
 | Escape | pause: Resume, Restart, the volumes of the effects and the music (Left and Right, or the minus and plus buttons; 0 to 100 %, kept over a restart; mute is apart), Quit (the arrows and Enter, or the mouse) |
 

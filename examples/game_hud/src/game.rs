@@ -2325,6 +2325,20 @@ impl Game {
         *v = if up { (*v + VOLUME_STEP).min(100) } else { v.saturating_sub(VOLUME_STEP) };
     }
 
+    /// Knob `i` of the tuning panel set to `v` (a number field changed).
+    #[cfg_attr(not(feature = "tuning"), allow(dead_code))]
+    pub fn set_knob(&mut self, i: usize, v: f32) {
+        if let Some(k) = self.knobs.get(i) {
+            self.tune.set(k, v);
+            self.knob = i;
+            self.tune_version += 1;
+            for (w, c) in self.clips.iter_mut().enumerate() {
+                *c = (*c).min(self.tune.arms[w].mag);
+            }
+            self.health = self.health.min(self.max_health());
+        }
+    }
+
     /// Knob `i` of the tuning panel one step up (1) or down (-1). It works
     /// at once: the game reads its numbers each tick.
     pub fn nudge(&mut self, i: usize, dir: i32) {
@@ -2460,7 +2474,7 @@ impl Game {
             return true;
         }
         // P: the hidden tuning panel, from play or from itself
-        if *key == Key::Char('p') && matches!(self.mode, Mode::Play | Mode::Tuning) {
+        if *key == Key::Char('p') && cfg!(feature = "tuning") && matches!(self.mode, Mode::Play | Mode::Tuning) {
             (self.mode, self.firing) = (if self.mode == Mode::Play { Mode::Tuning } else { Mode::Play }, false);
             return true;
         }

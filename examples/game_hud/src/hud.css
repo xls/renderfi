@@ -578,12 +578,38 @@ cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: 
 .tune-row { flex-shrink: 0; flex-direction: row; align-items: center; gap: 0.4rem; padding: 0.15rem 0.4rem; border-radius: var(--corner); border-width: 1; border-color: transparent }
 .tune-row.selected { border-color: #5ce1e680; background-color: var(--accent-soft) }
 .tune-label { flex-grow: 1; font-size: 0.76rem; color: #c4d0da }
-.tune-value { width: 4.6rem; text-align: right; font-size: 0.8rem; font-weight: bold; font-variant-numeric: tabular-nums; color: var(--rf-fg) }
-.tune-row.changed .tune-value { color: var(--crit) }
+/* the number fields (rf-widgets' number-field) in the HUD's look: a
+   dark slab with a thin line, the number in the HUD's font, an accent
+   line while it is dragged or typed, and slim arrows; drag scrubs, a
+   click types */
+.tune-row number-field {
+  width: 7.5rem;
+  height: 1.45rem;
+  border-radius: 2;
+  border-width: 1;
+  border-color: #ffffff26;
+  background-color: #070c12e0;
+  font-family: sans;
+  font-size: 0.8rem;
+  font-weight: bold;
+  color: var(--rf-fg);
+  --rf-field: #070c12e0;
+  --rf-button: #ffffff14;
+  --rf-button-hover: #5ce1e640;
+  --rf-muted: var(--rf-dim);
+  --rf-accent: #5ce1e6;
+}
+.tune-row number-field:hover { background-color: #0d1822f0; border-color: #5ce1e660 }
+.tune-row number-field:focus, .tune-row number-field.editing { border-color: var(--rf-accent); background-color: #0b1620 }
+.tune-row number-value { justify-content: center }
+.tune-row number-arrow { width: 1rem; color: var(--rf-dim) }
+.tune-row.changed number-field { color: var(--crit); border-color: #ffc54d55 }
 .tune-row.changed .tune-label { color: var(--rf-fg) }
-.tune-button { width: 1.4rem; height: 1.2rem; align-items: center; justify-content: center; border-radius: 2; border-width: 1; border-color: #ffffff30; background-color: #0b1219e0; cursor: pointer }
-.tune-button:hover { border-color: var(--rf-accent) }
-.tune-sign { font-size: 0.8rem; font-weight: bold; color: var(--rf-fg); pointer-events: none }
+/* a damage type: a button that goes round the four kinds */
+.tune-type { width: 7.5rem; height: 1.45rem; align-items: center; justify-content: center; border-radius: 2; border-width: 1; border-color: #ffffff26; background-color: #070c12e0; cursor: pointer }
+.tune-type:hover { border-color: var(--rf-accent) }
+.tune-type-name { font-size: 0.74rem; font-weight: bold; letter-spacing: 0.1em; text-transform: uppercase; color: var(--rf-fg); pointer-events: none }
+.tune-row.changed .tune-type-name { color: var(--crit) }
 .tune-foot { flex-direction: row; gap: 0.4rem }
 .tune-action { flex-grow: 1; padding: 0.45rem 0.7rem; justify-content: center }
 .tune-action text { font-size: 0.7rem }

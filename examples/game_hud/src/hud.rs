@@ -206,7 +206,10 @@ pub struct Hud {
     /// The tuning panel, its rows (the row, its minus and plus buttons,
     /// its value), the values shown, and the knob and tuning shown.
     tuning: NodeId,
-    rows: Vec<(NodeId, NodeId, NodeId, NodeId)>,
+    rows: Vec<TuneRow>,
+    /// The widgets: the tuning panel's number fields (feature `tuning`).
+    #[cfg(feature = "tuning")]
+    widgets: rf_widgets::Widgets,
     row_values: Vec<String>,
     tune_shown: (usize, u32),
     inv_meta: NodeId,
@@ -228,6 +231,9 @@ impl Hud {
         let mut ui = Ui::new();
         dial::register(&mut ui)?;
         ui.create_target("scene", 1, 1);
+        // the tuning panel's number fields: rf-widgets' basic group only
+        #[cfg(feature = "tuning")]
+        rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo { style: true, dock: false, code_editor: false, data_grid: false })?;
         ui.set_stylesheet("hud", STYLE).map_err(|e| format!("hud.css: {e:?}"))?;
         let root = ui.load_markup(MARKUP).map_err(|e| format!("hud.rfml: {e:?}"))?;
         ui.set_root(root)?;
@@ -248,6 +254,8 @@ impl Hud {
         compass_marks(&mut ui, marks)?;
         let tune_box = find(&ui, "tune-list")?;
         let rows = tune_list(&mut ui, tune_box)?;
+        #[cfg(feature = "tuning")]
+        let widgets = rf_widgets::Widgets::new(&mut ui)?;
         let slots_box = find(&ui, "slots")?;
         let slots = (0..SLOTS).map(|_| slot(&mut ui, slots_box)).collect::<Result<Vec<_>, _>>()?;
         let ids = |ui: &Ui, prefix: &str, names: &[&str]| names.iter().map(|id| find(ui, &format!("{prefix}-{id}"))).collect::<Result<Vec<_>, _>>();
@@ -301,6 +309,8 @@ impl Hud {
             inventory: find(&ui, "inventory")?,
             tuning: find(&ui, "tuning")?,
             rows,
+            #[cfg(feature = "tuning")]
+            widgets,
             row_values: Vec::new(),
             tune_shown: (usize::MAX, u32::MAX),
             inv_meta: find(&ui, "inv-meta")?,
@@ -326,10 +336,36 @@ impl Hud {
     pub fn menu_index(&self, node: NodeId) -> Option<usize> {
         self.menu.iter().chain(&self.over_menu).position(|&n| n == node).map(|i| if i >= self.menu.len() { i - self.menu.len() } else { i })
     }
-    /// The knob of a minus or plus button of the tuning panel, and which
-    /// way it moves it.
-    pub fn knob_button(&self, node: NodeId) -> Option<(usize, i32)> {
-        self.rows.iter().enumerate().find_map(|(i, r)| if r.1 == node { Some((i, -1)) } else if r.2 == node { Some((i, 1)) } else { None })
+    /// An input event: through the widgets first (the tuning panel's
+    /// number fields), then the HUD's own nodes.
+    pub fn input(&mut self, input: renderfi::Input) -> Vec<renderfi::Action> {
+        #[cfg(feature = "tuning")]
+        return self.widgets.input(&mut self.ui, input);
+        #[cfg(not(feature = "tuning"))]
+        self.ui.input(input)
+    }
+
+    /// The knob of a node of the tuning panel (a number field or a damage
+    /// type's button).
+    pub fn knob_of(&self, node: NodeId) -> Option<usize> {
+        self.rows.iter().position(|r| r.input == node)
+    }
+
+    /// The value a number field of the tuning panel shows.
+    #[cfg(feature = "tuning")]
+    pub fn field_value(&self, node: NodeId) -> f64 {
+        rf_widgets::number::value(&self.ui, node)
+    }
+
+    /// A number of the tuning panel is being typed (its keys go to it).
+    pub fn typing(&self) -> bool {
+        self.rows.iter().any(|r| self.ui.has_class(r.input, "editing"))
+    }
+
+    /// The number field of knob `i` (for tests).
+    #[cfg(all(test, feature = "tuning"))]
+    pub fn knob_field(&self, i: usize) -> NodeId {
+        self.rows[i].input
     }
 
     /// The tuning panel's values, the changed ones marked, and the
@@ -342,21 +378,29 @@ impl Hud {
         if self.row_values.len() != self.rows.len() {
             self.row_values = vec![String::new(); self.rows.len()];
         }
-        for (i, (k, &(row, _, _, value))) in game.knobs.iter().zip(&self.rows).enumerate() {
+        for (i, (k, r)) in game.knobs.iter().zip(&self.rows).enumerate() {
             let text = game.tune.show(k.target);
             if text != self.row_values[i] {
-                self.ui.set(value, "text", text.clone())?;
-                self.ui.set_class(row, "changed", game.tune.get(k.target) != defaults.get(k.target))?;
+                // the field shows the value (no action goes out); a damage
+                // type's button its name
+                match r.label {
+                    Some(label) => self.ui.set(label, "text", text.clone())?,
+                    #[cfg(feature = "tuning")]
+                    None => rf_widgets::number::set_value(&mut self.ui, r.input, game.tune.get(k.target) as f64)?,
+                    #[cfg(not(feature = "tuning"))]
+                    None => {}
+                }
+                self.ui.set_class(r.row, "changed", game.tune.get(k.target) != defaults.get(k.target))?;
                 self.row_values[i] = text;
             }
         }
         if self.tune_shown.0 != game.knob {
-            if let Some(&(old, ..)) = self.rows.get(self.tune_shown.0) {
-                self.ui.set_class(old, "selected", false)?;
+            if let Some(r) = self.rows.get(self.tune_shown.0) {
+                self.ui.set_class(r.row, "selected", false)?;
             }
-            if let Some(&(row, ..)) = self.rows.get(game.knob) {
-                self.ui.set_class(row, "selected", true)?;
-                self.ui.scroll_into_view(row, renderfi::ScrollIntoView::default());
+            if let Some(r) = self.rows.get(game.knob) {
+                self.ui.set_class(r.row, "selected", true)?;
+                self.ui.scroll_into_view(r.row, renderfi::ScrollIntoView::default());
             }
         }
         self.tune_shown = (game.knob, game.tune_version);
@@ -639,6 +683,8 @@ impl Hud {
         }
         if tuning {
             self.tune_rows(game)?;
+            #[cfg(feature = "tuning")]
+            self.widgets.frame(&mut self.ui);
         }
         self.shown = Some(s);
         self.expire(now)
@@ -873,9 +919,24 @@ fn card(ui: &mut Ui, parent: NodeId, w: usize) -> Result<Card, Error> {
     Ok(Card { node, count, reserve, fill, state })
 }
 
+/// One row of the tuning panel: the row, its input (a number field, or
+/// a damage type's button), and the button's text (`None` for a field).
+struct TuneRow {
+    row: NodeId,
+    input: NodeId,
+    label: Option<NodeId>,
+}
+
 /// The tuning panel's rows: a title for each group, then a row for each
-/// knob with its name, a minus button, its value and a plus button.
-fn tune_list(ui: &mut Ui, list: NodeId) -> Result<Vec<(NodeId, NodeId, NodeId, NodeId)>, Error> {
+/// knob with its name and a number field (rf-widgets' `number-field`:
+/// drag to scrub, click to type, the wheel and the arrows step), or for a
+/// damage type a button that goes round the four kinds. A field's drag
+/// speed follows its range, so one drag goes from a small value to a
+/// large one, and Shift makes it ten times finer. Without the feature
+/// `tuning` (no rf-widgets) there is no panel.
+#[cfg(feature = "tuning")]
+fn tune_list(ui: &mut Ui, list: NodeId) -> Result<Vec<TuneRow>, Error> {
+    use crate::tune::{Field, Target};
     let mut rows = Vec::new();
     let mut group = String::new();
     for k in crate::tune::Tune::knobs() {
@@ -885,16 +946,32 @@ fn tune_list(ui: &mut Ui, list: NodeId) -> Result<Vec<(NodeId, NodeId, NodeId, N
         }
         let row = child(ui, list, "box", "tune-row")?;
         text(ui, row, "tune-label", k.label)?;
-        let minus = child(ui, row, "box", "tune-button")?;
-        ui.set(minus, "on-click", "tune-minus")?;
-        text(ui, minus, "tune-sign", "-")?;
-        let value = text(ui, row, "tune-value", "")?;
-        let plus = child(ui, row, "box", "tune-button")?;
-        ui.set(plus, "on-click", "tune-plus")?;
-        text(ui, plus, "tune-sign", "+")?;
-        rows.push((row, minus, plus, value));
+        if matches!(k.target, Target::Weapon(_, Field::Type)) {
+            let input = child(ui, row, "box", "tune-type")?;
+            ui.set(input, "on-click", "tune-type")?;
+            let label = text(ui, input, "tune-type-name", "")?;
+            rows.push(TuneRow { row, input, label: Some(label) });
+            continue;
+        }
+        let input = child(ui, row, "number-field", "tune-field")?;
+        let precision = if k.step >= 1.0 { 0 } else if k.step >= 0.1 { 1 } else if k.step >= 0.01 { 2 } else { 3 };
+        // a drag over about 400 pixels goes across the range, and never
+        // slower than a tenth of a step a pixel
+        let speed = ((k.max - k.min) / 400.0).max(k.step / 10.0).min((k.max - k.min) / 50.0);
+        let speed = if k.max - k.min > 1000.0 { (k.max - k.min) / 2000.0 } else { speed };
+        for (prop, v) in [("min", k.min as f64), ("max", k.max as f64), ("step", k.step as f64), ("speed", speed as f64)] {
+            ui.set(input, prop, v)?;
+        }
+        ui.set(input, "precision", precision as i64)?;
+        ui.set(input, "on-change", "tune")?;
+        rows.push(TuneRow { row, input, label: None });
     }
     Ok(rows)
+}
+
+#[cfg(not(feature = "tuning"))]
+fn tune_list(_ui: &mut Ui, _list: NodeId) -> Result<Vec<TuneRow>, Error> {
+    Ok(Vec::new())
 }
 
 /// One inventory slot: its short code and its count (the game fills them).

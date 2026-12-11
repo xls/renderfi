@@ -110,7 +110,8 @@ try {
     $target = "target"
     if ($env:CARGO_TARGET_DIR) { $target = $env:CARGO_TARGET_DIR }
     Invoke-Tool cargo @("build", "-q", "--profile", "slim", "-p", "slim-builds")
-    Invoke-Tool cargo @("build", "-q", "--profile", "slim", "-p", "game-hud")
+    # the game preset: core renderfi with the sound, without the tuning panel (rf-widgets)
+    Invoke-Tool cargo @("build", "-q", "--profile", "slim", "-p", "game-hud", "--no-default-features", "--features", "sound")
     Invoke-Tool cargo @("build", "-q", "--profile", "dist", "-p", "modeler")
 
     function Write-Row([string]$Name, [string]$File) {

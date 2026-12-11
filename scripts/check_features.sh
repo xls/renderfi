@@ -94,7 +94,9 @@ case "${1:-}" in size | size-only) ;; *) exit 0 ;; esac
 # no pixels there: its frames fail, which costs nothing.)
 target=${CARGO_TARGET_DIR:-target}
 cargo build -q --profile slim -p slim-builds
-cargo build -q --profile slim -p game-hud
+# the game preset: core renderfi with the sound, without the tuning panel
+# (rf-widgets), which is on in the game's normal builds
+cargo build -q --profile slim -p game-hud --no-default-features --features sound
 cargo build -q --profile dist -p modeler
 row() {
     bin=$target/$2

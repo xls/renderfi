@@ -1,4 +1,5 @@
-//! A small game on core renderfi: no rf-widgets, no developer tools.
+//! A small game on core renderfi: no developer tools; rf-widgets only for
+//! the number fields of the hidden tuning panel (feature `tuning`).
 //!
 //!   cargo run --release -p game-hud
 //!   RF_AUTOCLOSE_MS=3000 cargo run --release -p game-hud   # closes itself
@@ -207,6 +208,9 @@ impl rf_app::App for App {
         let (game, Some(r)) = (&mut self.game, &mut self.running) else { return Flow::Exit };
         match &event {
             pf::Event::CloseRequested { .. } => return Flow::Exit,
+            // in the tuning panel, the keys the game does not use (and every
+            // key while a number is typed) go to the panel's fields
+            pf::Event::Key { key, .. } if game.mode == game::Mode::Tuning && (r.hud.typing() || !matches!(key, pf::Key::Up | pf::Key::Down | pf::Key::Left | pf::Key::Right | pf::Key::Escape | pf::Key::Char('p' | 'm' | 'n'))) => {}
             pf::Event::Key { key, pressed: true, repeat, .. } => {
                 if !game.key(key, *repeat) {
                     return Flow::Exit;
@@ -238,7 +242,7 @@ impl rf_app::App for App {
             _ => {}
         }
         if let Some(input) = rf_app::map_event(&event) {
-            for action in r.hud.ui.input(input) {
+            for action in r.hud.input(input) {
                 if !pointer(&r.hud, &action, game) {
                     return Flow::Exit;
                 }
@@ -343,9 +347,17 @@ fn pointer(hud: &Hud, action: &renderfi::Action, game: &mut Game) -> bool {
     match (&*action.name, action.event) {
         ("menu", "enter") => game.menu = hud.menu_index(action.node).unwrap_or(game.menu),
         ("slot", "enter") => game.slot = hud.slot_index(action.node).unwrap_or(game.slot),
-        ("tune-minus" | "tune-plus", "click") => {
-            if let Some((i, dir)) = hud.knob_button(action.node) {
-                game.nudge(i, dir);
+        // the tuning panel: a number field changed, or a damage type's
+        // button goes to the next kind
+        #[cfg(feature = "tuning")]
+        ("tune", _) => {
+            if let Some(i) = hud.knob_of(action.node) {
+                game.set_knob(i, hud.field_value(action.node) as f32);
+            }
+        }
+        ("tune-type", "click") => {
+            if let Some(i) = hud.knob_of(action.node) {
+                game.nudge(i, 1);
             }
         }
         ("slot", "click") => {
@@ -743,6 +755,48 @@ mod tests {
         assert_eq!(rig.get(rig.hud.ui.find("chain-count").unwrap(), "text").as_str(), Some("x3"));
         rig.frames(80);
         assert!(!rig.hud.ui.has_class(chain, "on"), "it goes when the chain ends");
+    }
+
+    /// The tuning panel's number fields: one drag takes the carbine's
+    /// damage from 14 past 750, and a click lets a value be typed.
+    #[cfg(feature = "tuning")]
+    #[test]
+    fn a_drag_and_typing_change_a_tuning_value() {
+        use renderfi::{Input, Modifiers, PointerButton};
+        let mut rig = Rig::new();
+        rig.game.key(&pf::Key::Char('p'), false);
+        rig.frames(2);
+        let field = rig.hud.knob_field(0);
+        let feed = |rig: &mut Rig, input: Input| {
+            for action in rig.hud.input(input) {
+                pointer(&rig.hud, &action, &mut rig.game);
+            }
+        };
+        let r = rig.hud.ui.screen_rect(field).unwrap();
+        let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+        feed(&mut rig, Input::PointerMove { x, y });
+        feed(&mut rig, Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
+        for i in 1..=30 {
+            feed(&mut rig, Input::PointerMove { x: x + i as f32 * 10.0, y });
+        }
+        feed(&mut rig, Input::PointerUp { x: x + 300.0, y, button: PointerButton::Primary });
+        rig.frames(1);
+        let damage = rig.game.tune.arms[0].damage;
+        assert!(damage >= 750.0, "one drag of 300 pixels: {damage}");
+        // a click without a drag: type 120 and Enter
+        rig.frames(1);
+        let r = rig.hud.ui.screen_rect(field).unwrap();
+        let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+        feed(&mut rig, Input::PointerMove { x, y });
+        feed(&mut rig, Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
+        feed(&mut rig, Input::PointerUp { x, y, button: PointerButton::Primary });
+        rig.frames(1);
+        assert!(rig.hud.typing(), "a click starts typing");
+        feed(&mut rig, Input::Text("120".into()));
+        feed(&mut rig, Input::Key { key: renderfi::Key::Enter, pressed: true, mods: Modifiers::default() });
+        rig.frames(1);
+        assert_eq!(rig.game.tune.arms[0].damage, 120.0);
+        assert!(!rig.hud.typing());
     }
 
     /// Pickups and mines show on the minimap, each kind with its own mark.
